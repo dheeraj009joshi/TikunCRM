@@ -275,3 +275,91 @@ export const COMMON_TIMEZONES = [
     { value: "Pacific/Honolulu", label: "Pacific - Honolulu, Hawaii (HST)" },
     { value: "UTC", label: "UTC (Coordinated Universal Time)" },
 ];
+
+/**
+ * Return YYYY-MM-DD for a Date as seen in the given IANA timezone (default: dealership TZ).
+ * Ensures users in different timezones (e.g. India vs US East) compute the same calendar date.
+ */
+export function getDateStringInTimezone(
+    date: Date = new Date(),
+    timezone: string = DEFAULT_TIMEZONE
+): string {
+    const tz = resolveDealershipTimezone(timezone);
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === "year")?.value || "2000";
+    const m = parts.find((p) => p.type === "month")?.value || "01";
+    const d = parts.find((p) => p.type === "day")?.value || "01";
+    return `${y}-${m}-${d}`;
+}
+
+/**
+ * Convert a wall-clock YYYY-MM-DD + HH:MM:SS.mmm in a given IANA timezone to a UTC ISO string.
+ * Handles DST transitions accurately using Intl.DateTimeFormat.
+ */
+function zonedWallClockToUtcIso(
+    dateStr: string,
+    hour: number,
+    minute: number,
+    second: number,
+    ms: number,
+    timezone: string = DEFAULT_TIMEZONE
+): string {
+    const tz = resolveDealershipTimezone(timezone);
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
+    if (!match) return new Date(dateStr).toISOString();
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+
+    // First guess: treat wall-clock time as UTC, then adjust by the zone's offset at that instant.
+    const guessUtcMs = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+    const offsetAt = (utcMs: number): number => {
+        const parts = new Intl.DateTimeFormat("en-US", {
+            timeZone: tz,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+        }).formatToParts(new Date(utcMs));
+        const get = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+        const h = get("hour") === 24 ? 0 : get("hour");
+        const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), h, get("minute"), get("second"));
+        return asUtc - Math.floor(utcMs / 1000) * 1000;
+    };
+
+    const off1 = offsetAt(guessUtcMs);
+    const adjusted1 = guessUtcMs - off1;
+    const off2 = offsetAt(adjusted1);
+    const finalUtcMs = guessUtcMs - off2;
+    return new Date(finalUtcMs).toISOString();
+}
+
+export function getDayStartIsoInTimezone(
+    dateStr: string,
+    timezone: string = DEFAULT_TIMEZONE
+): string {
+    return zonedWallClockToUtcIso(dateStr, 0, 0, 0, 0, timezone);
+}
+
+export function getDayEndIsoInTimezone(
+    dateStr: string,
+    timezone: string = DEFAULT_TIMEZONE
+): string {
+    return zonedWallClockToUtcIso(dateStr, 23, 59, 59, 999, timezone);
+}
+
+export function shiftDateString(dateStr: string, deltaDays: number): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
+    if (!match) return dateStr;
+    const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays));
+    return d.toISOString().slice(0, 10);
+}
+

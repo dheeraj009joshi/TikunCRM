@@ -56,6 +56,7 @@ import {
     type SalespersonAnalysisRow,
     type CheckInRow,
     type PartnerStoreSoldRow,
+    type PartnerStoreCheckInRow,
     type AnalyticsFilters,
     type LeadsOverTimeResponse,
     type LeadsByStageResponse,
@@ -68,6 +69,13 @@ import { TeamService } from "@/services/team-service"
 import { LeadStageService, type LeadStage } from "@/services/lead-stage-service"
 import { useAuthStore } from "@/stores/auth-store"
 import { useOrgDealershipId } from "@/hooks/use-org-dealership"
+import {
+    DEFAULT_TIMEZONE,
+    getDateStringInTimezone,
+    getDayStartIsoInTimezone,
+    getDayEndIsoInTimezone,
+    shiftDateString,
+} from "@/utils/timezone"
 import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
 
@@ -115,30 +123,37 @@ function formatRate(numerator: number, denominator: number): string {
 }
 
 function localDateString(d: Date): string {
-    return format(d, "yyyy-MM-dd")
+    return getDateStringInTimezone(d, DEFAULT_TIMEZONE)
 }
 
 function applyDatePreset(mode: DateMode): { dateFrom: string; dateTo: string; singleDate: string } {
-    const now = new Date()
+    const todayStr = getDateStringInTimezone(new Date(), DEFAULT_TIMEZONE)
+    const [y, m] = todayStr.split("-").map(Number)
     if (mode === "mtd") {
+        const firstOfMonth = `${y}-${String(m).padStart(2, "0")}-01`
         return {
-            dateFrom: localDateString(startOfMonth(now)),
-            dateTo: localDateString(now),
-            singleDate: localDateString(now),
+            dateFrom: firstOfMonth,
+            dateTo: todayStr,
+            singleDate: todayStr,
         }
     }
     if (mode === "last_month") {
-        const last = subMonths(now, 1)
+        const prevDate = new Date(Date.UTC(y, m - 2, 1))
+        const prevY = prevDate.getUTCFullYear()
+        const prevM = prevDate.getUTCMonth() + 1
+        const lastDay = new Date(Date.UTC(prevY, prevM, 0)).getUTCDate()
+        const fromStr = `${prevY}-${String(prevM).padStart(2, "0")}-01`
+        const toStr = `${prevY}-${String(prevM).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`
         return {
-            dateFrom: localDateString(startOfMonth(last)),
-            dateTo: localDateString(endOfMonth(last)),
-            singleDate: localDateString(endOfMonth(last)),
+            dateFrom: fromStr,
+            dateTo: toStr,
+            singleDate: toStr,
         }
     }
     return {
-        dateFrom: localDateString(startOfDay(new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000))),
-        dateTo: localDateString(now),
-        singleDate: localDateString(now),
+        dateFrom: shiftDateString(todayStr, -30),
+        dateTo: todayStr,
+        singleDate: todayStr,
     }
 }
 
@@ -156,25 +171,19 @@ function buildFilters(
 ): AnalyticsFilters {
     const params: AnalyticsFilters = {}
     
-    // Helper to convert local date string to UTC ISO string
-    // Uses date-fns parseISO + startOfDay/endOfDay to correctly handle local timezone
-    const toLocalStartOfDay = (dateStr: string): string => {
-        // parseISO interprets the string as local date when no timezone specified
-        const d = parseISO(dateStr)
-        return startOfDay(d).toISOString()
-    }
-    const toLocalEndOfDay = (dateStr: string): string => {
-        const d = parseISO(dateStr)
-        return endOfDay(d).toISOString()
-    }
+    // Always compute day bounds in the dealership timezone so every user sees identical numbers
+    const toDealershipStartOfDay = (dateStr: string): string =>
+        getDayStartIsoInTimezone(dateStr, DEFAULT_TIMEZONE)
+    const toDealershipEndOfDay = (dateStr: string): string =>
+        getDayEndIsoInTimezone(dateStr, DEFAULT_TIMEZONE)
     
     if (dateMode === "single" && singleDate) {
-        params.date_from = toLocalStartOfDay(singleDate)
-        params.date_to = toLocalEndOfDay(singleDate)
+        params.date_from = toDealershipStartOfDay(singleDate)
+        params.date_to = toDealershipEndOfDay(singleDate)
     } else {
         // range | mtd | last_month all use From/To
-        if (dateFrom) params.date_from = toLocalStartOfDay(dateFrom)
-        if (dateTo) params.date_to = toLocalEndOfDay(dateTo)
+        if (dateFrom) params.date_from = toDealershipStartOfDay(dateFrom)
+        if (dateTo) params.date_to = toDealershipEndOfDay(dateTo)
     }
     if (dealershipId) params.dealership_id = dealershipId
     if (assignedTo) params.assigned_to = assignedTo
@@ -1006,40 +1015,94 @@ function AnalyticsPageContent() {
                         </Card>
                     </div>
 
-                    <div>
-                        <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
-                            <Store className="h-5 w-5" />
-                            Sold by partner store
-                        </h2>
-                        <p className="text-xs text-muted-foreground -mt-2 mb-3">
-                            These rows add up to Converted. A sale is a lead marked sold in the period, or a check-in marked sold.
-                        </p>
-                        <Card className="overflow-hidden">
-                            <Table>
-                                <TableHeader>
-                                    <TableRow className="bg-muted/50">
-                                        <TableHead>Partner store</TableHead>
-                                        <TableHead className="text-right">Sold</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {!analysis.sold_by_partner_store || analysis.sold_by_partner_store.length === 0 ? (
-                                        <TableEmpty
-                                            icon={<Store className="h-10 w-10" />}
-                                            title="No sold check-ins"
-                                            description="No showroom visits were marked sold in the selected date range."
-                                        />
-                                    ) : (
-                                        analysis.sold_by_partner_store.map((row: PartnerStoreSoldRow) => (
-                                            <TableRow key={row.partner_store_id ?? "none"}>
-                                                <TableCell className="font-medium">{row.partner_store_name}</TableCell>
-                                                <TableCell className="text-right">{row.sold_count}</TableCell>
-                                            </TableRow>
-                                        ))
-                                    )}
-                                </TableBody>
-                            </Table>
-                        </Card>
+                    <div className="grid gap-6 lg:grid-cols-2">
+                        <div>
+                            <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
+                                <Store className="h-5 w-5" />
+                                Sold by partner store
+                            </h2>
+                            <p className="text-xs text-muted-foreground -mt-2 mb-3">
+                                Adds up to Converted ({analysis.summary.converted_leads}). Missing stores appear as &ldquo;No partner store&rdquo;.
+                            </p>
+                            <Card className="overflow-hidden">
+                                <Table>
+                                    <TableHeader>
+                                        <TableRow className="bg-muted/50">
+                                            <TableHead>Partner store</TableHead>
+                                            <TableHead className="text-right">Sold</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {!analysis.sold_by_partner_store || analysis.sold_by_partner_store.length === 0 ? (
+                                            <TableEmpty
+                                                icon={<Store className="h-10 w-10" />}
+                                                title="No sold cars"
+                                                description="No leads were marked sold in the selected date range."
+                                            />
+                                        ) : (
+                                            <>
+                                                {analysis.sold_by_partner_store.map((row: PartnerStoreSoldRow) => (
+                                                    <TableRow key={row.partner_store_id ?? "none"}>
+                                                        <TableCell className="font-medium">{row.partner_store_name}</TableCell>
+                                                        <TableCell className="text-right tabular-nums">{row.sold_count}</TableCell>
+                                                    </TableRow>
+                                                ))}
+                                                <TableRow className="bg-muted/30 font-semibold">
+                                                    <TableCell>Total</TableCell>
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {analysis.sold_by_partner_store.reduce((s, r) => s + r.sold_count, 0)}
+                                                    </TableCell>
+                                                </TableRow>
+                                            </>
+                                        )}
+                                    </TableBody>
+                                </Table>
+                            </Card>
+                        </div>
+
+                        <div>
+                            <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
+                                <LogIn className="h-5 w-5" />
+                                Check-ins by partner store
+                            </h2>
+                            <p className="text-xs text-muted-foreground -mt-2 mb-3">
+                                Adds up to Check-ins ({analysis.summary.total_check_ins_in_period}). Uses appointment or lead store; unassigned visits appear as &ldquo;No partner store&rdquo;.
+                            </p>
+                            <Card className="overflow-hidden">
+                                <Table>
+                                    <TableHeader>
+                                        <TableRow className="bg-muted/50">
+                                            <TableHead>Partner store</TableHead>
+                                            <TableHead className="text-right">Check-ins</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {!analysis.check_ins_by_partner_store || analysis.check_ins_by_partner_store.length === 0 ? (
+                                            <TableEmpty
+                                                icon={<LogIn className="h-10 w-10" />}
+                                                title="No check-ins"
+                                                description="No showroom check-ins in the selected date range."
+                                            />
+                                        ) : (
+                                            <>
+                                                {analysis.check_ins_by_partner_store.map((row: PartnerStoreCheckInRow) => (
+                                                    <TableRow key={row.partner_store_id ?? "none"}>
+                                                        <TableCell className="font-medium">{row.partner_store_name}</TableCell>
+                                                        <TableCell className="text-right tabular-nums">{row.check_in_count}</TableCell>
+                                                    </TableRow>
+                                                ))}
+                                                <TableRow className="bg-muted/30 font-semibold">
+                                                    <TableCell>Total</TableCell>
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {analysis.check_ins_by_partner_store.reduce((s, r) => s + r.check_in_count, 0)}
+                                                    </TableCell>
+                                                </TableRow>
+                                            </>
+                                        )}
+                                    </TableBody>
+                                </Table>
+                            </Card>
+                        </div>
                     </div>
 
                     {/* Check-ins table (showroom visits in period) */}

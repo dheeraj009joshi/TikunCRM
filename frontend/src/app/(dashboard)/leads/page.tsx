@@ -132,7 +132,7 @@ const LEAD_SOURCES = [
     { value: "walk_in", label: "Walk-in" },
 ]
 
-type ViewMode = "mine" | "unassigned" | "all" | "converted" | "fresh" | "manager_review" | "multi_campaign" | "call_next"
+type ViewMode = "mine" | "unassigned" | "all" | "converted" | "fresh" | "manager_review" | "multi_campaign" | "call_next" | "action_required"
 type DisplayView = "list" | "pipeline"
 
 /** Optional (toggleable) table columns. Customer and Actions are always shown. */
@@ -321,9 +321,11 @@ export default function LeadsPage() {
                   ? "all"
                   : filterParam === "manager_review"
                     ? "manager_review"
-                    : filterParam === "multi_campaign"
-                      ? "multi_campaign"
-                      : filterParam === "mine"
+                      : filterParam === "multi_campaign"
+                        ? "multi_campaign"
+                        : filterParam === "action_required"
+                          ? "action_required"
+                          : filterParam === "mine"
                         ? "mine"
                         : filterParam === "call_next" && isBdc
                           ? "call_next"
@@ -342,6 +344,28 @@ export default function LeadsPage() {
     const [campaignOptions, setCampaignOptions] = React.useState<CampaignFilterOption[]>([])
     const [teamMembers, setTeamMembers] = React.useState<{ id: string; first_name: string; last_name: string }[]>([])
     const [bdcAgents, setBdcAgents] = React.useState<{ id: string; first_name: string; last_name: string }[]>([])
+    const [actionRequiredCount, setActionRequiredCount] = React.useState<number>(0)
+    const [actionRequiredLoaded, setActionRequiredLoaded] = React.useState(false)
+
+    const refreshActionRequiredCount = React.useCallback(() => {
+        LeadService.getActionRequiredCount()
+            .then((res) => {
+                setActionRequiredCount(res.count || 0)
+                setActionRequiredLoaded(true)
+            })
+            .catch(() => {})
+    }, [])
+
+    React.useEffect(() => {
+        refreshActionRequiredCount()
+    }, [refreshActionRequiredCount])
+
+    // If all action-required leads are resolved while on that tab, switch back to All Leads
+    React.useEffect(() => {
+        if (viewMode === "action_required" && actionRequiredLoaded && actionRequiredCount === 0) {
+            setViewMode("all")
+        }
+    }, [viewMode, actionRequiredLoaded, actionRequiredCount])
     const [bdcAgentFilter, setBdcAgentFilter] = React.useState<string>("all")
     const [isLoading, setIsLoading] = React.useState(true)
     
@@ -448,6 +472,7 @@ export default function LeadsPage() {
         else if (filter === "fresh") setViewMode("fresh")
         else if (filter === "manager_review") setViewMode("manager_review")
         else if (filter === "multi_campaign") setViewMode("multi_campaign")
+        else if (filter === "action_required") setViewMode("action_required")
         else if (urlStatus === "converted") {
             setViewMode("converted")
             setStatus("converted")
@@ -728,6 +753,8 @@ export default function LeadsPage() {
             params.fresh_only = true
         } else if (viewMode === "multi_campaign") {
             params.multi_campaign_only = true
+        } else if (viewMode === "action_required") {
+            params.action_required_only = true
         } else if (viewMode === "converted") {
             const convertedStage = stages.find((s) => s.name === "converted")
             if (convertedStage) params.stage_id = convertedStage.id
@@ -1001,8 +1028,14 @@ export default function LeadsPage() {
     useWebSocketEvent("lead:updated", () => {
         fetchLeads()
         fetchTodayIntake()
+        refreshActionRequiredCount()
         if (displayView === "pipeline") fetchLeadsForPipeline()
-    }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
+    }, [fetchLeads, fetchTodayIntake, refreshActionRequiredCount, fetchLeadsForPipeline, displayView])
+
+    useWebSocketEvent("showroom:update", () => {
+        refreshActionRequiredCount()
+        if (viewMode === "action_required") fetchLeads()
+    }, [refreshActionRequiredCount, viewMode, fetchLeads])
 
     // WebSocket: Listen for new leads to refresh the list in real-time
     useWebSocketEvent("lead:created", () => {
@@ -1306,6 +1339,8 @@ export default function LeadsPage() {
                             params.set("filter", "manager_review")
                         } else if (mode === "multi_campaign") {
                             params.set("filter", "multi_campaign")
+                        } else if (mode === "action_required") {
+                            params.set("filter", "action_required")
                         } else if (mode === "call_next") {
                             params.set("filter", "call_next")
                         } else {
@@ -1341,6 +1376,17 @@ export default function LeadsPage() {
                         </TabsTrigger>
                         {(isDealershipAdmin || isDealershipOwner || isSuperAdmin) && (
                             <TabsTrigger value="manager_review" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">Manager review</TabsTrigger>
+                        )}
+                        {actionRequiredCount > 0 && (
+                            <TabsTrigger
+                                value="action_required"
+                                className="data-[state=active]:bg-amber-600 data-[state=active]:text-white"
+                            >
+                                Action Required
+                                <Badge variant="destructive" size="sm" className="ml-1.5 tabular-nums">
+                                    {actionRequiredCount}
+                                </Badge>
+                            </TabsTrigger>
                         )}
                     </TabsList>
                 </Tabs>

@@ -141,11 +141,18 @@ export interface PartnerStoreSoldRow {
     sold_count: number;
 }
 
+export interface PartnerStoreCheckInRow {
+    partner_store_id: string | null;
+    partner_store_name: string;
+    check_in_count: number;
+}
+
 export interface DealershipAnalysisResponse {
     summary: DealershipSummary;
     salespeople: SalespersonAnalysisRow[];
     check_ins: CheckInRow[];
     sold_by_partner_store?: PartnerStoreSoldRow[];
+    check_ins_by_partner_store?: PartnerStoreCheckInRow[];
 }
 
 /** Shared filters for all analytics endpoints */

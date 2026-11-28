@@ -34,6 +34,13 @@ import {
 import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
 import { useDealershipTimezone } from "@/hooks/use-dealership-timezone"
+import {
+    DEFAULT_TIMEZONE,
+    getDateStringInTimezone,
+    getDayStartIsoInTimezone,
+    getDayEndIsoInTimezone,
+    shiftDateString,
+} from "@/utils/timezone"
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -95,31 +102,35 @@ function localDateStr(d: Date): string {
 }
 
 function getPresetDates(mode: CohortDateMode): { dateFrom: string; dateTo: string; singleDate: string } {
-    const now = new Date()
+    const todayStr = getDateStringInTimezone(new Date(), DEFAULT_TIMEZONE)
+    const [y, m] = todayStr.split("-").map(Number)
     if (mode === "today") {
-        const s = localDateStr(now)
-        return { dateFrom: s, dateTo: s, singleDate: s }
+        return { dateFrom: todayStr, dateTo: todayStr, singleDate: todayStr }
     }
     if (mode === "yesterday") {
-        const y = subDays(now, 1)
-        const s = localDateStr(y)
-        return { dateFrom: s, dateTo: s, singleDate: s }
+        const yest = shiftDateString(todayStr, -1)
+        return { dateFrom: yest, dateTo: yest, singleDate: yest }
     }
     if (mode === "last_7") {
-        return { dateFrom: localDateStr(subDays(now, 6)), dateTo: localDateStr(now), singleDate: localDateStr(now) }
+        return { dateFrom: shiftDateString(todayStr, -6), dateTo: todayStr, singleDate: todayStr }
     }
     if (mode === "mtd") {
-        return { dateFrom: localDateStr(startOfMonth(now)), dateTo: localDateStr(now), singleDate: localDateStr(now) }
+        return { dateFrom: `${y}-${String(m).padStart(2, "0")}-01`, dateTo: todayStr, singleDate: todayStr }
     }
     if (mode === "last_month") {
-        const prev = subMonths(now, 1)
+        const prevDate = new Date(Date.UTC(y, m - 2, 1))
+        const prevY = prevDate.getUTCFullYear()
+        const prevM = prevDate.getUTCMonth() + 1
+        const lastDay = new Date(Date.UTC(prevY, prevM, 0)).getUTCDate()
+        const fromStr = `${prevY}-${String(prevM).padStart(2, "0")}-01`
+        const toStr = `${prevY}-${String(prevM).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`
         return {
-            dateFrom: localDateStr(startOfMonth(prev)),
-            dateTo: localDateStr(endOfMonth(prev)),
-            singleDate: localDateStr(startOfMonth(prev)),
+            dateFrom: fromStr,
+            dateTo: toStr,
+            singleDate: fromStr,
         }
     }
-    return { dateFrom: localDateStr(startOfMonth(now)), dateTo: localDateStr(now), singleDate: localDateStr(now) }
+    return { dateFrom: `${y}-${String(m).padStart(2, "0")}-01`, dateTo: todayStr, singleDate: todayStr }
 }
 
 function formatPct(val: number): string {
@@ -804,11 +815,11 @@ export function LeadsAnalysisTab({
             include_returning: includeReturning,
         }
         if (dateMode === "single" && singleDate) {
-            filters.date_from = startOfDay(parseISO(singleDate)).toISOString()
-            filters.date_to = endOfDay(parseISO(singleDate)).toISOString()
+            filters.date_from = getDayStartIsoInTimezone(singleDate, DEFAULT_TIMEZONE)
+            filters.date_to = getDayEndIsoInTimezone(singleDate, DEFAULT_TIMEZONE)
         } else {
-            if (dateFrom) filters.date_from = startOfDay(parseISO(dateFrom)).toISOString()
-            if (dateTo) filters.date_to = endOfDay(parseISO(dateTo)).toISOString()
+            if (dateFrom) filters.date_from = getDayStartIsoInTimezone(dateFrom, DEFAULT_TIMEZONE)
+            if (dateTo) filters.date_to = getDayEndIsoInTimezone(dateTo, DEFAULT_TIMEZONE)
         }
         if (orgDealershipId) filters.dealership_id = orgDealershipId
         if (campaigns.length) filters.campaign = campaigns

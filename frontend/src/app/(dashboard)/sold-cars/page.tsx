@@ -55,6 +55,13 @@ import { TeamService, type UserBrief } from "@/services/team-service"
 import { PartnerStoreService, type PartnerStore, type LeadPartnerDestinations } from "@/services/partner-store-service"
 import { AssignPartnerStore } from "@/components/leads/assign-partner-store"
 import { cn } from "@/lib/utils"
+import {
+    DEFAULT_TIMEZONE,
+    getDateStringInTimezone,
+    getDayStartIsoInTimezone,
+    getDayEndIsoInTimezone,
+    shiftDateString,
+} from "@/utils/timezone"
 import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
 
@@ -157,50 +164,47 @@ export default function SoldCarsPage() {
     const [loadingDropdowns, setLoadingDropdowns] = React.useState(true)
     
     // Calculate date range from preset
-    const getDateRange = React.useCallback((): { from: Date | null; to: Date | null } => {
+    const getDateRange = React.useCallback((): { from: string | null; to: string | null } => {
         if (datePreset === "all_time") {
             return { from: null, to: null }
         }
         
-        const today = new Date()
-        let from: Date
-        let to: Date
+        const todayStr = getDateStringInTimezone(new Date(), DEFAULT_TIMEZONE)
+        const [y, m, d] = todayStr.split("-").map(Number)
         
         switch (datePreset) {
             case "today":
-                from = today
-                to = today
-                break
-            case "yesterday":
-                from = subDays(today, 1)
-                to = subDays(today, 1)
-                break
-            case "this_week":
-                from = startOfWeek(today, { weekStartsOn: 1 })
-                to = endOfWeek(today, { weekStartsOn: 1 })
-                break
-            case "this_month":
-                from = startOfMonth(today)
-                to = endOfMonth(today)
-                break
+                return { from: todayStr, to: todayStr }
+            case "yesterday": {
+                const yest = shiftDateString(todayStr, -1)
+                return { from: yest, to: yest }
+            }
+            case "this_week": {
+                const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
+                const diffToMon = dow === 0 ? -6 : 1 - dow
+                const mon = shiftDateString(todayStr, diffToMon)
+                const sun = shiftDateString(mon, 6)
+                return { from: mon, to: sun }
+            }
+            case "this_month": {
+                const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+                return {
+                    from: `${y}-${String(m).padStart(2, "0")}-01`,
+                    to: `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
+                }
+            }
             case "last_7_days":
-                from = subDays(today, 6)
-                to = today
-                break
+                return { from: shiftDateString(todayStr, -6), to: todayStr }
             case "last_30_days":
-                from = subDays(today, 29)
-                to = today
-                break
+                return { from: shiftDateString(todayStr, -29), to: todayStr }
             case "custom":
-                from = customDateFrom || today
-                to = customDateTo || today
-                break
+                return {
+                    from: customDateFrom ? format(customDateFrom, "yyyy-MM-dd") : todayStr,
+                    to: customDateTo ? format(customDateTo, "yyyy-MM-dd") : todayStr,
+                }
             default:
-                from = today
-                to = today
+                return { from: todayStr, to: todayStr }
         }
-        
-        return { from, to }
     }, [datePreset, customDateFrom, customDateTo])
     
     // Load dropdowns
@@ -249,8 +253,8 @@ export default function SoldCarsPage() {
             const filters: SoldCarsFilters = {}
             
             if (from && to) {
-                filters.date_from = startOfDay(from).toISOString()
-                filters.date_to = endOfDay(to).toISOString()
+                filters.date_from = getDayStartIsoInTimezone(from, DEFAULT_TIMEZONE)
+                filters.date_to = getDayEndIsoInTimezone(to, DEFAULT_TIMEZONE)
             }
             
             if ((isSuperAdmin || isBdc) && dealershipId) {
@@ -306,7 +310,9 @@ export default function SoldCarsPage() {
         if (datePreset === "all_time") {
             dateRangeText = "All Time"
         } else if (from && to) {
-            dateRangeText = `${format(from, "MMM d, yyyy")} - ${format(to, "MMM d, yyyy")}`
+            const [fy, fm, fd] = from.split("-").map(Number)
+            const [ty, tm, td] = to.split("-").map(Number)
+            dateRangeText = `${format(new Date(fy, fm - 1, fd), "MMM d, yyyy")} - ${format(new Date(ty, tm - 1, td), "MMM d, yyyy")}`
         } else {
             dateRangeText = "Custom Range"
         }
@@ -417,10 +423,14 @@ export default function SoldCarsPage() {
         if (datePreset === "all_time") return "All Time"
         const { from, to } = getDateRange()
         if (!from || !to) return ""
-        if (format(from, "yyyy-MM-dd") === format(to, "yyyy-MM-dd")) {
-            return format(from, "MMM d, yyyy")
+        const [fy, fm, fd] = from.split("-").map(Number)
+        const [ty, tm, td] = to.split("-").map(Number)
+        const fromDate = new Date(fy, fm - 1, fd)
+        const toDate = new Date(ty, tm - 1, td)
+        if (from === to) {
+            return format(fromDate, "MMM d, yyyy")
         }
-        return `${format(from, "MMM d")} - ${format(to, "MMM d, yyyy")}`
+        return `${format(fromDate, "MMM d")} - ${format(toDate, "MMM d, yyyy")}`
     }
     
     if (!canView) {

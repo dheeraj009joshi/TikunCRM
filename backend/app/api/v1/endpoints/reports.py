@@ -211,10 +211,17 @@ class CheckInRow(BaseModel):
 
 
 class PartnerStoreSoldRow(BaseModel):
-    """Sold check-ins in the period, grouped by partner store."""
+    """Sold leads in the period, grouped by partner store."""
     partner_store_id: Optional[str] = None
     partner_store_name: str
     sold_count: int
+
+
+class PartnerStoreCheckInRow(BaseModel):
+    """Check-ins in the period, grouped by partner store."""
+    partner_store_id: Optional[str] = None
+    partner_store_name: str
+    check_in_count: int
 
 
 class DealershipAnalysisResponse(BaseModel):
@@ -222,6 +229,7 @@ class DealershipAnalysisResponse(BaseModel):
     salespeople: List[SalespersonAnalysisRow]
     check_ins: List[CheckInRow] = []  # Check-ins in period (for dedicated table)
     sold_by_partner_store: List[PartnerStoreSoldRow] = []
+    check_ins_by_partner_store: List[PartnerStoreCheckInRow] = []
 
 
 class LeadsOverTimeItem(BaseModel):
@@ -1608,8 +1616,9 @@ async def get_dealership_analysis(
             )
         )
 
-    # Check-ins table: list of showroom visits in period (for dedicated table on frontend)
+    # Check-ins table + partner-store breakdown (always adds up to total_check_ins_in_period)
     check_ins_list: List[CheckInRow] = []
+    check_ins_by_store: List[PartnerStoreCheckInRow] = []
     if activity_date_from is not None and activity_date_to is not None and not no_matching_leads:
         period_visit_filters = [
             ShowroomVisit.dealership_id == resolved_dealership_id,
@@ -1624,11 +1633,13 @@ async def get_dealership_analysis(
             check_in_list_filters.append(
                 or_(
                     Lead.sold_partner_store_id == partner_store_id,
+                    Appointment.partner_store_id == partner_store_id,
                     Lead.partner_store_id == partner_store_id,
                 )
             )
         sent_store = aliased(PartnerStore)
         sold_store = aliased(PartnerStore)
+        appt_store = aliased(PartnerStore)
         check_in_list_q = (
             select(
                 ShowroomVisit.id,
@@ -1645,12 +1656,17 @@ async def get_dealership_analysis(
                 Lead.sold_partner_store_id,
                 sold_store.name.label("sold_store_name"),
                 sold_store.brand.label("sold_store_brand"),
+                Appointment.partner_store_id.label("appt_partner_store_id"),
+                appt_store.name.label("appt_store_name"),
+                appt_store.brand.label("appt_store_brand"),
             )
             .select_from(ShowroomVisit)
             .join(Lead, Lead.id == ShowroomVisit.lead_id)
             .join(Customer, Customer.id == Lead.customer_id)
+            .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
             .outerjoin(sent_store, sent_store.id == Lead.partner_store_id)
             .outerjoin(sold_store, sold_store.id == Lead.sold_partner_store_id)
+            .outerjoin(appt_store, appt_store.id == Appointment.partner_store_id)
             .where(and_(*check_in_list_filters))
             .order_by(ShowroomVisit.checked_in_at.desc())
             .limit(500)
@@ -1669,17 +1685,21 @@ async def get_dealership_analysis(
                 )
                 for u in users_result.all():
                     user_id_to_name[u.id] = f"{u.first_name or ''} {u.last_name or ''}".strip() or str(u.id)
+        store_checkin_totals: dict[tuple[Optional[str], str], int] = {}
         for r in check_in_rows:
             lead_name = f"{r.first_name or ''} {r.last_name or ''}".strip() or "—"
             outcome_value = r.outcome.value if r.outcome else None
             sent_label = _partner_store_label(r.sent_store_name, r.sent_store_brand)
             sold_label = _partner_store_label(r.sold_store_name, r.sold_store_brand)
+            appt_label = _partner_store_label(r.appt_store_name, r.appt_store_brand)
             if outcome_value == ShowroomOutcome.SOLD.value:
-                store_name = sold_label or sent_label
-                store_id = r.sold_partner_store_id or r.partner_store_id
+                store_name = sold_label or appt_label or sent_label
+                store_id = r.sold_partner_store_id or r.appt_partner_store_id or r.partner_store_id
             else:
-                store_name = sent_label
-                store_id = r.partner_store_id
+                store_name = appt_label or sent_label or sold_label
+                store_id = r.appt_partner_store_id or r.partner_store_id or r.sold_partner_store_id
+            bucket_key = (str(store_id) if store_id else None, store_name or "No partner store")
+            store_checkin_totals[bucket_key] = store_checkin_totals.get(bucket_key, 0) + 1
             check_ins_list.append(
                 CheckInRow(
                     visit_id=str(r.id),
@@ -1694,12 +1714,24 @@ async def get_dealership_analysis(
                     partner_store_name=store_name,
                 )
             )
+        check_ins_by_store = [
+            PartnerStoreCheckInRow(
+                partner_store_id=sid,
+                partner_store_name=sname,
+                check_in_count=cnt,
+            )
+            for (sid, sname), cnt in sorted(
+                store_checkin_totals.items(),
+                key=lambda kv: (kv[0][0] is None, -kv[1], kv[0][1].lower()),
+            )
+        ]
 
     return DealershipAnalysisResponse(
         summary=summary,
         salespeople=salespeople_rows,
         check_ins=check_ins_list,
         sold_by_partner_store=sold_by_store,
+        check_ins_by_partner_store=check_ins_by_store,
     )
 
 

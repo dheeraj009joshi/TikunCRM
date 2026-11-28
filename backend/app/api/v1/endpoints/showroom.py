@@ -360,6 +360,19 @@ async def check_in(
     
     if linked_appointment:
         _confirm_appointment_on_check_in(linked_appointment)
+        if linked_appointment.partner_store_id and not lead.partner_store_id:
+            lead.partner_store_id = linked_appointment.partner_store_id
+            lead.partner_connected_at = utc_now()
+
+    if not lead.partner_store_id:
+        from app.services.lead_action_required_service import notify_missing_partner_store
+        await notify_missing_partner_store(
+            db,
+            lead,
+            current_user,
+            reason="checked in",
+            has_checkin=True,
+        )
 
     await db.commit()
     await db.refresh(visit)
@@ -454,6 +467,15 @@ async def check_out(
             if target_stage.name == "converted":
                 lead.converted_at = utc_now()
                 lead.snapshot_sold_partner()
+                from app.services.lead_action_required_service import notify_missing_partner_store
+                await notify_missing_partner_store(
+                    db,
+                    lead,
+                    current_user,
+                    reason="checked out as sold",
+                    is_converted=True,
+                    has_checkin=True,
+                )
 
         # Log activity
         _co = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
