@@ -84,6 +84,22 @@ async def shell_badges_for_user(db: AsyncSession, user: User) -> dict:
     )
     review_q = apply_dealership_scope_to_lead_query(review_q, accessible_ids, Lead)
 
+    from app.services.lead_action_required_service import action_required_condition
+
+    action_required_q = (
+        select(func.count())
+        .select_from(Lead)
+        .where(action_required_condition())
+    )
+    action_required_q = apply_dealership_scope_to_lead_query(action_required_q, accessible_ids, Lead)
+    if user.role == UserRole.SALESPERSON:
+        action_required_q = action_required_q.where(
+            or_(
+                Lead.assigned_to == user.id,
+                Lead.secondary_salesperson_id == user.id,
+            )
+        )
+
     if user.role == UserRole.SALESPERSON:
         appt_scope = Appointment.assigned_to == user.id
     elif accessible_ids is None:
@@ -147,6 +163,7 @@ async def shell_badges_for_user(db: AsyncSession, user: User) -> dict:
         "follow_ups": await _count(db, follow_q),
         "unassigned": await _count(db, unassigned_q),
         "manager_review": await _count(db, review_q),
+        "action_required": await _count(db, action_required_q),
         "notifications": notifications,
         "whatsapp_unread": whatsapp,
         "sms_unread": sms,

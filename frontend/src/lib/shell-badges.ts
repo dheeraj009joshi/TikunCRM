@@ -5,6 +5,7 @@ export type ShellBadges = {
     followUps: number
     unassigned: number
     managerReview: number
+    actionRequired: number
     notifications: number
     whatsappUnread: number
     smsUnread: number
@@ -17,6 +18,7 @@ const empty: ShellBadges = {
     followUps: 0,
     unassigned: 0,
     managerReview: 0,
+    actionRequired: 0,
     notifications: 0,
     whatsappUnread: 0,
     smsUnread: 0,
@@ -57,6 +59,7 @@ function bindSocket() {
             followUps: num(row.follow_ups) ?? state.followUps,
             unassigned: num(row.unassigned) ?? state.unassigned,
             managerReview: num(row.manager_review) ?? state.managerReview,
+            actionRequired: num(row.action_required) ?? state.actionRequired,
             notifications: num(row.notifications) ?? state.notifications,
             whatsappUnread: num(row.whatsapp_unread) ?? state.whatsappUnread,
             smsUnread: num(row.sms_unread) ?? state.smsUnread,
