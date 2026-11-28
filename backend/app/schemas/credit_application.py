@@ -41,8 +41,8 @@ class EmploymentSection(BaseModel):
 class ApplicantSection(BaseModel):
     full_name: Optional[str] = None
     date_of_birth: Optional[str] = None
-    ssn: Optional[str] = Field(None, description="Write-only; stored encrypted")
-    ssn_masked: Optional[str] = Field(None, description="Read-only masked SSN")
+    ssn: Optional[str] = Field(None, description="SSN / Tax ID (stored encrypted at rest)")
+    ssn_masked: Optional[str] = Field(None, description="Masked SSN for display fallback")
     current_residence: Optional[ResidenceSection] = None
     previous_residence: Optional[ResidenceSection] = None
     current_employment: Optional[EmploymentSection] = None

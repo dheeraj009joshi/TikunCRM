@@ -18,6 +18,7 @@ from app.models.guest import Guest
 from app.models.lead import Lead
 from app.models.lead_credit_application import (
     CreditApplicationStatus,
+    CreditApplicationType,
     LeadCreditApplication,
 )
 from app.models.user import User
@@ -57,14 +58,60 @@ def _section_to_dict(section: Any) -> Optional[dict]:
     return data
 
 
-def _dict_to_applicant(data: Optional[dict], ssn_masked: Optional[str]) -> Optional[ApplicantSection]:
-    if not data and not ssn_masked:
+def _dict_to_applicant(
+    data: Optional[dict],
+    ssn_plain: Optional[str],
+    ssn_masked: Optional[str],
+) -> Optional[ApplicantSection]:
+    if not data and not ssn_plain and not ssn_masked:
         return None
     payload = dict(data or {})
-    payload.pop("ssn", None)
+    if ssn_plain:
+        payload["ssn"] = ssn_plain
+    else:
+        payload.pop("ssn", None)
     if ssn_masked:
         payload["ssn_masked"] = ssn_masked
     return ApplicantSection(**payload)
+
+
+def _applicant_dict_from_customer(customer: Optional[Customer]) -> dict[str, Any]:
+    if not customer:
+        return {}
+    applicant: dict[str, Any] = {}
+    name = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
+    if name:
+        applicant["full_name"] = name
+    if customer.date_of_birth:
+        applicant["date_of_birth"] = customer.date_of_birth.isoformat()[:10]
+    residence: dict[str, Any] = {}
+    if customer.address:
+        residence["street"] = customer.address
+    if customer.city:
+        residence["city"] = customer.city
+    if customer.state:
+        residence["state"] = customer.state
+    if customer.postal_code:
+        residence["zip"] = customer.postal_code
+    if customer.phone:
+        residence["cell_phone"] = customer.phone
+    if residence:
+        applicant["current_residence"] = residence
+    return applicant
+
+
+def _has_meaningful_applicant_data(data: Optional[dict[str, Any]]) -> bool:
+    if not data:
+        return False
+    for key, val in data.items():
+        if key in ("ssn", "ssn_masked"):
+            continue
+        if isinstance(val, dict):
+            if any(v is not None and v != "" for v in val.values()):
+                return True
+        elif val is not None and val != "":
+            return True
+    return False
 
 
 class CreditApplicationService:
@@ -79,6 +126,23 @@ class CreditApplicationService:
         )
         app = result.scalar_one_or_none()
         if app:
+            # If a secondary customer was linked to the lead after draft creation,
+            # auto-prefill Applicant B when Applicant B is still empty.
+            if (
+                app.status == CreditApplicationStatus.DRAFT.value
+                and getattr(lead, "secondary_customer_id", None)
+                and not _has_meaningful_applicant_data(app.applicant_b)
+            ):
+                sec_r = await db.execute(
+                    select(Customer).where(Customer.id == lead.secondary_customer_id)
+                )
+                sec_cust = sec_r.scalar_one_or_none()
+                sec_data = _applicant_dict_from_customer(sec_cust)
+                if sec_data:
+                    app.applicant_b = sec_data
+                    if not app.application_type or app.application_type == CreditApplicationType.INDIVIDUAL.value:
+                        app.application_type = CreditApplicationType.JOINT.value
+                    await db.flush()
             return app
 
         lead_with_ctx = await CreditApplicationService._load_lead_context(db, lead.id)
@@ -98,31 +162,18 @@ class CreditApplicationService:
     @staticmethod
     def _apply_prefill(lead: Lead, app: LeadCreditApplication) -> None:
         customer: Optional[Customer] = getattr(lead, "customer", None)
+        secondary_customer: Optional[Customer] = getattr(lead, "secondary_customer", None)
         guest: Optional[Guest] = getattr(lead, "guest", None)
 
-        applicant_a: dict[str, Any] = {}
-        if customer:
-            name = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
-            if name:
-                applicant_a["full_name"] = name
-            if customer.date_of_birth:
-                applicant_a["date_of_birth"] = customer.date_of_birth.isoformat()
-            residence: dict[str, Any] = {}
-            if customer.address:
-                residence["street"] = customer.address
-            if customer.city:
-                residence["city"] = customer.city
-            if customer.state:
-                residence["state"] = customer.state
-            if customer.postal_code:
-                residence["zip"] = customer.postal_code
-            if customer.phone:
-                residence["cell_phone"] = customer.phone
-            if residence:
-                applicant_a["current_residence"] = residence
-
+        applicant_a = _applicant_dict_from_customer(customer)
         if applicant_a:
             app.applicant_a = applicant_a
+
+        applicant_b = _applicant_dict_from_customer(secondary_customer)
+        if applicant_b:
+            app.applicant_b = applicant_b
+            if not app.application_type:
+                app.application_type = CreditApplicationType.JOINT.value
 
         dealer: dict[str, Any] = {}
         vehicle: dict[str, Any] = {}
@@ -167,6 +218,11 @@ class CreditApplicationService:
             raise ValueError("Lead not found")
         cust_r = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
         lead.customer = cust_r.scalar_one_or_none()
+        if getattr(lead, "secondary_customer_id", None):
+            sec_r = await db.execute(select(Customer).where(Customer.id == lead.secondary_customer_id))
+            lead.secondary_customer = sec_r.scalar_one_or_none()
+        else:
+            lead.secondary_customer = None
         guest_r = await db.execute(select(Guest).where(Guest.lead_id == lead.id))
         lead.guest = guest_r.scalar_one_or_none()
         return lead
@@ -289,6 +345,29 @@ class CreditApplicationService:
                 except ValueError:
                     pass
 
+        if getattr(lead, "secondary_customer_id", None) and app.applicant_b:
+            sec_r = await db.execute(select(Customer).where(Customer.id == lead.secondary_customer_id))
+            sec_customer = sec_r.scalar_one_or_none()
+            if sec_customer:
+                sec_res = (app.applicant_b or {}).get("current_residence") or {}
+                if sec_res.get("street"):
+                    sec_customer.address = sec_res["street"]
+                if sec_res.get("city"):
+                    sec_customer.city = sec_res["city"]
+                if sec_res.get("state"):
+                    sec_customer.state = sec_res["state"]
+                if sec_res.get("zip"):
+                    sec_customer.postal_code = sec_res["zip"]
+                if sec_res.get("cell_phone"):
+                    sec_customer.phone = sec_res["cell_phone"]
+                sec_dob = app.applicant_b.get("date_of_birth")
+                if sec_dob:
+                    try:
+                        from datetime import date
+                        sec_customer.date_of_birth = date.fromisoformat(sec_dob[:10])
+                    except ValueError:
+                        pass
+
         guest_r = await db.execute(select(Guest).where(Guest.lead_id == lead.id))
         guest = guest_r.scalar_one_or_none()
         dealer = app.dealer_section or {}
@@ -332,8 +411,10 @@ class CreditApplicationService:
             if u:
                 submitted_by_name = f"{u.first_name} {u.last_name}".strip()
 
-        a_ssn = mask_ssn(decrypt_value(app.applicant_a_ssn_encrypted or ""))
-        b_ssn = mask_ssn(decrypt_value(app.applicant_b_ssn_encrypted or ""))
+        a_ssn_plain = decrypt_value(app.applicant_a_ssn_encrypted or "") or None
+        b_ssn_plain = decrypt_value(app.applicant_b_ssn_encrypted or "") or None
+        a_ssn_masked = mask_ssn(a_ssn_plain)
+        b_ssn_masked = mask_ssn(b_ssn_plain)
 
         return CreditApplicationResponse(
             id=app.id,
@@ -343,8 +424,8 @@ class CreditApplicationService:
             transaction_type=app.transaction_type,
             application_type=app.application_type,
             app_number=app.app_number,
-            applicant_a=_dict_to_applicant(app.applicant_a, a_ssn),
-            applicant_b=_dict_to_applicant(app.applicant_b, b_ssn),
+            applicant_a=_dict_to_applicant(app.applicant_a, a_ssn_plain, a_ssn_masked),
+            applicant_b=_dict_to_applicant(app.applicant_b, b_ssn_plain, b_ssn_masked),
             other_income=OtherIncomeSection.model_validate(app.other_income) if app.other_income else None,
             reference=ReferenceSection.model_validate(app.reference) if app.reference else None,
             bank_reference=BankReferenceSection.model_validate(app.bank_reference) if app.bank_reference else None,

@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Building2, Loader2, Users, ArrowUpDown, UserPlus, Search, XCircle, Phone, Mail } from "lucide-react"
+import { Building2, Loader2, Users, ArrowUpDown, UserPlus, Search, XCircle, Phone, Mail, Check } from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
 import {
     Dialog,
     DialogContent,
@@ -383,12 +384,25 @@ interface AssignSecondaryCustomerModalProps {
     onSuccess: () => void
 }
 
+function getApiErrorMessage(err: unknown, fallback: string): string {
+    const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    if (typeof detail === "string" && detail.trim()) return detail
+    if (Array.isArray(detail)) {
+        const msgs = detail
+            .map((item) => (item && typeof item === "object" && "msg" in item ? String((item as { msg?: unknown }).msg || "") : ""))
+            .filter(Boolean)
+        if (msgs.length) return msgs.join(". ")
+    }
+    return fallback
+}
+
 export function AssignSecondaryCustomerModal({
     open,
     onOpenChange,
     lead,
     onSuccess,
 }: AssignSecondaryCustomerModalProps) {
+    const { toast } = useToast()
     const [query, setQuery] = React.useState("")
     const [results, setResults] = React.useState<CustomerBrief[]>([])
     const [isSearching, setIsSearching] = React.useState(false)
@@ -397,6 +411,7 @@ export function AssignSecondaryCustomerModal({
     const [isSubmitting, setIsSubmitting] = React.useState(false)
     const [showAddForm, setShowAddForm] = React.useState(false)
     const [creatingCustomer, setCreatingCustomer] = React.useState(false)
+    const [error, setError] = React.useState<string | null>(null)
     const [addForm, setAddForm] = React.useState({ first_name: "", last_name: "", phone: "", email: "" })
     const [secDialCode, setSecDialCode] = React.useState("+1")
     const [secCountryCode, setSecCountryCode] = React.useState("US")
@@ -413,6 +428,7 @@ export function AssignSecondaryCustomerModal({
             setResults([])
             setSelectedIndex(0)
             setShowAddForm(false)
+            setError(null)
             setAddForm({ first_name: "", last_name: "", phone: "", email: "" })
             setSecDialCode("+1")
             setSecCountryCode("US")
@@ -458,7 +474,6 @@ export function AssignSecondaryCustomerModal({
         search()
     }, [open, debouncedQuery, lead?.customer_id])
 
-    const primaryCustomerId = lead?.customer_id
     const listItems: { id: string; customer?: CustomerBrief }[] = [
         { id: "none" },
         ...results.map((c) => ({ id: c.id, customer: c })),
@@ -483,15 +498,22 @@ export function AssignSecondaryCustomerModal({
 
     const handleAssign = async () => {
         if (!lead) return
+        setError(null)
         setIsSubmitting(true)
         try {
             await LeadService.updateLead(lead.id, {
                 secondary_customer_id: selectedCustomerId !== "none" ? selectedCustomerId : null,
             })
+            toast({
+                title: selectedCustomerId !== "none" ? "Secondary customer saved" : "Secondary customer cleared",
+            })
             onSuccess()
             onOpenChange(false)
         } catch (err) {
             console.error("Failed to set secondary customer:", err)
+            const msg = getApiErrorMessage(err, "Failed to save secondary customer.")
+            setError(msg)
+            toast({ title: msg, variant: "destructive" })
         } finally {
             setIsSubmitting(false)
         }
@@ -499,19 +521,25 @@ export function AssignSecondaryCustomerModal({
 
     const handleClear = async () => {
         if (!lead) return
+        setError(null)
         setIsSubmitting(true)
         try {
             await LeadService.updateLead(lead.id, { secondary_customer_id: null })
+            toast({ title: "Secondary customer removed" })
             onSuccess()
             onOpenChange(false)
         } catch (err) {
             console.error("Failed to clear secondary customer:", err)
+            const msg = getApiErrorMessage(err, "Failed to remove secondary customer.")
+            setError(msg)
+            toast({ title: msg, variant: "destructive" })
         } finally {
             setIsSubmitting(false)
         }
     }
 
     const openAddForm = () => {
+        setError(null)
         const q = query.trim()
         if (!q) {
             setAddForm({ first_name: "", last_name: "", phone: "", email: "" })
@@ -543,28 +571,48 @@ export function AssignSecondaryCustomerModal({
     const handleCreateAndAssign = async () => {
         if (!lead) return
         const { first_name, last_name, phone, email } = addForm
-        if (!first_name.trim()) return
+        if (!first_name.trim()) {
+            setError("First name is required.")
+            return
+        }
+        setError(null)
         setCreatingCustomer(true)
         try {
+            const e164Phone = phone.trim() ? toE164(phone, secDialCode) : undefined
             const newCustomer = await CustomerService.create({
                 first_name: first_name.trim(),
                 last_name: last_name.trim() || undefined,
-                phone: phone.trim() ? toE164(phone, secDialCode) : undefined,
+                phone: e164Phone || undefined,
                 email: email.trim() || undefined,
             })
+            if (newCustomer.id === lead.customer_id) {
+                const msg = "That phone or email already belongs to the primary customer. Use a different phone/email or leave blank."
+                setError(msg)
+                toast({ title: msg, variant: "destructive" })
+                return
+            }
             await LeadService.updateLead(lead.id, {
                 secondary_customer_id: newCustomer.id,
             })
+            toast({ title: "Secondary customer added" })
             onSuccess()
             onOpenChange(false)
         } catch (err) {
             console.error("Failed to create customer or assign:", err)
+            const msg = getApiErrorMessage(err, "Failed to create and assign secondary customer.")
+            setError(msg)
+            toast({ title: msg, variant: "destructive" })
         } finally {
             setCreatingCustomer(false)
         }
     }
 
     if (!lead) return null
+
+    const canSaveExisting =
+        selectedCustomerId !== "none"
+            ? selectedCustomerId !== (lead.secondary_customer_id ?? "none")
+            : Boolean(lead.secondary_customer_id)
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -579,60 +627,42 @@ export function AssignSecondaryCustomerModal({
                     </DialogDescription>
                 </DialogHeader>
 
-                {/* Search input - same style as main search */}
-                <div className="flex items-center border-b px-4">
-                    <Search className="h-5 w-5 text-muted-foreground shrink-0" />
-                    <input
-                        ref={inputRef}
-                        type="text"
-                        className="flex-1 bg-transparent px-3 py-4 text-base outline-none placeholder:text-muted-foreground"
-                        placeholder="Search customers by name, phone, or email..."
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        onKeyDown={handleKeyDown}
-                    />
-                    {isSearching && (
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                    )}
-                    {query && !isSearching && (
-                        <button
-                            type="button"
-                            onClick={() => setQuery("")}
-                            className="p-1 hover:bg-accent rounded"
-                        >
-                            <XCircle className="h-4 w-4 text-muted-foreground" />
-                        </button>
-                    )}
-                </div>
+                {error && (
+                    <div className="mx-4 mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                        {error}
+                    </div>
+                )}
 
-                {/* Results list */}
-                <div className="max-h-[320px] overflow-y-auto">
-                    {!query && (
-                        <div className="p-8 text-center text-muted-foreground">
-                            <Search className="h-12 w-12 mx-auto mb-4 opacity-20" />
-                            <p className="text-sm">Start typing to search customers</p>
-                            <p className="text-xs mt-2">
-                                Search by name, phone number, or email address
-                            </p>
-                        </div>
-                    )}
-                    {query && !isSearching && results.length === 0 && !showAddForm && (
-                        <div className="p-8 text-center text-muted-foreground">
-                            <XCircle className="h-12 w-12 mx-auto mb-4 opacity-20" />
-                            <p className="text-sm">No customers found for &quot;{query}&quot;</p>
-                            <p className="text-xs mt-2">Try a different search or add a new customer.</p>
-                            <Button
+                {!showAddForm && (
+                    <div className="flex items-center border-b px-4">
+                        <Search className="h-5 w-5 text-muted-foreground shrink-0" />
+                        <input
+                            ref={inputRef}
+                            type="text"
+                            className="flex-1 bg-transparent px-3 py-4 text-base outline-none placeholder:text-muted-foreground"
+                            placeholder="Search customers by name, phone, or email..."
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            onKeyDown={handleKeyDown}
+                        />
+                        {isSearching && (
+                            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                        )}
+                        {query && !isSearching && (
+                            <button
                                 type="button"
-                                variant="outline"
-                                className="mt-4"
-                                onClick={openAddForm}
+                                onClick={() => setQuery("")}
+                                className="p-1 hover:bg-accent rounded"
                             >
-                                <UserPlus className="h-4 w-4 mr-2" />
-                                Add new customer
-                            </Button>
-                        </div>
-                    )}
-                    {query && showAddForm && (
+                                <XCircle className="h-4 w-4 text-muted-foreground" />
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {/* Body */}
+                <div className="max-h-[380px] overflow-y-auto">
+                    {showAddForm ? (
                         <div className="p-4 space-y-4">
                             <p className="text-sm font-medium text-foreground">New secondary customer</p>
                             <div className="grid gap-3">
@@ -644,6 +674,7 @@ export function AssignSecondaryCustomerModal({
                                             value={addForm.first_name}
                                             onChange={(e) => setAddForm((f) => ({ ...f, first_name: e.target.value }))}
                                             placeholder="First name"
+                                            autoFocus
                                         />
                                     </div>
                                     <div className="space-y-2">
@@ -657,7 +688,7 @@ export function AssignSecondaryCustomerModal({
                                     </div>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="sec-phone">Phone</Label>
+                                    <Label htmlFor="sec-phone">Phone (optional)</Label>
                                     <div className="flex gap-2 w-full min-w-0">
                                         <Select
                                             value={secDialCode}
@@ -696,7 +727,7 @@ export function AssignSecondaryCustomerModal({
                                     <p className="text-xs text-muted-foreground">Country: {secCountryCode}</p>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="sec-email">Email</Label>
+                                    <Label htmlFor="sec-email">Email (optional)</Label>
                                     <Input
                                         id="sec-email"
                                         type="email"
@@ -706,14 +737,17 @@ export function AssignSecondaryCustomerModal({
                                     />
                                 </div>
                             </div>
-                            <div className="flex gap-2">
+                            <div className="flex gap-2 pt-1">
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    onClick={() => setShowAddForm(false)}
+                                    onClick={() => {
+                                        setShowAddForm(false)
+                                        setError(null)
+                                    }}
                                     disabled={creatingCustomer}
                                 >
-                                    Back
+                                    Back to search
                                 </Button>
                                 <Button
                                     onClick={handleCreateAndAssign}
@@ -725,82 +759,139 @@ export function AssignSecondaryCustomerModal({
                                 </Button>
                             </div>
                         </div>
-                    )}
-                    {query && results.length > 0 && (
-                        <div className="py-2">
-                            <div className="px-4 py-1.5 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                                Select a customer ({results.length})
-                            </div>
-                            {listItems.map((item, index) => (
-                                <button
-                                    key={item.id}
-                                    type="button"
-                                    className={cn(
-                                        "w-full flex items-center gap-4 px-4 py-3 text-left hover:bg-accent transition-colors",
-                                        selectedCustomerId === item.id && "bg-accent",
-                                        index === effectiveIndex && "bg-accent"
-                                    )}
-                                    onClick={() => setSelectedCustomerId(item.id)}
-                                    onMouseEnter={() => setSelectedIndex(index)}
-                                >
-                                    {item.id === "none" ? (
-                                        <>
-                                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground text-sm">
-                                                —
-                                            </div>
-                                            <div className="flex-1 min-w-0 text-muted-foreground">
-                                                None (clear secondary customer)
-                                            </div>
-                                        </>
-                                    ) : item.customer ? (
-                                        <>
-                                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary font-medium">
-                                                {item.customer.first_name?.[0]?.toUpperCase() || "?"}
-                                                {item.customer.last_name?.[0]?.toUpperCase() ?? ""}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <p className="font-medium truncate">{getCustomerFullName(item.customer)}</p>
-                                                <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground">
-                                                    {item.customer.phone && (
-                                                        <span className="flex items-center gap-1 truncate">
-                                                            <Phone className="h-3 w-3" />
-                                                            {item.customer.phone}
-                                                        </span>
-                                                    )}
-                                                    {item.customer.email && (
-                                                        <span className="flex items-center gap-1 truncate">
-                                                            <Mail className="h-3 w-3" />
-                                                            {item.customer.email}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </>
-                                    ) : null}
-                                </button>
-                            ))}
-                        </div>
+                    ) : (
+                        <>
+                            {!query && (
+                                <div className="p-8 text-center text-muted-foreground">
+                                    <Search className="h-10 w-10 mx-auto mb-3 opacity-20" />
+                                    <p className="text-sm">Start typing to search existing customers</p>
+                                    <p className="text-xs mt-1">
+                                        Search by name, phone number, or email — or create a new one below.
+                                    </p>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="mt-4"
+                                        onClick={openAddForm}
+                                    >
+                                        <UserPlus className="h-4 w-4 mr-2" />
+                                        Create new secondary customer
+                                    </Button>
+                                </div>
+                            )}
+                            {query && !isSearching && results.length === 0 && (
+                                <div className="p-8 text-center text-muted-foreground">
+                                    <XCircle className="h-10 w-10 mx-auto mb-3 opacity-20" />
+                                    <p className="text-sm">No customers found for &quot;{query}&quot;</p>
+                                    <p className="text-xs mt-1">Try a different search or add a new customer.</p>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="mt-4"
+                                        onClick={openAddForm}
+                                    >
+                                        <UserPlus className="h-4 w-4 mr-2" />
+                                        Add new customer
+                                    </Button>
+                                </div>
+                            )}
+                            {query && results.length > 0 && (
+                                <div className="py-2">
+                                    <div className="flex items-center justify-between px-4 py-1.5">
+                                        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                                            Select a customer ({results.length})
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 text-xs"
+                                            onClick={openAddForm}
+                                        >
+                                            <UserPlus className="h-3.5 w-3.5 mr-1" />
+                                            New customer
+                                        </Button>
+                                    </div>
+                                    {listItems.map((item, index) => {
+                                        const isSelected = selectedCustomerId === item.id
+                                        return (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                className={cn(
+                                                    "w-full flex items-center gap-4 px-4 py-3 text-left hover:bg-accent transition-colors",
+                                                    isSelected && "bg-accent/80",
+                                                    index === effectiveIndex && !isSelected && "bg-accent/40"
+                                                )}
+                                                onClick={() => setSelectedCustomerId(item.id)}
+                                                onMouseEnter={() => setSelectedIndex(index)}
+                                            >
+                                                {item.id === "none" ? (
+                                                    <>
+                                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground text-sm">
+                                                            —
+                                                        </div>
+                                                        <div className="flex-1 min-w-0 text-muted-foreground">
+                                                            None (clear secondary customer)
+                                                        </div>
+                                                    </>
+                                                ) : item.customer ? (
+                                                    <>
+                                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary font-medium">
+                                                            {item.customer.first_name?.[0]?.toUpperCase() || "?"}
+                                                            {item.customer.last_name?.[0]?.toUpperCase() ?? ""}
+                                                        </div>
+                                                        <div className="flex-1 min-w-0">
+                                                            <p className="font-medium truncate">{getCustomerFullName(item.customer)}</p>
+                                                            <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground">
+                                                                {item.customer.phone && (
+                                                                    <span className="flex items-center gap-1 truncate">
+                                                                        <Phone className="h-3 w-3" />
+                                                                        {item.customer.phone}
+                                                                    </span>
+                                                                )}
+                                                                {item.customer.email && (
+                                                                    <span className="flex items-center gap-1 truncate">
+                                                                        <Mail className="h-3 w-3" />
+                                                                        {item.customer.email}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </>
+                                                ) : null}
+                                                {isSelected && (
+                                                    <Check className="h-4 w-4 text-primary shrink-0" />
+                                                )}
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+                            )}
+                        </>
                     )}
                 </div>
 
-                <DialogFooter className="border-t px-4 py-3">
-                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-                        Cancel
-                    </Button>
-                    {lead.secondary_customer_id && (
-                        <Button variant="outline" onClick={handleClear} disabled={isSubmitting}>
-                            Clear secondary
+                {!showAddForm && (
+                    <DialogFooter className="border-t px-4 py-3">
+                        <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+                            Cancel
                         </Button>
-                    )}
-                    <Button
-                        onClick={handleAssign}
-                        disabled={isSubmitting}
-                        loading={isSubmitting}
-                        loadingText="Saving..."
-                    >
-                        Save
-                    </Button>
-                </DialogFooter>
+                        {lead.secondary_customer_id && (
+                            <Button variant="outline" onClick={handleClear} disabled={isSubmitting}>
+                                Clear secondary
+                            </Button>
+                        )}
+                        <Button
+                            onClick={handleAssign}
+                            disabled={isSubmitting || !canSaveExisting}
+                            loading={isSubmitting}
+                            loadingText="Saving..."
+                        >
+                            Save
+                        </Button>
+                    </DialogFooter>
+                )}
             </DialogContent>
         </Dialog>
     )

@@ -1660,6 +1660,9 @@ async def update_lead(
     for field, value in lead_update_data.items():
         setattr(lead, field, value)
 
+    if "secondary_customer_id" in lead_update_data:
+        lead.secondary_customer = new_secondary_customer
+
     if lead.secondary_customer_id and lead.customer_id and lead.secondary_customer_id == lead.customer_id:
         lead.secondary_customer_id = None
         lead.secondary_customer = None

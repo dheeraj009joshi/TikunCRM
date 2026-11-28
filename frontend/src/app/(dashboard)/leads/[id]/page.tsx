@@ -5099,7 +5099,13 @@ export default function LeadDetailsPage() {
                                                 ? getCustomerFullName(lead.secondary_customer)
                                                 : null
                                         }
+                                        secondaryCustomer={lead?.secondary_customer ?? null}
                                         hasSecondaryCustomer={!!lead?.secondary_customer_id}
+                                        onManageSecondaryCustomer={
+                                            !isMentionOnly
+                                                ? () => setShowSecondaryCustomerModal(true)
+                                                : undefined
+                                        }
                                     />
                                 )}
                             </TabsContent>

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, Save, Send, Edit, FileText } from "lucide-react"
+import { Loader2, Save, Send, Edit, FileText, Copy, UserPlus, RefreshCw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 
 import { Button } from "@/components/ui/button"
@@ -40,10 +40,13 @@ import {
 } from "@/components/credit-app/form-fields"
 import { CreditAppStipsSection } from "@/components/credit-app/credit-app-stips-section"
 import { CreditApplicationService } from "@/services/credit-application-service"
+import { getCustomerFullName, type CustomerBrief } from "@/services/customer-service"
 import type {
   ApplicantSection,
   CreditApplication,
   CreditApplicationUpdatePayload,
+  EmploymentSection,
+  ResidenceSection,
 } from "@/types/credit-application"
 
 interface LeadCreditAppFormProps {
@@ -51,7 +54,82 @@ interface LeadCreditAppFormProps {
   dealershipId?: string | null
   primaryCustomerName?: string
   secondaryCustomerName?: string | null
+  secondaryCustomer?: CustomerBrief | null
   hasSecondaryCustomer?: boolean
+  onManageSecondaryCustomer?: () => void
+}
+
+function hasResidenceAddress(res?: ResidenceSection | null): boolean {
+  if (!res) return false
+  return Boolean(
+    res.street?.trim() ||
+      res.apt?.trim() ||
+      res.city?.trim() ||
+      res.state?.trim() ||
+      res.zip?.trim()
+  )
+}
+
+function copyResidenceAddress(
+  source: ResidenceSection | null | undefined,
+  target: ResidenceSection | null | undefined
+): ResidenceSection {
+  return {
+    ...(target ?? {}),
+    street: source?.street ?? "",
+    apt: source?.apt ?? "",
+    city: source?.city ?? "",
+    state: source?.state ?? "",
+    zip: source?.zip ?? "",
+  }
+}
+
+function copyResidenceToEmployment(
+  source: ResidenceSection | null | undefined,
+  target: EmploymentSection | null | undefined
+): EmploymentSection {
+  const streetLine = [source?.street?.trim(), source?.apt?.trim()]
+    .filter(Boolean)
+    .join(" ")
+  return {
+    ...(target ?? {}),
+    address: streetLine,
+    city: source?.city ?? "",
+    state: source?.state ?? "",
+    zip: source?.zip ?? "",
+  }
+}
+
+function formatSingleLineAddress(source?: ResidenceSection | null): string {
+  if (!source) return ""
+  const street = [source.street?.trim(), source.apt?.trim()].filter(Boolean).join(" ")
+  const cityState = [source.city?.trim(), source.state?.trim()].filter(Boolean).join(", ")
+  const cityStateZip = [cityState, source.zip?.trim()].filter(Boolean).join(" ")
+  return [street, cityStateZip].filter(Boolean).join(", ")
+}
+
+function buildApplicantFromCustomer(
+  customer: CustomerBrief,
+  existing?: ApplicantSection | null
+): ApplicantSection {
+  const curr = existing ?? {}
+  const currRes = curr.current_residence ?? {}
+  const fullName = getCustomerFullName(customer)
+  return {
+    ...curr,
+    full_name: fullName && fullName !== "Unknown" ? fullName : curr.full_name,
+    date_of_birth: customer.date_of_birth
+      ? customer.date_of_birth.slice(0, 10)
+      : curr.date_of_birth,
+    current_residence: {
+      ...currRes,
+      street: customer.address ?? currRes.street,
+      city: customer.city ?? currRes.city,
+      state: customer.state ?? currRes.state,
+      zip: customer.postal_code ?? currRes.zip,
+      cell_phone: customer.phone ?? currRes.cell_phone,
+    },
+  }
 }
 
 function toPayload(
@@ -59,10 +137,8 @@ function toPayload(
   ssnA: string,
   ssnB: string
 ): CreditApplicationUpdatePayload {
-  const applicant_a: ApplicantSection = { ...(app.applicant_a ?? {}) }
-  const applicant_b: ApplicantSection = { ...(app.applicant_b ?? {}) }
-  if (ssnA.trim()) applicant_a.ssn = ssnA.trim()
-  if (ssnB.trim()) applicant_b.ssn = ssnB.trim()
+  const applicant_a: ApplicantSection = { ...(app.applicant_a ?? {}), ssn: ssnA.trim() }
+  const applicant_b: ApplicantSection = { ...(app.applicant_b ?? {}), ssn: ssnB.trim() }
   return { ...app, applicant_a, applicant_b }
 }
 
@@ -86,7 +162,9 @@ export function LeadCreditAppForm({
   dealershipId,
   primaryCustomerName,
   secondaryCustomerName,
+  secondaryCustomer,
   hasSecondaryCustomer,
+  onManageSecondaryCustomer,
 }: LeadCreditAppFormProps) {
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(true)
@@ -94,6 +172,12 @@ export function LeadCreditAppForm({
   const [submitting, setSubmitting] = React.useState(false)
   const [status, setStatus] = React.useState<"draft" | "submitted">("draft")
   const [meta, setMeta] = React.useState<{ updated_by_name?: string; submitted_by_name?: string; submitted_at?: string }>({})
+  const [openSections, setOpenSections] = React.useState<string[]>([
+    "header",
+    "applicant-a",
+    "dealer",
+    "stips",
+  ])
   const [form, setForm] = React.useState<CreditApplicationUpdatePayload>({
     application_type: "individual",
     applicant_a: {},
@@ -107,6 +191,7 @@ export function LeadCreditAppForm({
   const [ssnA, setSsnA] = React.useState("")
   const [ssnB, setSsnB] = React.useState("")
   const [showRevertDialog, setShowRevertDialog] = React.useState(false)
+  const prevSecondaryIdRef = React.useRef<string | null | undefined>(undefined)
 
   const isSubmitted = status === "submitted"
   const disabled = isSubmitted
@@ -115,15 +200,19 @@ export function LeadCreditAppForm({
     setLoading(true)
     try {
       const data = await CreditApplicationService.get(leadId)
-      setForm(appToFormState(data))
+      const nextForm = appToFormState(data)
+      setForm(nextForm)
       setStatus(data.status)
       setMeta({
         updated_by_name: data.updated_by_name ?? undefined,
         submitted_by_name: data.submitted_by_name ?? undefined,
         submitted_at: data.submitted_at ?? undefined,
       })
-      setSsnA("")
-      setSsnB("")
+      setSsnA(data.applicant_a?.ssn ?? "")
+      setSsnB(data.applicant_b?.ssn ?? "")
+      if (nextForm.application_type === "joint" || nextForm.application_type === "business") {
+        setOpenSections((prev) => (prev.includes("applicant-b") ? prev : [...prev, "applicant-b"]))
+      }
     } catch (e) {
       console.error(e)
       toast({ title: "Failed to load credit application", variant: "destructive" })
@@ -135,6 +224,35 @@ export function LeadCreditAppForm({
   React.useEffect(() => {
     load()
   }, [load])
+
+  // When a secondary customer is added or changed on the lead while editing a draft,
+  // switch to Joint (if Individual) and prefill Applicant B if empty.
+  React.useEffect(() => {
+    const secId = secondaryCustomer?.id ?? null
+    if (prevSecondaryIdRef.current === undefined) {
+      prevSecondaryIdRef.current = secId
+      return
+    }
+    if (prevSecondaryIdRef.current === secId) return
+    prevSecondaryIdRef.current = secId
+
+    if (secondaryCustomer && !isSubmitted) {
+      setForm((prev) => {
+        const nextType =
+          !prev.application_type || prev.application_type === "individual"
+            ? "joint"
+            : prev.application_type
+        return {
+          ...prev,
+          application_type: nextType,
+          applicant_b: buildApplicantFromCustomer(secondaryCustomer, prev.applicant_b),
+        }
+      })
+      setOpenSections((prev) =>
+        prev.includes("applicant-b") ? prev : [...prev, "applicant-b"]
+      )
+    }
+  }, [secondaryCustomer, isSubmitted])
 
   const update = (patch: Partial<CreditApplicationUpdatePayload>) => {
     setForm((prev) => ({ ...prev, ...patch }))
@@ -153,8 +271,8 @@ export function LeadCreditAppForm({
         submitted_by_name: data.submitted_by_name ?? undefined,
         submitted_at: data.submitted_at ?? undefined,
       })
-      setSsnA("")
-      setSsnB("")
+      setSsnA(data.applicant_a?.ssn ?? "")
+      setSsnB(data.applicant_b?.ssn ?? "")
       toast({
         title: revertToDraft ? "Application reopened for editing" : "Draft saved",
       })
@@ -182,8 +300,8 @@ export function LeadCreditAppForm({
         submitted_by_name: data.submitted_by_name ?? undefined,
         submitted_at: data.submitted_at ?? undefined,
       })
-      setSsnA("")
-      setSsnB("")
+      setSsnA(data.applicant_a?.ssn ?? "")
+      setSsnB(data.applicant_b?.ssn ?? "")
       toast({ title: "Credit application submitted" })
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
@@ -254,7 +372,83 @@ export function LeadCreditAppForm({
         All fields are optional. Save a draft anytime or submit when ready.
       </p>
 
-      <Accordion type="multiple" defaultValue={["header", "applicant-a", "dealer", "stips"]} className="w-full">
+      {/* Secondary customer / Co-applicant bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-2.5">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            Secondary customer / Co-applicant
+          </p>
+          {secondaryCustomer ? (
+            <p className="text-sm font-medium mt-0.5 truncate">
+              {getCustomerFullName(secondaryCustomer)}
+              {(secondaryCustomer.phone || secondaryCustomer.email) && (
+                <span className="font-normal text-muted-foreground">
+                  {" · "}
+                  {[secondaryCustomer.phone, secondaryCustomer.email].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground mt-0.5">
+              None linked to this lead
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {secondaryCustomer && !disabled && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => {
+                update({
+                  application_type:
+                    !form.application_type || form.application_type === "individual"
+                      ? "joint"
+                      : form.application_type,
+                  applicant_b: buildApplicantFromCustomer(secondaryCustomer, applicantB),
+                })
+                setOpenSections((prev) =>
+                  prev.includes("applicant-b") ? prev : [...prev, "applicant-b"]
+                )
+                toast({ title: "Applicant B filled from secondary customer" })
+              }}
+            >
+              <Copy className="h-3.5 w-3.5 mr-1" />
+              Fill Applicant B
+            </Button>
+          )}
+          {onManageSecondaryCustomer && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={onManageSecondaryCustomer}
+            >
+              {secondaryCustomer ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                  Change secondary
+                </>
+              ) : (
+                <>
+                  <UserPlus className="h-3.5 w-3.5 mr-1" />
+                  Add secondary customer
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <Accordion
+        type="multiple"
+        value={openSections}
+        onValueChange={(v) => setOpenSections(Array.isArray(v) ? v : v ? [v] : [])}
+        className="w-full"
+      >
         <AccordionItem value="header">
           <AccordionTrigger>Application header</AccordionTrigger>
           <AccordionContent>
@@ -281,12 +475,16 @@ export function LeadCreditAppForm({
                 <Label className="text-xs">Type of credit</Label>
                 <Select
                   value={form.application_type ?? "individual"}
-                  onValueChange={(v) =>
-                    update({
-                      application_type:
-                        v === "individual" || v === "joint" || v === "business" ? v : "individual",
-                    })
-                  }
+                  onValueChange={(v) => {
+                    const nextType =
+                      v === "individual" || v === "joint" || v === "business" ? v : "individual"
+                    update({ application_type: nextType })
+                    if (nextType === "joint" || nextType === "business") {
+                      setOpenSections((prev) =>
+                        prev.includes("applicant-b") ? prev : [...prev, "applicant-b"]
+                      )
+                    }
+                  }}
                   disabled={disabled}
                 >
                   <SelectTrigger>
@@ -333,11 +531,9 @@ export function LeadCreditAppForm({
               <div className="space-y-1.5">
                 <Label className="text-xs">SSN / Tax ID</Label>
                 <Input
-                  type="password"
+                  type="text"
                   autoComplete="off"
-                  placeholder={
-                    applicantA.ssn_masked ? `On file: ${applicantA.ssn_masked}` : "Enter to update"
-                  }
+                  placeholder="Optional"
                   value={ssnA}
                   onChange={(e) => setSsnA(e.target.value)}
                   disabled={disabled}
@@ -356,7 +552,31 @@ export function LeadCreditAppForm({
               />
             </div>
             <div>
-              <p className="text-sm font-medium mb-2">Previous residence</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-sm font-medium">Previous residence</p>
+                {!disabled && hasResidenceAddress(applicantA.current_residence) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs px-2.5"
+                    onClick={() =>
+                      update({
+                        applicant_a: {
+                          ...applicantA,
+                          previous_residence: copyResidenceAddress(
+                            applicantA.current_residence,
+                            applicantA.previous_residence
+                          ),
+                        },
+                      })
+                    }
+                  >
+                    <Copy className="h-3 w-3 mr-1" />
+                    Copy from current residence
+                  </Button>
+                )}
+              </div>
               <ResidenceFields
                 prefix="Previous"
                 value={applicantA.previous_residence}
@@ -367,7 +587,31 @@ export function LeadCreditAppForm({
               />
             </div>
             <div>
-              <p className="text-sm font-medium mb-2">Current employment</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-sm font-medium">Current employment</p>
+                {!disabled && hasResidenceAddress(applicantA.current_residence) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs px-2.5"
+                    onClick={() =>
+                      update({
+                        applicant_a: {
+                          ...applicantA,
+                          current_employment: copyResidenceToEmployment(
+                            applicantA.current_residence,
+                            applicantA.current_employment
+                          ),
+                        },
+                      })
+                    }
+                  >
+                    <Copy className="h-3 w-3 mr-1" />
+                    Copy address from above
+                  </Button>
+                )}
+              </div>
               <EmploymentFields
                 prefix="Current"
                 value={applicantA.current_employment}
@@ -378,7 +622,31 @@ export function LeadCreditAppForm({
               />
             </div>
             <div>
-              <p className="text-sm font-medium mb-2">Previous employment</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-sm font-medium">Previous employment</p>
+                {!disabled && hasResidenceAddress(applicantA.current_residence) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs px-2.5"
+                    onClick={() =>
+                      update({
+                        applicant_a: {
+                          ...applicantA,
+                          previous_employment: copyResidenceToEmployment(
+                            applicantA.current_residence,
+                            applicantA.previous_employment
+                          ),
+                        },
+                      })
+                    }
+                  >
+                    <Copy className="h-3 w-3 mr-1" />
+                    Copy address from above
+                  </Button>
+                )}
+              </div>
               <EmploymentFields
                 prefix="Previous"
                 value={applicantA.previous_employment}
@@ -389,7 +657,31 @@ export function LeadCreditAppForm({
               />
             </div>
             <div>
-              <p className="text-sm font-medium mb-2">Secondary employment</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-sm font-medium">Secondary employment</p>
+                {!disabled && hasResidenceAddress(applicantA.current_residence) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs px-2.5"
+                    onClick={() =>
+                      update({
+                        applicant_a: {
+                          ...applicantA,
+                          secondary_employment: copyResidenceToEmployment(
+                            applicantA.current_residence,
+                            applicantA.secondary_employment
+                          ),
+                        },
+                      })
+                    }
+                  >
+                    <Copy className="h-3 w-3 mr-1" />
+                    Copy address from above
+                  </Button>
+                )}
+              </div>
               <EmploymentFields
                 prefix="Secondary"
                 value={applicantA.secondary_employment}
@@ -402,9 +694,13 @@ export function LeadCreditAppForm({
           </AccordionContent>
         </AccordionItem>
 
-        {(form.application_type === "joint" || form.application_type === "business") && (
+        {(form.application_type === "joint" ||
+          form.application_type === "business" ||
+          Boolean(secondaryCustomer)) && (
           <AccordionItem value="applicant-b">
-            <AccordionTrigger>Applicant B</AccordionTrigger>
+            <AccordionTrigger>
+              Applicant B{secondaryCustomerName ? ` · ${secondaryCustomerName}` : ""}
+            </AccordionTrigger>
             <AccordionContent className="space-y-6">
               <FieldGrid cols={3}>
                 <TextField
@@ -427,11 +723,9 @@ export function LeadCreditAppForm({
                 <div className="space-y-1.5">
                   <Label className="text-xs">SSN / Tax ID</Label>
                   <Input
-                    type="password"
+                    type="text"
                     autoComplete="off"
-                    placeholder={
-                      applicantB.ssn_masked ? `On file: ${applicantB.ssn_masked}` : "Enter to update"
-                    }
+                    placeholder="Optional"
                     value={ssnB}
                     onChange={(e) => setSsnB(e.target.value)}
                     disabled={disabled}
@@ -439,7 +733,31 @@ export function LeadCreditAppForm({
                 </div>
               </FieldGrid>
               <div>
-                <p className="text-sm font-medium mb-2">Current residence</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-sm font-medium">Current residence</p>
+                  {!disabled && hasResidenceAddress(applicantA.current_residence) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs px-2.5"
+                      onClick={() =>
+                        update({
+                          applicant_b: {
+                            ...applicantB,
+                            current_residence: copyResidenceAddress(
+                              applicantA.current_residence,
+                              applicantB.current_residence
+                            ),
+                          },
+                        })
+                      }
+                    >
+                      <Copy className="h-3 w-3 mr-1" />
+                      Copy from Applicant A
+                    </Button>
+                  )}
+                </div>
                 <ResidenceFields
                   prefix="Current"
                   value={applicantB.current_residence}
@@ -450,7 +768,36 @@ export function LeadCreditAppForm({
                 />
               </div>
               <div>
-                <p className="text-sm font-medium mb-2">Previous residence</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-sm font-medium">Previous residence</p>
+                  {!disabled &&
+                    (hasResidenceAddress(applicantB.current_residence) ||
+                      hasResidenceAddress(applicantA.current_residence)) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs px-2.5"
+                        onClick={() => {
+                          const src = hasResidenceAddress(applicantB.current_residence)
+                            ? applicantB.current_residence
+                            : applicantA.current_residence
+                          update({
+                            applicant_b: {
+                              ...applicantB,
+                              previous_residence: copyResidenceAddress(
+                                src,
+                                applicantB.previous_residence
+                              ),
+                            },
+                          })
+                        }}
+                      >
+                        <Copy className="h-3 w-3 mr-1" />
+                        Copy address from above
+                      </Button>
+                    )}
+                </div>
                 <ResidenceFields
                   prefix="Previous"
                   value={applicantB.previous_residence}
@@ -461,7 +808,36 @@ export function LeadCreditAppForm({
                 />
               </div>
               <div>
-                <p className="text-sm font-medium mb-2">Current employment</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-sm font-medium">Current employment</p>
+                  {!disabled &&
+                    (hasResidenceAddress(applicantB.current_residence) ||
+                      hasResidenceAddress(applicantA.current_residence)) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs px-2.5"
+                        onClick={() => {
+                          const src = hasResidenceAddress(applicantB.current_residence)
+                            ? applicantB.current_residence
+                            : applicantA.current_residence
+                          update({
+                            applicant_b: {
+                              ...applicantB,
+                              current_employment: copyResidenceToEmployment(
+                                src,
+                                applicantB.current_employment
+                              ),
+                            },
+                          })
+                        }}
+                      >
+                        <Copy className="h-3 w-3 mr-1" />
+                        Copy address from above
+                      </Button>
+                    )}
+                </div>
                 <EmploymentFields
                   prefix="Current"
                   value={applicantB.current_employment}
@@ -472,7 +848,36 @@ export function LeadCreditAppForm({
                 />
               </div>
               <div>
-                <p className="text-sm font-medium mb-2">Previous employment</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-sm font-medium">Previous employment</p>
+                  {!disabled &&
+                    (hasResidenceAddress(applicantB.current_residence) ||
+                      hasResidenceAddress(applicantA.current_residence)) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs px-2.5"
+                        onClick={() => {
+                          const src = hasResidenceAddress(applicantB.current_residence)
+                            ? applicantB.current_residence
+                            : applicantA.current_residence
+                          update({
+                            applicant_b: {
+                              ...applicantB,
+                              previous_employment: copyResidenceToEmployment(
+                                src,
+                                applicantB.previous_employment
+                              ),
+                            },
+                          })
+                        }}
+                      >
+                        <Copy className="h-3 w-3 mr-1" />
+                        Copy address from above
+                      </Button>
+                    )}
+                </div>
                 <EmploymentFields
                   prefix="Previous"
                   value={applicantB.previous_employment}
@@ -483,7 +888,36 @@ export function LeadCreditAppForm({
                 />
               </div>
               <div>
-                <p className="text-sm font-medium mb-2">Secondary employment</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p className="text-sm font-medium">Secondary employment</p>
+                  {!disabled &&
+                    (hasResidenceAddress(applicantB.current_residence) ||
+                      hasResidenceAddress(applicantA.current_residence)) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs px-2.5"
+                        onClick={() => {
+                          const src = hasResidenceAddress(applicantB.current_residence)
+                            ? applicantB.current_residence
+                            : applicantA.current_residence
+                          update({
+                            applicant_b: {
+                              ...applicantB,
+                              secondary_employment: copyResidenceToEmployment(
+                                src,
+                                applicantB.secondary_employment
+                              ),
+                            },
+                          })
+                        }}
+                      >
+                        <Copy className="h-3 w-3 mr-1" />
+                        Copy address from above
+                      </Button>
+                    )}
+                </div>
                 <EmploymentFields
                   prefix="Secondary"
                   value={applicantB.secondary_employment}
@@ -543,14 +977,36 @@ export function LeadCreditAppForm({
                 }
                 disabled={disabled}
               />
-              <TextField
-                label="Reference address"
-                value={form.reference?.address}
-                onChange={(v) =>
-                  update({ reference: { ...(form.reference ?? {}), address: v } })
-                }
-                disabled={disabled}
-              />
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs">Reference address</Label>
+                  {!disabled && hasResidenceAddress(applicantA.current_residence) && (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                      onClick={() =>
+                        update({
+                          reference: {
+                            ...(form.reference ?? {}),
+                            address: formatSingleLineAddress(applicantA.current_residence),
+                          },
+                        })
+                      }
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy address from above
+                    </button>
+                  )}
+                </div>
+                <Input
+                  type="text"
+                  value={form.reference?.address ?? ""}
+                  onChange={(e) =>
+                    update({ reference: { ...(form.reference ?? {}), address: e.target.value } })
+                  }
+                  disabled={disabled}
+                />
+              </div>
               <TextField
                 label="Relationship"
                 value={form.reference?.relationship}
