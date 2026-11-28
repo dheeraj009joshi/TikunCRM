@@ -8,6 +8,8 @@ from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import UserRole
+from app.core.timezone import utc_now
+from app.models.appointment import Appointment
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.lead_stage import LeadStage
@@ -55,6 +57,51 @@ def missing_store_labels(
     if is_converted and not sold_partner_store_id:
         missing.append("Sold To")
     return missing
+
+
+async def sync_lead_partner_store_from_appointments(
+    db: AsyncSession,
+    lead: Lead,
+    *,
+    preferred_appointment: Optional[Appointment] = None,
+    is_converted: bool = False,
+) -> bool:
+    """
+    If a lead is missing partner_store_id (or sold_partner_store_id when converted),
+    fill it from the linked/latest appointment's partner_store_id before flagging or
+    snapshotting sold partner store.
+    Returns True if the lead was updated.
+    """
+    updated = False
+    store_id = lead.partner_store_id or lead.sold_partner_store_id
+
+    if not store_id and preferred_appointment and preferred_appointment.partner_store_id:
+        store_id = preferred_appointment.partner_store_id
+
+    if not store_id:
+        store_id = (
+            await db.execute(
+                select(Appointment.partner_store_id)
+                .where(
+                    Appointment.lead_id == lead.id,
+                    Appointment.partner_store_id.is_not(None),
+                )
+                .order_by(Appointment.scheduled_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    if store_id:
+        if not lead.partner_store_id:
+            lead.partner_store_id = store_id
+            if not lead.partner_connected_at:
+                lead.partner_connected_at = utc_now()
+            updated = True
+        if is_converted and not lead.sold_partner_store_id:
+            lead.sold_partner_store_id = store_id
+            updated = True
+
+    return updated
 
 
 async def notify_missing_partner_store(

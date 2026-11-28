@@ -370,12 +370,19 @@ async def check_in(
     
     if linked_appointment:
         _confirm_appointment_on_check_in(linked_appointment)
-        if linked_appointment.partner_store_id and not lead.partner_store_id:
-            lead.partner_store_id = linked_appointment.partner_store_id
-            lead.partner_connected_at = utc_now()
+
+    from app.services.lead_action_required_service import (
+        notify_missing_partner_store,
+        sync_lead_partner_store_from_appointments,
+    )
+    await sync_lead_partner_store_from_appointments(
+        db,
+        lead,
+        preferred_appointment=linked_appointment,
+        is_converted=False,
+    )
 
     if not lead.partner_store_id:
-        from app.services.lead_action_required_service import notify_missing_partner_store
         await notify_missing_partner_store(
             db,
             lead,
@@ -476,8 +483,16 @@ async def check_out(
             lead.outcome = target_stage.name
             if target_stage.name == "converted":
                 lead.converted_at = utc_now()
+                from app.services.lead_action_required_service import (
+                    notify_missing_partner_store,
+                    sync_lead_partner_store_from_appointments,
+                )
+                await sync_lead_partner_store_from_appointments(
+                    db,
+                    lead,
+                    is_converted=True,
+                )
                 lead.snapshot_sold_partner()
-                from app.services.lead_action_required_service import notify_missing_partner_store
                 await notify_missing_partner_store(
                     db,
                     lead,

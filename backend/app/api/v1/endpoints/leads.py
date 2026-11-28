@@ -2340,6 +2340,14 @@ async def update_lead_stage(
         if new_stage.name == "converted":
             lead.outcome = "converted"
             lead.converted_at = utc_now()
+            from app.services.lead_action_required_service import (
+                sync_lead_partner_store_from_appointments,
+            )
+            await sync_lead_partner_store_from_appointments(
+                db,
+                lead,
+                is_converted=True,
+            )
             lead.snapshot_sold_partner()
             # Update customer lifetime value
             cust = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
