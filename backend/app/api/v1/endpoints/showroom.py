@@ -39,6 +39,7 @@ router = APIRouter()
 _LINKABLE_APPOINTMENT_STATUSES = (
     AppointmentStatus.SCHEDULED,
     AppointmentStatus.CONFIRMED,
+    AppointmentStatus.ARRIVED,
 )
 
 
@@ -48,7 +49,7 @@ async def _resolve_check_in_appointment(
     dealership_id: UUID,
     appointment_id: Optional[UUID] = None,
 ) -> Optional[Appointment]:
-    """Return the appointment to link on check-in (explicit id or sole today appt)."""
+    """Return the appointment to link on check-in (explicit id or today's open appt)."""
     if appointment_id:
         result = await db.execute(
             select(Appointment).where(Appointment.id == appointment_id)
@@ -65,15 +66,19 @@ async def _resolve_check_in_appointment(
             return appointment
         return None
 
-    now = utc_now()
-    start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    end_of_day = start_of_day + timedelta(days=1)
+    from app.api.v1.endpoints.appointments import get_date_range_for_today
+    from sqlalchemy import or_
+
+    start_of_day, end_of_day = get_date_range_for_today()
     result = await db.execute(
         select(Appointment)
         .where(
             and_(
                 Appointment.lead_id == lead_id,
-                Appointment.dealership_id == dealership_id,
+                or_(
+                    Appointment.dealership_id == dealership_id,
+                    Appointment.dealership_id.is_(None),
+                ),
                 Appointment.scheduled_at >= start_of_day,
                 Appointment.scheduled_at < end_of_day,
                 Appointment.status.in_(_LINKABLE_APPOINTMENT_STATUSES),
@@ -82,7 +87,12 @@ async def _resolve_check_in_appointment(
         .order_by(Appointment.scheduled_at.asc())
     )
     today_appts = result.scalars().all()
-    return today_appts[0] if len(today_appts) == 1 else None
+    if not today_appts:
+        return None
+    if len(today_appts) == 1:
+        return today_appts[0]
+    now = utc_now()
+    return min(today_appts, key=lambda a: abs((a.scheduled_at - now).total_seconds()))
 
 
 def _confirm_appointment_on_check_in(appointment: Appointment) -> None:

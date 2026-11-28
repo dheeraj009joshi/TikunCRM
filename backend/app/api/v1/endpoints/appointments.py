@@ -10,7 +10,7 @@ import pytz
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, func, and_, or_, literal
+from sqlalchemy import select, func, and_, or_, literal, case, exists, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -55,6 +55,45 @@ _APPOINTMENT_LOAD_OPTIONS = (
 )
 
 
+_PRE_ARRIVAL_STATUSES = (
+    AppointmentStatus.SCHEDULED,
+    AppointmentStatus.CONFIRMED,
+    AppointmentStatus.ARRIVED,
+)
+
+
+def _active_showroom_visit_exists(start_of_day: datetime, start_of_tomorrow: datetime):
+    """True when this appointment (or this lead's today appointment) has an active showroom check-in."""
+    return exists().where(
+        and_(
+            ShowroomVisit.checked_out_at.is_(None),
+            or_(
+                ShowroomVisit.appointment_id == Appointment.id,
+                and_(
+                    Appointment.lead_id.is_not(None),
+                    ShowroomVisit.lead_id == Appointment.lead_id,
+                    Appointment.scheduled_at >= start_of_day,
+                    Appointment.scheduled_at < start_of_tomorrow,
+                ),
+            ),
+        )
+    )
+
+
+def _effective_appointment_status_expr(start_of_day: datetime, start_of_tomorrow: datetime):
+    """Treat pre-arrival appointments with an active showroom check-in as IN_SHOWROOM."""
+    return case(
+        (
+            and_(
+                Appointment.status.in_(_PRE_ARRIVAL_STATUSES),
+                _active_showroom_visit_exists(start_of_day, start_of_tomorrow),
+            ),
+            literal(AppointmentStatus.IN_SHOWROOM.value),
+        ),
+        else_=cast(Appointment.status, String),
+    )
+
+
 def _apply_appointment_list_filters(
     stmt,
     *,
@@ -69,8 +108,27 @@ def _apply_appointment_list_filters(
     overdue_only,
 ):
     """Shared filters for the appointment list, its count, and per-store totals."""
+    now = utc_now()
+    start_of_day, start_of_tomorrow = get_date_range_for_today()
+    active_visit = _active_showroom_visit_exists(start_of_day, start_of_tomorrow)
+
     if status_filter:
-        stmt = stmt.where(Appointment.status == status_filter)
+        if status_filter == AppointmentStatus.IN_SHOWROOM:
+            stmt = stmt.where(
+                or_(
+                    Appointment.status == AppointmentStatus.IN_SHOWROOM,
+                    and_(Appointment.status.in_(_PRE_ARRIVAL_STATUSES), active_visit),
+                )
+            )
+        elif status_filter in _PRE_ARRIVAL_STATUSES:
+            stmt = stmt.where(
+                and_(
+                    Appointment.status == status_filter,
+                    ~active_visit,
+                )
+            )
+        else:
+            stmt = stmt.where(Appointment.status == status_filter)
     if appointment_type:
         stmt = stmt.where(Appointment.appointment_type == appointment_type)
     if lead_id:
@@ -82,8 +140,6 @@ def _apply_appointment_list_filters(
     if date_to:
         stmt = stmt.where(Appointment.scheduled_at <= date_to)
 
-    now = utc_now()
-    start_of_day, start_of_tomorrow = get_date_range_for_today()
     if today_only:
         stmt = stmt.where(
             and_(
@@ -104,6 +160,7 @@ def _apply_appointment_list_filters(
             and_(
                 Appointment.scheduled_at < now,
                 Appointment.status.in_([AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED]),
+                ~active_visit,
             )
         )
     return stmt
@@ -401,7 +458,9 @@ async def list_appointments(
     count_query = _apply_appointment_list_filters(count_query, **filter_kwargs)
     store_count_query = _apply_appointment_list_filters(store_count_query, **filter_kwargs)
 
-    status_count_query = select(Appointment.status, func.count(Appointment.id))
+    start_of_day, start_of_tomorrow = get_date_range_for_today()
+    effective_status_col = _effective_appointment_status_expr(start_of_day, start_of_tomorrow).label("effective_status")
+    status_count_query = select(effective_status_col, func.count(Appointment.id))
     status_count_query, _ = await _scope_appointment_queries(
         status_count_query, status_count_query, db, current_user
     )
@@ -418,7 +477,7 @@ async def list_appointments(
         query = query.where(store_match)
         count_query = count_query.where(store_match)
         status_count_query = status_count_query.where(store_match)
-    status_count_query = status_count_query.group_by(Appointment.status)
+    status_count_query = status_count_query.group_by(effective_status_col)
     
     # Get total count
     total_result = await db.execute(count_query)
@@ -457,9 +516,17 @@ async def list_appointments(
             if v.lead_id and v.lead_id not in visit_by_lead:
                 visit_by_lead[v.lead_id] = v
         for a in appointments:
-            visit = visit_by_apt.get(a.id) or (visit_by_lead.get(a.lead_id) if a.lead_id else None)
+            is_today_apt = (
+                a.scheduled_at is not None
+                and start_of_day <= a.scheduled_at < start_of_tomorrow
+            )
+            visit = visit_by_apt.get(a.id) or (
+                visit_by_lead.get(a.lead_id) if (a.lead_id and is_today_apt) else None
+            )
             a.is_checked_in = visit is not None
             a.checked_in_at = visit.checked_in_at if visit else None
+            if visit is not None and a.status in _PRE_ARRIVAL_STATUSES:
+                a.status = AppointmentStatus.IN_SHOWROOM
 
     count_rows = (await db.execute(store_count_query)).all()
     counts_by_store = {row.store_id: row[1] for row in count_rows}
@@ -564,19 +631,27 @@ async def get_appointment_stats(
     else:
         base_filter = literal(False)
     
-    # Today's appointments
+    active_visit = _active_showroom_visit_exists(start_of_day, end_of_day)
+
+    # Today's active appointments (including arrived / in store / in progress)
     today_result = await db.execute(
         select(func.count(Appointment.id)).where(
             and_(
                 base_filter,
                 Appointment.scheduled_at >= start_of_day,
                 Appointment.scheduled_at < end_of_day,
-                Appointment.status.in_([AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED])
+                Appointment.status.in_([
+                    AppointmentStatus.SCHEDULED,
+                    AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.ARRIVED,
+                    AppointmentStatus.IN_SHOWROOM,
+                    AppointmentStatus.IN_PROGRESS,
+                ]),
             )
         )
     )
     today = today_result.scalar() or 0
-    
+
     # Upcoming is tomorrow onward. The rest of today is counted in Today.
     _, start_of_tomorrow = get_date_range_for_today()
     upcoming_result = await db.execute(
@@ -589,14 +664,15 @@ async def get_appointment_stats(
         )
     )
     upcoming = upcoming_result.scalar() or 0
-    
-    # Overdue (past, still scheduled/confirmed)
+
+    # Overdue (past, still scheduled/confirmed and not checked into showroom)
     overdue_result = await db.execute(
         select(func.count(Appointment.id)).where(
             and_(
                 base_filter,
                 Appointment.scheduled_at < now,
-                Appointment.status.in_([AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED])
+                Appointment.status.in_([AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED]),
+                ~active_visit,
             )
         )
     )

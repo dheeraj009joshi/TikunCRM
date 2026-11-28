@@ -2045,23 +2045,32 @@ export default function AppointmentsPage() {
                                                 ) : (
                                                     <span className="font-medium">{appointment.title || "Appointment"}</span>
                                                 )}
-                                                {!isAppointmentStatusTerminal(appointment.status) ? (
+                                                {(() => {
+                                                    const effectiveStatus =
+                                                        appointment.is_checked_in &&
+                                                        ["scheduled", "confirmed", "arrived"].includes(appointment.status)
+                                                            ? "in_showroom"
+                                                            : appointment.status
+                                                    return !isAppointmentStatusTerminal(effectiveStatus) ? (
                                                     <DropdownMenu>
                                                         <DropdownMenuTrigger asChild>
                                                             <button
                                                                 type="button"
                                                                 className={cn(
                                                                     "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                                                    appointment.status === "confirmed" ? "border-transparent bg-blue-100 text-blue-800" :
-                                                                    appointment.status === "arrived" ? "border-transparent bg-cyan-100 text-cyan-800" :
-                                                                    appointment.status === "in_showroom" ? "border-transparent bg-orange-100 text-orange-800" :
-                                                                    appointment.status === "in_progress" ? "border-transparent bg-purple-100 text-purple-800" :
+                                                                    effectiveStatus === "confirmed" ? "border-transparent bg-blue-100 text-blue-800" :
+                                                                    effectiveStatus === "arrived" ? "border-transparent bg-cyan-100 text-cyan-800" :
+                                                                    effectiveStatus === "in_showroom" ? "border-transparent bg-teal-100 text-teal-800" :
+                                                                    effectiveStatus === "in_progress" ? "border-transparent bg-purple-100 text-purple-800" :
                                                                     "border-border bg-background text-foreground"
                                                                 )}
                                                                 aria-label="Appointment actions"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             >
-                                                                {getAppointmentStatusLabel(appointment.status)}
+                                                                {effectiveStatus === "in_showroom" && (
+                                                                    <Store className="h-3 w-3 mr-1" />
+                                                                )}
+                                                                {getAppointmentStatusLabel(effectiveStatus)}
                                                                 <ChevronDown className="ml-1 h-3 w-3" />
                                                             </button>
                                                         </DropdownMenuTrigger>
@@ -2100,24 +2109,19 @@ export default function AppointmentsPage() {
                                                     </DropdownMenu>
                                                 ) : (
                                                 <Badge variant={
-                                                    appointment.status === "completed" || appointment.status === "sold" ? "default" :
-                                                    appointment.status === "cancelled" ? "secondary" :
+                                                    effectiveStatus === "completed" || effectiveStatus === "sold" ? "default" :
+                                                    effectiveStatus === "cancelled" ? "secondary" :
                                                     "outline"
                                                 } className={
-                                                    appointment.status === "completed" ? "bg-green-100 text-green-800 dark:bg-green-900/30" :
-                                                    appointment.status === "sold" ? "bg-emerald-200 text-emerald-900 dark:bg-emerald-900/30" :
-                                                    appointment.status === "cancelled" ? "bg-gray-100 text-gray-800" :
+                                                    effectiveStatus === "completed" ? "bg-green-100 text-green-800 dark:bg-green-900/30" :
+                                                    effectiveStatus === "sold" ? "bg-emerald-200 text-emerald-900 dark:bg-emerald-900/30" :
+                                                    effectiveStatus === "cancelled" ? "bg-gray-100 text-gray-800" :
                                                     ""
                                                 }>
-                                                    {getAppointmentStatusLabel(appointment.status)}
+                                                    {getAppointmentStatusLabel(effectiveStatus)}
                                                 </Badge>
-                                                )}
-                                                {appointment.is_checked_in && (
-                                                    <Badge className="text-xs bg-teal-100 text-teal-800 border-teal-200 hover:bg-teal-100">
-                                                        <Store className="h-3 w-3 mr-1" />
-                                                        Checked In · In Store
-                                                    </Badge>
-                                                )}
+                                                )
+                                                })()}
                                                 {isOverdue(appointment) && (
                                                     <Badge variant="destructive" className="text-xs">
                                                         Overdue
