@@ -66,14 +66,51 @@ export interface Customer360 extends Customer {
     active_leads: number;
 }
 
-export function getCustomerFullName(c: CustomerBrief | Customer): string {
+export interface CustomerMapItem {
+    id: string;
+    first_name: string;
+    last_name?: string;
+    full_name?: string;
+    phone?: string;
+    email?: string;
+    city?: string;
+    state?: string;
+    postal_code?: string;
+    company?: string;
+    lifetime_value: number;
+}
+
+export interface CustomerZipCluster {
+    zip_code: string;
+    place: string;
+    latitude: number;
+    longitude: number;
+    customer_count: number;
+    total_lifetime_value: number;
+    customers: CustomerMapItem[];
+}
+
+export interface CustomerMapResponse {
+    clusters: CustomerZipCluster[];
+    total_customers: number;
+    mapped_customers: number;
+    unmapped_customers: number;
+    total_zip_codes: number;
+}
+
+export function getCustomerFullName(c: CustomerBrief | Customer | CustomerMapItem): string {
     if ((c as any).full_name) return (c as any).full_name;
     return [c.first_name, c.last_name].filter(Boolean).join(" ") || "Unknown";
 }
 
 export const CustomerService = {
-    async list(params: { page?: number; page_size?: number; search?: string } = {}): Promise<CustomerListResponse> {
+    async list(params: { page?: number; page_size?: number; search?: string; postal_code?: string } = {}): Promise<CustomerListResponse> {
         const response = await apiClient.get(`${PREFIX}/`, { params });
+        return response.data;
+    },
+
+    async getMap(params: { search?: string } = {}): Promise<CustomerMapResponse> {
+        const response = await apiClient.get(`${PREFIX}/map`, { params });
         return response.data;
     },
 

@@ -1,6 +1,8 @@
 """
 Customer Endpoints
 """
+from collections import defaultdict
+from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
@@ -20,10 +22,14 @@ from app.schemas.customer import (
     CustomerBrief,
     CustomerCreate,
     CustomerListResponse,
+    CustomerMapItem,
+    CustomerMapResponse,
     CustomerResponse,
     CustomerUpdate,
+    CustomerZipCluster,
 )
 from app.services.customer_service import CustomerService
+from app.services.zip_distance import lookup_zips_batch, zip5
 
 router = APIRouter()
 
@@ -50,9 +56,12 @@ async def list_customers(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     search: Optional[str] = None,
+    postal_code: Optional[str] = Query(None),
 ) -> Any:
     """List / search customers."""
-    items, total = await CustomerService.list_customers(db, page, page_size, search)
+    items, total = await CustomerService.list_customers(
+        db, page, page_size, search, postal_code=postal_code
+    )
     return {
         "items": items,
         "total": total,
@@ -60,6 +69,68 @@ async def list_customers(
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size,
     }
+
+
+@router.get("/map", response_model=CustomerMapResponse)
+async def get_customers_map(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+    search: Optional[str] = Query(None),
+) -> Any:
+    """Return customers clustered by 5-digit US ZIP code with lat/lng coordinates."""
+    customers = await CustomerService.list_customers_for_map(db, search=search)
+    total_customers = len(customers)
+
+    by_zip: dict[str, list[Customer]] = defaultdict(list)
+    unmapped_customers = 0
+    for customer in customers:
+        code = zip5(customer.postal_code)
+        if code is None:
+            unmapped_customers += 1
+            continue
+        by_zip[code].append(customer)
+
+    coords_by_zip = await lookup_zips_batch(by_zip.keys())
+
+    clusters: list[CustomerZipCluster] = []
+    mapped_customers = 0
+
+    for code, group in by_zip.items():
+        geo = coords_by_zip.get(code)
+        if geo is None:
+            unmapped_customers += len(group)
+            continue
+
+        lat, lng, place = geo
+        if not place:
+            first_with_loc = next((c for c in group if c.city or c.state), None)
+            if first_with_loc:
+                place = ", ".join(p for p in (first_with_loc.city, first_with_loc.state) if p)
+
+        total_ltv = sum((Decimal(c.lifetime_value or 0) for c in group), Decimal("0"))
+        items = [CustomerMapItem.model_validate(c) for c in group]
+        mapped_customers += len(items)
+        clusters.append(
+            CustomerZipCluster(
+                zip_code=code,
+                place=place,
+                latitude=lat,
+                longitude=lng,
+                customer_count=len(items),
+                total_lifetime_value=total_ltv,
+                customers=items,
+            )
+        )
+
+    clusters.sort(key=lambda cl: (-cl.customer_count, cl.zip_code))
+
+    return CustomerMapResponse(
+        clusters=clusters,
+        total_customers=total_customers,
+        mapped_customers=mapped_customers,
+        unmapped_customers=unmapped_customers,
+        total_zip_codes=len(clusters),
+    )
 
 
 @router.get("/{customer_id}", response_model=Customer360Response)

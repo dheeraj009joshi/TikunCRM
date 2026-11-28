@@ -6,7 +6,8 @@ at highway speed was much too short: 30071 to Gwinnett Place Ford is about
 """
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+from typing import Iterable, Optional
 
 import httpx
 
@@ -116,6 +117,70 @@ async def lookup_zip(postal: Optional[str]) -> Optional[tuple[float, float, str]
         return None
     _geo_cache[cache_key] = found
     return found
+
+
+async def lookup_zips_batch(
+    postal_codes: Iterable[Optional[str]],
+    concurrency: int = 15,
+) -> dict[str, tuple[float, float, str]]:
+    """Resolve many 5-digit US ZIP codes concurrently, reusing _geo_cache."""
+    unique_codes: list[str] = []
+    seen: set[str] = set()
+    for raw in postal_codes:
+        code = zip5(raw)
+        if code and code not in seen:
+            seen.add(code)
+            unique_codes.append(code)
+
+    results: dict[str, tuple[float, float, str]] = {}
+    to_fetch: list[str] = []
+    for code in unique_codes:
+        cache_key = f"zippopotam:{code}"
+        if cache_key in _geo_cache:
+            cached = _geo_cache[cache_key]
+            if cached is not None:
+                results[code] = cached
+        else:
+            to_fetch.append(code)
+
+    if not to_fetch:
+        return results
+
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _fetch_one(client: httpx.AsyncClient, code: str) -> None:
+        cache_key = f"zippopotam:{code}"
+        async with sem:
+            try:
+                response = await client.get(f"https://api.zippopotam.us/us/{code}")
+            except httpx.HTTPError:
+                return
+            if response.status_code == 404:
+                _geo_cache[cache_key] = None
+                return
+            if response.status_code != 200:
+                return
+            places = response.json().get("places") or []
+            if not places:
+                _geo_cache[cache_key] = None
+                return
+            place = places[0]
+            try:
+                found = (
+                    float(place["latitude"]),
+                    float(place["longitude"]),
+                    f"{place.get('place name', '')}, {place.get('state abbreviation', '')}".strip(" ,"),
+                )
+            except (TypeError, ValueError, KeyError):
+                _geo_cache[cache_key] = None
+                return
+            _geo_cache[cache_key] = found
+            results[code] = found
+
+    async with httpx.AsyncClient(timeout=8) as client:
+        await asyncio.gather(*(_fetch_one(client, code) for code in to_fetch))
+
+    return results
 
 
 async def _geocode(client: httpx.AsyncClient, query: str) -> Optional[tuple[float, float, str]]:

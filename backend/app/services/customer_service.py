@@ -92,22 +92,29 @@ class CustomerService:
         return result.scalar_one_or_none()
 
     @staticmethod
+    def _build_search_filter(query: str):
+        search = f"%{query}%"
+        full_name = func.concat(Customer.first_name, " ", func.coalesce(Customer.last_name, ""))
+        return or_(
+            Customer.first_name.ilike(search),
+            Customer.last_name.ilike(search),
+            full_name.ilike(search),
+            Customer.phone.ilike(search),
+            Customer.email.ilike(search),
+            Customer.city.ilike(search),
+            Customer.state.ilike(search),
+            Customer.postal_code.ilike(search),
+        )
+
+    @staticmethod
     async def search_customers(
         db: AsyncSession,
         query: str,
         page: int = 1,
         page_size: int = 20,
     ) -> Tuple[List[Customer], int]:
-        """Search customers by name, phone, or email."""
-        search = f"%{query}%"
-        full_name = func.concat(Customer.first_name, " ", func.coalesce(Customer.last_name, ""))
-        filters = or_(
-            Customer.first_name.ilike(search),
-            Customer.last_name.ilike(search),
-            full_name.ilike(search),
-            Customer.phone.ilike(search),
-            Customer.email.ilike(search),
-        )
+        """Search customers by name, phone, email, city, state, or ZIP."""
+        filters = CustomerService._build_search_filter(query)
         count_q = select(func.count()).select_from(Customer).where(filters)
         total = (await db.execute(count_q)).scalar() or 0
 
@@ -127,19 +134,45 @@ class CustomerService:
         page: int = 1,
         page_size: int = 20,
         search: Optional[str] = None,
+        postal_code: Optional[str] = None,
     ) -> Tuple[List[Customer], int]:
-        if search:
-            return await CustomerService.search_customers(db, search, page, page_size)
+        conditions = []
+        if search and search.strip():
+            conditions.append(CustomerService._build_search_filter(search.strip()))
+        if postal_code and postal_code.strip():
+            zip_digits = "".join(ch for ch in postal_code if ch.isdigit())[:5]
+            if zip_digits:
+                conditions.append(Customer.postal_code.ilike(f"{zip_digits}%"))
+            else:
+                conditions.append(Customer.postal_code.ilike(f"%{postal_code.strip()}%"))
+
         count_q = select(func.count()).select_from(Customer)
+        items_q = select(Customer)
+        if conditions:
+            for cond in conditions:
+                count_q = count_q.where(cond)
+                items_q = items_q.where(cond)
+
         total = (await db.execute(count_q)).scalar() or 0
         items_q = (
-            select(Customer)
+            items_q
             .order_by(Customer.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
         items = (await db.execute(items_q)).scalars().all()
         return items, total
+
+    @staticmethod
+    async def list_customers_for_map(
+        db: AsyncSession,
+        search: Optional[str] = None,
+    ) -> List[Customer]:
+        """Return matching customers for ZIP-code map clustering."""
+        q = select(Customer).order_by(Customer.created_at.desc())
+        if search and search.strip():
+            q = q.where(CustomerService._build_search_filter(search.strip()))
+        return list((await db.execute(q)).scalars().all())
 
     @staticmethod
     async def match_customers(

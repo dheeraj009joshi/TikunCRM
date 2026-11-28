@@ -155,3 +155,41 @@ class Customer360Response(CustomerResponse):
     leads: List[Any] = Field(default_factory=list)  # LeadResponse objects
     total_leads: int = 0
     active_leads: int = 0
+
+
+class CustomerMapItem(BaseModel):
+    """Lightweight customer entry inside a ZIP cluster on the map."""
+    id: UUID
+    first_name: str
+    last_name: Optional[str] = None
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    postal_code: Optional[str] = None
+    company: Optional[str] = None
+    lifetime_value: Decimal = Decimal("0")
+
+    class Config:
+        from_attributes = True
+
+
+class CustomerZipCluster(BaseModel):
+    """Customers grouped by 5-digit ZIP code with geocoded coordinates."""
+    zip_code: str
+    place: str
+    latitude: float
+    longitude: float
+    customer_count: int
+    total_lifetime_value: Decimal = Decimal("0")
+    customers: List[CustomerMapItem]
+
+
+class CustomerMapResponse(BaseModel):
+    """All customers clustered by ZIP code for the Customers Map view."""
+    clusters: List[CustomerZipCluster]
+    total_customers: int
+    mapped_customers: int
+    unmapped_customers: int
+    total_zip_codes: int
