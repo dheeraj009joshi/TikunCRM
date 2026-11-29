@@ -15,14 +15,25 @@ import {
     Mail,
     ArrowUpRight,
     ChevronLeft,
-    RotateCcw,
     Loader2,
     Filter,
     AlertCircle,
+    Flame,
+    Car,
+    Layers,
+    Crosshair,
+    Globe,
+    Search,
+    X,
+    Maximize2,
+    Minimize2,
+    TrendingUp,
+    ArrowUpDown,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
 import { UserAvatar } from "@/components/ui/avatar"
 import {
     CustomerMapResponse,
@@ -33,80 +44,263 @@ import {
 interface ZipMarkerOptions extends L.MarkerOptions {
     customerCount: number
     zipCode: string
+    totalLtv: number
 }
+
+type LayerMode = "hybrid" | "heatmap" | "cars"
+type BasemapStyle = "clean" | "streets"
+type SortBy = "customers" | "ltv" | "zip"
 
 const US_CENTER: [number, number] = [39.8283, -98.5795]
 const US_ZOOM = 4
 
-function getDensityStyle(count: number): {
-    bg: string
-    ring: string
-    size: number
-} {
-    if (count >= 50) {
-        return { bg: "#dc2626", ring: "rgba(220, 38, 38, 0.28)", size: 46 }
-    }
-    if (count >= 20) {
-        return { bg: "#ea580c", ring: "rgba(234, 88, 12, 0.28)", size: 42 }
-    }
-    if (count >= 5) {
-        return { bg: "#2563eb", ring: "rgba(37, 99, 235, 0.28)", size: 36 }
-    }
-    return { bg: "#059669", ring: "rgba(5, 150, 105, 0.28)", size: 30 }
+/* -------------------------------------------------------------------------- */
+/*  Smooth Canvas Heatmap Layer (zero external plugin issues, SSR-safe)       */
+/* -------------------------------------------------------------------------- */
+
+interface HeatPoint {
+    lat: number
+    lng: number
+    weight: number
 }
 
-function createZipPinIcon(count: number, isSelected: boolean): L.DivIcon {
-    const { bg, ring, size } = getDensityStyle(count)
-    const displaySize = isSelected ? size + 6 : size
-    const border = isSelected ? "3px solid #ffffff" : "2px solid rgba(255,255,255,0.92)"
+function buildHeatmapGradientLut(): Uint8ClampedArray {
+    const canvas = document.createElement("canvas")
+    canvas.width = 1
+    canvas.height = 256
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return new Uint8ClampedArray(256 * 4)
+
+    const grad = ctx.createLinearGradient(0, 0, 0, 256)
+    grad.addColorStop(0.0, "rgba(16, 185, 129, 0)")
+    grad.addColorStop(0.18, "rgba(16, 185, 129, 0.55)") // emerald
+    grad.addColorStop(0.4, "rgba(59, 130, 246, 0.72)")  // blue
+    grad.addColorStop(0.62, "rgba(245, 158, 11, 0.85)") // amber
+    grad.addColorStop(0.82, "rgba(249, 115, 22, 0.92)") // orange
+    grad.addColorStop(1.0, "rgba(220, 38, 38, 0.98)")   // red
+
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, 1, 256)
+    return ctx.getImageData(0, 0, 1, 256).data
+}
+
+class CustomerHeatmapLayer extends L.Layer {
+    private canvas: HTMLCanvasElement | null = null
+    private points: HeatPoint[] = []
+    private gradientLut: Uint8ClampedArray | null = null
+    private maxWeight = 1
+
+    constructor(points: HeatPoint[]) {
+        super()
+        this.setPoints(points)
+    }
+
+    setPoints(points: HeatPoint[]) {
+        this.points = points
+        this.maxWeight = Math.max(1, ...points.map((p) => p.weight))
+        this.redraw()
+    }
+
+    onAdd(map: L.Map): this {
+        this._map = map
+        if (!this.gradientLut) {
+            this.gradientLut = buildHeatmapGradientLut()
+        }
+        const canvas = L.DomUtil.create("canvas", "leaflet-customer-heatmap-layer") as HTMLCanvasElement
+        canvas.style.position = "absolute"
+        canvas.style.pointerEvents = "none"
+        canvas.style.zIndex = "250"
+        this.canvas = canvas
+
+        const pane = map.getPanes().overlayPane
+        pane.appendChild(canvas)
+
+        map.on("moveend zoomend resize viewreset", this.redraw, this)
+        this.redraw()
+        return this
+    }
+
+    onRemove(map: L.Map): this {
+        map.off("moveend zoomend resize viewreset", this.redraw, this)
+        if (this.canvas && this.canvas.parentNode) {
+            this.canvas.parentNode.removeChild(this.canvas)
+        }
+        this.canvas = null
+        return this
+    }
+
+    redraw = () => {
+        const map = this._map
+        const canvas = this.canvas
+        if (!map || !canvas) return
+
+        const size = map.getSize()
+        if (size.x <= 0 || size.y <= 0) return
+
+        const topLeft = map.containerPointToLayerPoint([0, 0])
+        L.DomUtil.setPosition(canvas, topLeft)
+
+        if (canvas.width !== size.x || canvas.height !== size.y) {
+            canvas.width = size.x
+            canvas.height = size.y
+        }
+
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })
+        if (!ctx) return
+        ctx.clearRect(0, 0, size.x, size.y)
+
+        if (this.points.length === 0) return
+
+        const zoom = map.getZoom()
+        const radius =
+            zoom <= 5 ? 24 : zoom <= 7 ? 32 : zoom <= 9 ? 42 : zoom <= 11 ? 52 : 62
+
+        // Pass 1: draw radial intensity stamps onto alpha channel
+        for (const pt of this.points) {
+            const p = map.latLngToContainerPoint([pt.lat, pt.lng])
+            if (
+                p.x < -radius ||
+                p.y < -radius ||
+                p.x > size.x + radius ||
+                p.y > size.y + radius
+            ) {
+                continue
+            }
+            const normalized = Math.pow(pt.weight / this.maxWeight, 0.55)
+            const intensity = Math.min(1, Math.max(0.22, normalized))
+            const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius)
+            grad.addColorStop(0, `rgba(0,0,0,${intensity})`)
+            grad.addColorStop(0.55, `rgba(0,0,0,${intensity * 0.45})`)
+            grad.addColorStop(1, "rgba(0,0,0,0)")
+            ctx.fillStyle = grad
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, radius, 0, Math.PI * 2)
+            ctx.fill()
+        }
+
+        // Pass 2: colorize alpha values via gradient LUT
+        const img = ctx.getImageData(0, 0, size.x, size.y)
+        const data = img.data
+        const lut = this.gradientLut
+        if (!lut) return
+
+        for (let i = 0; i < data.length; i += 4) {
+            const alpha = data[i + 3]
+            if (alpha > 4) {
+                const lutIdx = alpha * 4
+                data[i] = lut[lutIdx]
+                data[i + 1] = lut[lutIdx + 1]
+                data[i + 2] = lut[lutIdx + 2]
+                data[i + 3] = Math.min(220, Math.round((lut[lutIdx + 3] * alpha) / 255 * 1.15))
+            }
+        }
+        ctx.putImageData(img, 0, 0)
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Density Styling & Car Emoji Markers                                       */
+/* -------------------------------------------------------------------------- */
+
+function getDensityStyle(count: number): {
+    bg: string
+    bgGradient: string
+    ring: string
+    label: string
+    tier: "low" | "mid" | "high" | "hot"
+} {
+    if (count >= 50) {
+        return {
+            bg: "#dc2626",
+            bgGradient: "linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)",
+            ring: "rgba(239, 68, 68, 0.35)",
+            label: "Hotspot",
+            tier: "hot",
+        }
+    }
+    if (count >= 20) {
+        return {
+            bg: "#ea580c",
+            bgGradient: "linear-gradient(135deg, #f97316 0%, #c2410c 100%)",
+            ring: "rgba(249, 115, 22, 0.35)",
+            label: "High",
+            tier: "high",
+        }
+    }
+    if (count >= 5) {
+        return {
+            bg: "#2563eb",
+            bgGradient: "linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)",
+            ring: "rgba(59, 130, 246, 0.32)",
+            label: "Active",
+            tier: "mid",
+        }
+    }
+    return {
+        bg: "#059669",
+        bgGradient: "linear-gradient(135deg, #10b981 0%, #047857 100%)",
+        ring: "rgba(16, 185, 129, 0.32)",
+        label: "Emerging",
+        tier: "low",
+    }
+}
+
+function createCarPinIcon(count: number, isSelected: boolean): L.DivIcon {
+    const { bgGradient, ring } = getDensityStyle(count)
+    const border = isSelected ? "2.5px solid #ffffff" : "2px solid rgba(255,255,255,0.92)"
     const shadow = isSelected
-        ? `0 0 0 6px ${ring}, 0 6px 16px rgba(0,0,0,0.35)`
-        : `0 0 0 4px ${ring}, 0 2px 8px rgba(0,0,0,0.25)`
+        ? `0 0 0 7px ${ring}, 0 8px 20px rgba(0,0,0,0.4)`
+        : `0 0 0 3px ${ring}, 0 3px 10px rgba(0,0,0,0.28)`
+    const scale = isSelected ? "transform:scale(1.12);" : ""
 
     return L.divIcon({
-        className: "customer-zip-marker-icon",
+        className: "customer-car-pin-icon",
         html: `<div style="
-            width:${displaySize}px;
-            height:${displaySize}px;
+            display:inline-flex;
+            align-items:center;
+            gap:4px;
+            padding:4px 9px 4px 7px;
             border-radius:9999px;
-            background:${bg};
+            background:${bgGradient};
             color:#ffffff;
             border:${border};
             box-shadow:${shadow};
-            display:flex;
-            align-items:center;
-            justify-content:center;
             font-weight:700;
-            font-size:${displaySize >= 42 ? 13 : 12}px;
+            font-size:12px;
             line-height:1;
+            white-space:nowrap;
             font-variant-numeric:tabular-nums;
-            transition:transform 150ms ease;
-        ">${count}</div>`,
-        iconSize: [displaySize, displaySize],
-        iconAnchor: [displaySize / 2, displaySize / 2],
+            transition:transform 150ms ease, box-shadow 150ms ease;
+            ${scale}
+        ">
+            <span style="font-size:14px;line-height:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,0.25));">🚗</span>
+            <span>${count}</span>
+        </div>`,
+        iconSize: [52, 28],
+        iconAnchor: [26, 14],
     })
 }
 
-function createClusterIcon(cluster: MarkerCluster): L.DivIcon {
+function createCarClusterIcon(cluster: MarkerCluster): L.DivIcon {
     const childMarkers = cluster.getAllChildMarkers()
     const totalCustomers = childMarkers.reduce((sum, marker) => {
         const opts = marker.options as ZipMarkerOptions
         return sum + (opts.customerCount || 1)
     }, 0)
     const zipCount = childMarkers.length
-    const { bg, ring, size } = getDensityStyle(totalCustomers)
-    const clusterSize = Math.min(54, size + 8)
+    const { bgGradient, ring } = getDensityStyle(totalCustomers)
+    const size = totalCustomers >= 50 ? 58 : totalCustomers >= 20 ? 54 : 48
 
     return L.divIcon({
-        className: "customer-zip-cluster-icon",
-        html: `<div title="${totalCustomers} customers across ${zipCount} ZIP codes" style="
-            width:${clusterSize}px;
-            height:${clusterSize}px;
+        className: "customer-car-cluster-icon",
+        html: `<div title="🚗 ${totalCustomers} customers across ${zipCount} ZIP codes" style="
+            width:${size}px;
+            height:${size}px;
             border-radius:9999px;
-            background:${bg};
+            background:${bgGradient};
             color:#ffffff;
             border:2.5px solid rgba(255,255,255,0.95);
-            box-shadow:0 0 0 6px ${ring}, 0 4px 12px rgba(0,0,0,0.3);
+            box-shadow:0 0 0 6px ${ring}, 0 6px 16px rgba(0,0,0,0.34);
             display:flex;
             flex-direction:column;
             align-items:center;
@@ -114,11 +308,12 @@ function createClusterIcon(cluster: MarkerCluster): L.DivIcon {
             line-height:1.05;
             font-variant-numeric:tabular-nums;
         ">
-            <span style="font-weight:700;font-size:${clusterSize >= 48 ? 14 : 13}px;">${totalCustomers}</span>
-            <span style="font-size:9px;opacity:0.9;font-weight:500;">${zipCount} ZIP${zipCount === 1 ? "" : "s"}</span>
+            <span style="font-size:14px;line-height:1;">🚗</span>
+            <span style="font-weight:800;font-size:${size >= 54 ? 13 : 12}px;margin-top:1px;">${totalCustomers}</span>
+            <span style="font-size:8.5px;opacity:0.9;font-weight:600;">${zipCount} ZIP${zipCount === 1 ? "" : "s"}</span>
         </div>`,
-        iconSize: [clusterSize, clusterSize],
-        iconAnchor: [clusterSize / 2, clusterSize / 2],
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
     })
 }
 
@@ -129,6 +324,77 @@ function escapeHtml(value: string): string {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
 }
+
+/**
+ * Compute bounds around the core 85% of mapped customers (weighted by count)
+ * so 1-2 distant outlier ZIPs don't zoom the map out to the entire country.
+ */
+function computeCoreBounds(clusters: CustomerZipCluster[]): {
+    coreBounds: L.LatLngBounds | null
+    allBounds: L.LatLngBounds | null
+    hasOutliers: boolean
+} {
+    if (clusters.length === 0) {
+        return { coreBounds: null, allBounds: null, hasOutliers: false }
+    }
+
+    const allBounds = L.latLngBounds(
+        clusters.map((c) => [c.latitude, c.longitude] as [number, number])
+    )
+
+    if (clusters.length <= 2) {
+        return { coreBounds: allBounds, allBounds, hasOutliers: false }
+    }
+
+    // Weighted median lat & lng
+    const totalWeight = clusters.reduce((s, c) => s + c.customer_count, 0)
+    const weightedMedian = (vals: { v: number; w: number }[]) => {
+        const sorted = [...vals].sort((a, b) => a.v - b.v)
+        let acc = 0
+        for (const item of sorted) {
+            acc += item.w
+            if (acc >= totalWeight / 2) return item.v
+        }
+        return sorted[sorted.length - 1].v
+    }
+
+    const medLat = weightedMedian(clusters.map((c) => ({ v: c.latitude, w: c.customer_count })))
+    const medLng = weightedMedian(clusters.map((c) => ({ v: c.longitude, w: c.customer_count })))
+
+    // Sort by squared distance from weighted median and keep closest 85% of customers
+    const byDist = [...clusters].sort((a, b) => {
+        const da = (a.latitude - medLat) ** 2 + (a.longitude - medLng) ** 2
+        const db = (b.latitude - medLat) ** 2 + (b.longitude - medLng) ** 2
+        return da - db
+    })
+
+    const targetWeight = totalWeight * 0.85
+    const core: CustomerZipCluster[] = []
+    let acc = 0
+    for (const c of byDist) {
+        core.push(c)
+        acc += c.customer_count
+        if (acc >= targetWeight) break
+    }
+
+    const coreBounds = L.latLngBounds(
+        core.map((c) => [c.latitude, c.longitude] as [number, number])
+    )
+
+    const allSpan =
+        Math.abs(allBounds.getNorth() - allBounds.getSouth()) +
+        Math.abs(allBounds.getEast() - allBounds.getWest())
+    const coreSpan =
+        Math.abs(coreBounds.getNorth() - coreBounds.getSouth()) +
+        Math.abs(coreBounds.getEast() - coreBounds.getWest())
+
+    const hasOutliers = core.length < clusters.length && allSpan > Math.max(coreSpan * 1.8, 2.5)
+    return { coreBounds, allBounds, hasOutliers }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Component                                                                 */
+/* -------------------------------------------------------------------------- */
 
 interface CustomersZipMapProps {
     data: CustomerMapResponse | null
@@ -147,12 +413,61 @@ export function CustomersZipMap({
     const mapContainerRef = React.useRef<HTMLDivElement | null>(null)
     const mapRef = React.useRef<L.Map | null>(null)
     const tileLayerRef = React.useRef<L.TileLayer | null>(null)
+    const heatmapLayerRef = React.useRef<CustomerHeatmapLayer | null>(null)
     const clusterGroupRef = React.useRef<MarkerClusterGroup | null>(null)
+    const hitLayerRef = React.useRef<L.LayerGroup | null>(null)
     const markersByZipRef = React.useRef<Map<string, { marker: L.Marker; cluster: CustomerZipCluster }>>(new Map())
 
     const [selectedZip, setSelectedZip] = React.useState<string | null>(null)
+    const [layerMode, setLayerMode] = React.useState<LayerMode>("hybrid")
+    const [basemapStyle, setBasemapStyle] = React.useState<BasemapStyle>("clean")
+    const [zipSearch, setZipSearch] = React.useState("")
+    const [sortBy, setSortBy] = React.useState<SortBy>("customers")
+    const [isExpanded, setIsExpanded] = React.useState(false)
+    const [focusedView, setFocusedView] = React.useState<"core" | "all">("core")
 
     const clusters = React.useMemo(() => data?.clusters ?? [], [data])
+
+    const { coreBounds, allBounds, hasOutliers } = React.useMemo(
+        () => computeCoreBounds(clusters),
+        [clusters]
+    )
+
+    const topCluster = React.useMemo(() => {
+        if (clusters.length === 0) return null
+        return clusters.reduce((best, c) => (c.customer_count > best.customer_count ? c : best), clusters[0])
+    }, [clusters])
+
+    const totalMappedLtv = React.useMemo(
+        () => clusters.reduce((sum, c) => sum + Number(c.total_lifetime_value || 0), 0),
+        [clusters]
+    )
+
+    const maxClusterCount = React.useMemo(
+        () => Math.max(1, ...clusters.map((c) => c.customer_count)),
+        [clusters]
+    )
+
+    const filteredSidebarClusters = React.useMemo(() => {
+        const q = zipSearch.trim().toLowerCase()
+        const list = q
+            ? clusters.filter(
+                  (c) =>
+                      c.zip_code.toLowerCase().includes(q) ||
+                      (c.place || "").toLowerCase().includes(q)
+              )
+            : clusters
+
+        return [...list].sort((a, b) => {
+            if (sortBy === "ltv") {
+                return Number(b.total_lifetime_value || 0) - Number(a.total_lifetime_value || 0)
+            }
+            if (sortBy === "zip") {
+                return a.zip_code.localeCompare(b.zip_code)
+            }
+            return b.customer_count - a.customer_count
+        })
+    }, [clusters, zipSearch, sortBy])
 
     const selectedCluster = React.useMemo(
         () => clusters.find((c) => c.zip_code === selectedZip) ?? null,
@@ -175,48 +490,78 @@ export function CustomersZipMap({
             zoom: US_ZOOM,
             minZoom: 3,
             maxZoom: 18,
-            zoomControl: true,
+            zoomControl: false,
         })
 
+        L.control.zoom({ position: "bottomright" }).addTo(map)
         mapRef.current = map
 
         return () => {
             map.remove()
             mapRef.current = null
             tileLayerRef.current = null
+            heatmapLayerRef.current = null
             clusterGroupRef.current = null
+            hitLayerRef.current = null
             markersByZipRef.current.clear()
         }
     }, [])
 
-    // Use free OpenStreetMap tiles (no API key required)
+    // Resize Leaflet when toggling expanded mode
+    React.useEffect(() => {
+        const map = mapRef.current
+        if (!map) return
+        const timer = window.setTimeout(() => {
+            map.invalidateSize()
+        }, 120)
+        return () => window.clearTimeout(timer)
+    }, [isExpanded])
+
+    // Basemap tiles: Clean (Carto Voyager / Dark Matter) or Streets (OSM)
     React.useEffect(() => {
         const map = mapRef.current
         if (!map) return
 
-        if (!tileLayerRef.current) {
-            tileLayerRef.current = L.tileLayer(
-                "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-                {
-                    attribution:
-                        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-                    maxZoom: 19,
-                }
-            ).addTo(map)
+        if (tileLayerRef.current) {
+            map.removeLayer(tileLayerRef.current)
+            tileLayerRef.current = null
         }
+
+        const isDark = resolvedTheme === "dark"
+        let url: string
+        let attribution: string
+
+        if (basemapStyle === "clean") {
+            url = isDark
+                ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+                : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+            attribution =
+                '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        } else {
+            url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution =
+                '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }
+
+        tileLayerRef.current = L.tileLayer(url, {
+            attribution,
+            maxZoom: 19,
+            subdomains: basemapStyle === "clean" ? "abcd" : "abc",
+        }).addTo(map)
 
         const tilePane = map.getPane("tilePane")
         if (tilePane) {
             tilePane.style.filter =
-                resolvedTheme === "dark"
+                basemapStyle === "streets" && isDark
                     ? "invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)"
                     : ""
         }
-    }, [resolvedTheme])
+    }, [resolvedTheme, basemapStyle])
 
-    const fitAllClusters = React.useCallback(() => {
+    const focusCoreArea = React.useCallback(() => {
         const map = mapRef.current
         if (!map) return
+        setFocusedView("core")
         if (clusters.length === 0) {
             map.setView(US_CENTER, US_ZOOM)
             return
@@ -225,20 +570,45 @@ export function CustomersZipMap({
             map.setView([clusters[0].latitude, clusters[0].longitude], 11)
             return
         }
-        const bounds = L.latLngBounds(
-            clusters.map((c) => [c.latitude, c.longitude] as [number, number])
-        )
-        map.fitBounds(bounds, { padding: [48, 48], maxZoom: 12 })
-    }, [clusters])
+        if (coreBounds) {
+            map.fitBounds(coreBounds, { padding: [56, 56], maxZoom: 11 })
+        }
+    }, [clusters, coreBounds])
 
-    // Populate clustered markers whenever clusters change
+    const fitAllClusters = React.useCallback(() => {
+        const map = mapRef.current
+        if (!map) return
+        setFocusedView("all")
+        if (clusters.length === 0) {
+            map.setView(US_CENTER, US_ZOOM)
+            return
+        }
+        if (clusters.length === 1) {
+            map.setView([clusters[0].latitude, clusters[0].longitude], 11)
+            return
+        }
+        if (allBounds) {
+            map.fitBounds(allBounds, { padding: [48, 48], maxZoom: 11 })
+        }
+    }, [clusters, allBounds])
+
+    // Sync heatmap + car markers whenever clusters or layerMode change
     React.useEffect(() => {
         const map = mapRef.current
         if (!map) return
 
+        // Cleanup previous layers
+        if (heatmapLayerRef.current) {
+            map.removeLayer(heatmapLayerRef.current)
+            heatmapLayerRef.current = null
+        }
         if (clusterGroupRef.current) {
             map.removeLayer(clusterGroupRef.current as unknown as L.Layer)
             clusterGroupRef.current = null
+        }
+        if (hitLayerRef.current) {
+            map.removeLayer(hitLayerRef.current)
+            hitLayerRef.current = null
         }
         markersByZipRef.current.clear()
 
@@ -247,58 +617,103 @@ export function CustomersZipMap({
             return
         }
 
-        const clusterGroup = new MarkerClusterGroup({
-            showCoverageOnHover: false,
-            zoomToBoundsOnClick: true,
-            spiderfyOnMaxZoom: true,
-            maxClusterRadius: 52,
-            iconCreateFunction: createClusterIcon,
-        })
+        // 1. Add Heatmap layer in "hybrid" or "heatmap" mode
+        if (layerMode === "hybrid" || layerMode === "heatmap") {
+            const heatPoints: HeatPoint[] = clusters.map((c) => ({
+                lat: c.latitude,
+                lng: c.longitude,
+                weight: c.customer_count,
+            }))
+            const heat = new CustomerHeatmapLayer(heatPoints)
+            heat.addTo(map)
+            heatmapLayerRef.current = heat
+        }
 
-        for (const cluster of clusters) {
-            const opts: ZipMarkerOptions = {
-                icon: createZipPinIcon(cluster.customer_count, cluster.zip_code === selectedZip),
-                customerCount: cluster.customer_count,
-                zipCode: cluster.zip_code,
-            }
-            const marker = L.marker([cluster.latitude, cluster.longitude], opts)
-
-            const placeLabel = cluster.place ? ` · ${escapeHtml(cluster.place)}` : ""
-            marker.bindTooltip(
-                `<div style="font-size:12px;line-height:1.3;">
-                    <strong>${escapeHtml(cluster.zip_code)}</strong>${placeLabel}<br/>
-                    <span>${cluster.customer_count} customer${cluster.customer_count === 1 ? "" : "s"}</span>
-                </div>`,
-                { direction: "top", offset: [0, -14] }
-            )
-
-            marker.on("click", () => {
-                setSelectedZip(cluster.zip_code)
+        // 2. Add Car Emoji Markers in "hybrid" or "cars" mode
+        if (layerMode === "hybrid" || layerMode === "cars") {
+            const clusterGroup = new MarkerClusterGroup({
+                showCoverageOnHover: false,
+                zoomToBoundsOnClick: true,
+                spiderfyOnMaxZoom: true,
+                maxClusterRadius: 56,
+                iconCreateFunction: createCarClusterIcon,
             })
 
-            clusterGroup.addLayer(marker)
-            markersByZipRef.current.set(cluster.zip_code, { marker, cluster })
-        }
+            for (const cluster of clusters) {
+                const opts: ZipMarkerOptions = {
+                    icon: createCarPinIcon(cluster.customer_count, cluster.zip_code === selectedZip),
+                    customerCount: cluster.customer_count,
+                    zipCode: cluster.zip_code,
+                    totalLtv: Number(cluster.total_lifetime_value || 0),
+                }
+                const marker = L.marker([cluster.latitude, cluster.longitude], opts)
 
-        map.addLayer(clusterGroup as unknown as L.Layer)
-        clusterGroupRef.current = clusterGroup
+                const placeLabel = cluster.place ? ` · ${escapeHtml(cluster.place)}` : ""
+                const ltvLine =
+                    Number(cluster.total_lifetime_value || 0) > 0
+                        ? `<div style="color:#059669;font-weight:600;margin-top:2px;">$${Number(cluster.total_lifetime_value).toLocaleString()} LTV</div>`
+                        : ""
 
-        // Fit map to all clusters
-        if (clusters.length === 1) {
-            map.setView([clusters[0].latitude, clusters[0].longitude], 11)
+                marker.bindTooltip(
+                    `<div style="font-size:12px;line-height:1.35;padding:1px 2px;">
+                        <div style="font-weight:700;">🚗 ${escapeHtml(cluster.zip_code)}${placeLabel}</div>
+                        <div style="opacity:0.85;">${cluster.customer_count} customer${cluster.customer_count === 1 ? "" : "s"}</div>
+                        ${ltvLine}
+                    </div>`,
+                    { direction: "top", offset: [0, -14] }
+                )
+
+                marker.on("click", () => {
+                    setSelectedZip(cluster.zip_code)
+                })
+
+                clusterGroup.addLayer(marker)
+                markersByZipRef.current.set(cluster.zip_code, { marker, cluster })
+            }
+
+            map.addLayer(clusterGroup as unknown as L.Layer)
+            clusterGroupRef.current = clusterGroup
         } else {
-            const bounds = L.latLngBounds(
-                clusters.map((c) => [c.latitude, c.longitude] as [number, number])
-            )
-            map.fitBounds(bounds, { padding: [48, 48], maxZoom: 12 })
+            // In pure Heatmap mode, add subtle interactive hotspot dots so users can still hover/click ZIPs
+            const hitGroup = L.layerGroup()
+            for (const cluster of clusters) {
+                const { bg } = getDensityStyle(cluster.customer_count)
+                const isSel = cluster.zip_code === selectedZip
+                const circle = L.circleMarker([cluster.latitude, cluster.longitude], {
+                    radius: isSel ? 9 : 6,
+                    color: "#ffffff",
+                    weight: isSel ? 2.5 : 1.5,
+                    fillColor: bg,
+                    fillOpacity: isSel ? 0.95 : 0.65,
+                })
+                const placeLabel = cluster.place ? ` · ${escapeHtml(cluster.place)}` : ""
+                circle.bindTooltip(
+                    `<div style="font-size:12px;line-height:1.35;">
+                        <strong>🚗 ${escapeHtml(cluster.zip_code)}</strong>${placeLabel}<br/>
+                        <span>${cluster.customer_count} customer${cluster.customer_count === 1 ? "" : "s"}</span>
+                    </div>`,
+                    { direction: "top", offset: [0, -8] }
+                )
+                circle.on("click", () => setSelectedZip(cluster.zip_code))
+                hitGroup.addLayer(circle)
+            }
+            hitGroup.addTo(map)
+            hitLayerRef.current = hitGroup
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [clusters, layerMode])
+
+    // Auto-focus core market when clusters data changes
+    React.useEffect(() => {
+        if (clusters.length === 0) return
+        focusCoreArea()
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [clusters])
 
-    // Update marker highlight icon when selectedZip changes
+    // Update car marker highlight when selectedZip changes
     React.useEffect(() => {
         markersByZipRef.current.forEach(({ marker, cluster }, zipCode) => {
-            marker.setIcon(createZipPinIcon(cluster.customer_count, zipCode === selectedZip))
+            marker.setIcon(createCarPinIcon(cluster.customer_count, zipCode === selectedZip))
         })
     }, [selectedZip])
 
@@ -307,66 +722,244 @@ export function CustomersZipMap({
         const map = mapRef.current
         if (map) {
             map.flyTo([cluster.latitude, cluster.longitude], Math.max(map.getZoom(), 11), {
-                duration: 0.6,
+                duration: 0.65,
             })
         }
     }
 
+    const cycleSort = () => {
+        setSortBy((prev) => (prev === "customers" ? "ltv" : prev === "ltv" ? "zip" : "customers"))
+    }
+
+    const sortLabel =
+        sortBy === "customers" ? "Most cars" : sortBy === "ltv" ? "Highest LTV" : "ZIP code"
+
     return (
         <div className="space-y-4">
-            {/* Summary Stats Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <Badge variant="secondary" className="gap-1.5 py-1 px-2.5 font-medium">
-                        <MapPin className="h-3.5 w-3.5 text-emerald-600" />
-                        {data?.mapped_customers ?? 0} mapped
-                    </Badge>
-                    <Badge variant="outline" className="gap-1.5 py-1 px-2.5 font-medium">
-                        {data?.total_zip_codes ?? 0} ZIP code{(data?.total_zip_codes ?? 0) === 1 ? "" : "s"}
-                    </Badge>
-                    {(data?.unmapped_customers ?? 0) > 0 && (
-                        <Badge variant="outline" className="gap-1.5 py-1 px-2.5 text-muted-foreground">
-                            <AlertCircle className="h-3.5 w-3.5" />
-                            {data?.unmapped_customers} without valid ZIP
-                        </Badge>
-                    )}
-                </div>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                        setSelectedZip(null)
-                        fitAllClusters()
-                    }}
-                    disabled={clusters.length === 0}
+            {/* Compact KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <Card className="p-3.5 flex items-center gap-3">
+                    <div className="h-9 w-9 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center text-lg shrink-0">
+                        🚗
+                    </div>
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                            Mapped Customers
+                        </p>
+                        <p className="text-lg font-bold tabular-nums leading-tight">
+                            {(data?.mapped_customers ?? 0).toLocaleString()}
+                        </p>
+                    </div>
+                </Card>
+
+                <Card className="p-3.5 flex items-center gap-3">
+                    <div className="h-9 w-9 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
+                        <MapPin className="h-4.5 w-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                            Active ZIPs
+                        </p>
+                        <div className="flex items-baseline gap-1.5">
+                            <p className="text-lg font-bold tabular-nums leading-tight">
+                                {(data?.total_zip_codes ?? 0).toLocaleString()}
+                            </p>
+                            {(data?.unmapped_customers ?? 0) > 0 && (
+                                <span
+                                    className="text-[11px] text-muted-foreground truncate"
+                                    title={`${data?.unmapped_customers} customers without a valid 5-digit US ZIP`}
+                                >
+                                    ({data?.unmapped_customers} no ZIP)
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                </Card>
+
+                <Card
+                    className={`p-3.5 flex items-center gap-3 ${topCluster ? "cursor-pointer hover:bg-muted/40 transition-colors" : ""}`}
+                    onClick={() => topCluster && handleSelectFromList(topCluster)}
                 >
-                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                    Reset view
-                </Button>
+                    <div className="h-9 w-9 rounded-lg bg-orange-500/10 text-orange-600 flex items-center justify-center shrink-0">
+                        <Flame className="h-4.5 w-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                            Top Hotspot
+                        </p>
+                        {topCluster ? (
+                            <p className="text-sm font-bold truncate leading-tight">
+                                {topCluster.zip_code}{" "}
+                                <span className="font-semibold text-orange-600">
+                                    ({topCluster.customer_count} 🚗)
+                                </span>
+                            </p>
+                        ) : (
+                            <p className="text-sm text-muted-foreground">—</p>
+                        )}
+                        {topCluster?.place && (
+                            <p className="text-[11px] text-muted-foreground truncate">
+                                {topCluster.place}
+                            </p>
+                        )}
+                    </div>
+                </Card>
+
+                <Card className="p-3.5 flex items-center gap-3">
+                    <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                        <TrendingUp className="h-4.5 w-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                            Mapped LTV
+                        </p>
+                        <p className="text-lg font-bold tabular-nums leading-tight text-emerald-600">
+                            ${totalMappedLtv.toLocaleString()}
+                        </p>
+                    </div>
+                </Card>
             </div>
 
             {error && (
                 <Card className="border-destructive/40 bg-destructive/5">
-                    <CardContent className="py-3 text-sm text-destructive">
+                    <CardContent className="py-3 text-sm text-destructive flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
                         {error}
                     </CardContent>
                 </Card>
             )}
 
-            {/* Split Layout: Map + ZIP / Customer Drawer */}
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-4">
-                <Card className="relative overflow-hidden p-0">
+            {/* Main Interactive Map Workspace */}
+            <div
+                className={
+                    isExpanded
+                        ? "grid grid-cols-1 gap-4"
+                        : "grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-4"
+                }
+            >
+                <Card className="relative overflow-hidden p-0 border shadow-sm">
                     <div
                         ref={mapContainerRef}
-                        className="h-[520px] lg:h-[620px] w-full z-0"
+                        className={
+                            isExpanded
+                                ? "h-[680px] lg:h-[760px] w-full z-0"
+                                : "h-[540px] lg:h-[640px] w-full z-0"
+                        }
                     />
+
+                    {/* Top-Left Floating Layer Mode Switcher */}
+                    <div className="absolute top-3 left-3 z-[400] flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center rounded-lg border bg-card/95 backdrop-blur-md p-1 shadow-md">
+                            <button
+                                type="button"
+                                onClick={() => setLayerMode("hybrid")}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                    layerMode === "hybrid"
+                                        ? "bg-primary text-primary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                                }`}
+                            >
+                                <Flame className="h-3.5 w-3.5" />
+                                Heat + 🚗
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLayerMode("heatmap")}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                    layerMode === "heatmap"
+                                        ? "bg-orange-600 text-white shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                                }`}
+                            >
+                                <Flame className="h-3.5 w-3.5" />
+                                Heatmap
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLayerMode("cars")}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                    layerMode === "cars"
+                                        ? "bg-primary text-primary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                                }`}
+                            >
+                                <Car className="h-3.5 w-3.5" />
+                                Cars Only
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setBasemapStyle((prev) => (prev === "clean" ? "streets" : "clean"))
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border bg-card/95 backdrop-blur-md px-2.5 py-2 text-xs font-medium text-foreground shadow-md hover:bg-muted/70 transition-colors"
+                            title="Switch map style"
+                        >
+                            <Layers className="h-3.5 w-3.5 text-primary" />
+                            {basemapStyle === "clean" ? "Clean Map" : "Streets"}
+                        </button>
+                    </div>
+
+                    {/* Top-Right Floating Focus / Expand Controls */}
+                    <div className="absolute top-3 right-3 z-[400] flex items-center gap-1.5">
+                        <div className="inline-flex items-center rounded-lg border bg-card/95 backdrop-blur-md p-1 shadow-md">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedZip(null)
+                                    focusCoreArea()
+                                }}
+                                disabled={clusters.length === 0}
+                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                                    focusedView === "core"
+                                        ? "bg-primary text-primary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                                }`}
+                                title="Zoom to core customer market (ignores distant outliers)"
+                            >
+                                <Crosshair className="h-3.5 w-3.5" />
+                                Core Market
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedZip(null)
+                                    fitAllClusters()
+                                }}
+                                disabled={clusters.length === 0}
+                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                                    focusedView === "all"
+                                        ? "bg-primary text-primary-foreground shadow-sm"
+                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                                }`}
+                                title="Fit all customer ZIPs across the US"
+                            >
+                                <Globe className="h-3.5 w-3.5" />
+                                All US
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setIsExpanded((prev) => !prev)}
+                            className="hidden xl:inline-flex items-center justify-center rounded-lg border bg-card/95 backdrop-blur-md p-2 text-foreground shadow-md hover:bg-muted/70 transition-colors"
+                            title={isExpanded ? "Show side panel" : "Expand map"}
+                        >
+                            {isExpanded ? (
+                                <Minimize2 className="h-4 w-4" />
+                            ) : (
+                                <Maximize2 className="h-4 w-4" />
+                            )}
+                        </button>
+                    </div>
 
                     {/* Loading Overlay */}
                     {isLoading && (
                         <div className="absolute inset-0 z-[500] flex items-center justify-center bg-background/70 backdrop-blur-[1px]">
                             <div className="flex items-center gap-2 rounded-lg border bg-card px-4 py-2.5 text-sm shadow-md">
                                 <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                                Loading customer ZIP clusters...
+                                Building customer heatmap...
                             </div>
                         </div>
                     )}
@@ -375,70 +968,85 @@ export function CustomersZipMap({
                     {!isLoading && clusters.length === 0 && !error && (
                         <div className="absolute inset-0 z-[450] flex items-center justify-center bg-background/60 backdrop-blur-[1px] pointer-events-none">
                             <div className="rounded-lg border bg-card p-6 text-center shadow-md max-w-sm">
-                                <MapPin className="mx-auto h-8 w-8 text-muted-foreground mb-2" />
+                                <div className="text-3xl mb-2">🚗</div>
                                 <p className="font-medium text-sm">No mappable ZIP codes found</p>
                                 <p className="text-xs text-muted-foreground mt-1">
-                                    Customers need a valid 5-digit US ZIP code to appear on the map.
+                                    Customers need a valid 5-digit US ZIP code to appear on the heatmap.
                                 </p>
                             </div>
                         </div>
                     )}
 
-                    {/* Density Legend */}
-                    <div className="absolute bottom-3 left-3 z-[400] rounded-lg border bg-card/95 backdrop-blur-sm px-3 py-2 text-xs shadow-sm">
-                        <p className="font-medium text-foreground mb-1.5">Customers per cluster</p>
-                        <div className="flex items-center gap-3 text-muted-foreground">
-                            <span className="flex items-center gap-1">
-                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" />
-                                1–4
+                    {/* Bottom-Left Heatmap & Car Density Legend */}
+                    <div className="absolute bottom-3 left-3 z-[400] rounded-lg border bg-card/95 backdrop-blur-md px-3 py-2 text-xs shadow-md">
+                        <div className="flex items-center justify-between gap-4 mb-1.5">
+                            <span className="font-semibold text-foreground flex items-center gap-1">
+                                🚗 Customer Density
                             </span>
-                            <span className="flex items-center gap-1">
-                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-blue-600" />
-                                5–19
-                            </span>
-                            <span className="flex items-center gap-1">
-                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-600" />
-                                20–49
-                            </span>
-                            <span className="flex items-center gap-1">
-                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-600" />
-                                50+
-                            </span>
+                            {hasOutliers && focusedView === "core" && (
+                                <button
+                                    type="button"
+                                    onClick={fitAllClusters}
+                                    className="text-[11px] font-medium text-primary hover:underline"
+                                >
+                                    Show outliers →
+                                </button>
+                            )}
+                        </div>
+                        <div className="h-2 w-44 rounded-full bg-gradient-to-r from-emerald-500 via-blue-500 via-amber-500 to-red-600 mb-1" />
+                        <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+                            <span>1–4</span>
+                            <span>5–19</span>
+                            <span>20–49</span>
+                            <span>50+ hot</span>
                         </div>
                     </div>
                 </Card>
 
-                {/* Right Side Panel */}
-                <Card className="flex flex-col h-[520px] lg:h-[620px] overflow-hidden">
+                {/* Right Side Inspector Panel */}
+                <Card
+                    className={
+                        isExpanded
+                            ? "flex flex-col max-h-[420px] overflow-hidden"
+                            : "flex flex-col h-[540px] lg:h-[640px] overflow-hidden"
+                    }
+                >
                     {selectedCluster ? (
                         <>
-                            <div className="border-b p-4 space-y-2.5">
+                            <div className="border-b p-4 space-y-2.5 bg-muted/20">
                                 <button
                                     type="button"
                                     onClick={() => setSelectedZip(null)}
                                     className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
                                 >
                                     <ChevronLeft className="h-3.5 w-3.5" />
-                                    All ZIP codes ({clusters.length})
+                                    Back to all ZIPs ({clusters.length})
                                 </button>
                                 <div className="flex items-start justify-between gap-2">
-                                    <div>
-                                        <h3 className="text-base font-semibold tracking-tight flex items-center gap-1.5">
-                                            <MapPin className="h-4 w-4 text-primary shrink-0" />
-                                            ZIP {selectedCluster.zip_code}
+                                    <div className="min-w-0">
+                                        <h3 className="text-base font-bold tracking-tight flex items-center gap-1.5">
+                                            <span>🚗</span>
+                                            <span>ZIP {selectedCluster.zip_code}</span>
                                         </h3>
                                         {selectedCluster.place && (
-                                            <p className="text-xs text-muted-foreground mt-0.5">
+                                            <p className="text-xs text-muted-foreground mt-0.5 truncate">
                                                 {selectedCluster.place}
                                             </p>
                                         )}
                                     </div>
-                                    <Badge variant="secondary" className="shrink-0">
-                                        {selectedCluster.customer_count} customer{selectedCluster.customer_count === 1 ? "" : "s"}
+                                    <Badge
+                                        className="shrink-0 text-white border-0"
+                                        style={{
+                                            backgroundColor: getDensityStyle(
+                                                selectedCluster.customer_count
+                                            ).bg,
+                                        }}
+                                    >
+                                        {selectedCluster.customer_count} 🚗
                                     </Badge>
                                 </div>
                                 <div className="flex items-center justify-between pt-1">
-                                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
+                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
                                         <DollarSign className="h-3.5 w-3.5" />
                                         {Number(selectedCluster.total_lifetime_value || 0).toLocaleString()} total LTV
                                     </span>
@@ -500,58 +1108,105 @@ export function CustomersZipMap({
                         </>
                     ) : (
                         <>
-                            <div className="border-b p-4">
-                                <h3 className="text-sm font-semibold flex items-center gap-1.5">
-                                    <Users className="h-4 w-4 text-primary" />
-                                    Customers by ZIP Code
-                                </h3>
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                    Click a ZIP code or map cluster to inspect customers
-                                </p>
+                            <div className="border-b p-3.5 space-y-2.5 bg-muted/20">
+                                <div className="flex items-center justify-between gap-2">
+                                    <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                                        <Users className="h-4 w-4 text-primary" />
+                                        ZIP Hotspots
+                                    </h3>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={cycleSort}
+                                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                        title="Change sort order"
+                                    >
+                                        <ArrowUpDown className="h-3 w-3 mr-1" />
+                                        {sortLabel}
+                                    </Button>
+                                </div>
+                                <div className="relative">
+                                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                                    <Input
+                                        value={zipSearch}
+                                        onChange={(e) => setZipSearch(e.target.value)}
+                                        placeholder="Search ZIP or city..."
+                                        className="h-8 pl-8 pr-7 text-xs bg-background"
+                                    />
+                                    {zipSearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setZipSearch("")}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                        >
+                                            <X className="h-3.5 w-3.5" />
+                                        </button>
+                                    )}
+                                </div>
                             </div>
+
                             <div className="flex-1 overflow-y-auto divide-y">
                                 {isLoading ? (
                                     <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
                                         <Loader2 className="h-4 w-4 animate-spin" />
-                                        Loading...
+                                        Loading hotspots...
                                     </div>
-                                ) : clusters.length === 0 ? (
+                                ) : filteredSidebarClusters.length === 0 ? (
                                     <div className="p-6 text-center text-xs text-muted-foreground">
-                                        No ZIP clusters to display.
+                                        {zipSearch
+                                            ? `No ZIP codes match "${zipSearch}".`
+                                            : "No ZIP hotspots to display."}
                                     </div>
                                 ) : (
-                                    clusters.map((cluster) => {
+                                    filteredSidebarClusters.map((cluster) => {
                                         const { bg } = getDensityStyle(cluster.customer_count)
+                                        const pct = Math.max(
+                                            6,
+                                            Math.round((cluster.customer_count / maxClusterCount) * 100)
+                                        )
                                         return (
                                             <button
                                                 key={cluster.zip_code}
                                                 type="button"
                                                 onClick={() => handleSelectFromList(cluster)}
-                                                className="w-full text-left flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40 transition-colors"
+                                                className="w-full text-left px-3.5 py-2.5 hover:bg-muted/40 transition-colors space-y-1.5"
                                             >
-                                                <div className="min-w-0 flex items-center gap-2.5">
-                                                    <span
-                                                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                                                        style={{ backgroundColor: bg }}
-                                                    />
-                                                    <div className="min-w-0">
-                                                        <p className="font-medium text-sm tabular-nums">
-                                                            {cluster.zip_code}
-                                                        </p>
-                                                        <p className="text-xs text-muted-foreground truncate">
-                                                            {cluster.place || "United States"}
-                                                        </p>
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="min-w-0 flex items-center gap-2">
+                                                        <span className="text-sm leading-none shrink-0">
+                                                            🚗
+                                                        </span>
+                                                        <div className="min-w-0">
+                                                            <p className="font-semibold text-sm tabular-nums leading-tight">
+                                                                {cluster.zip_code}
+                                                            </p>
+                                                            <p className="text-[11px] text-muted-foreground truncate">
+                                                                {cluster.place || "United States"}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-right shrink-0">
+                                                        <Badge
+                                                            variant="secondary"
+                                                            className="tabular-nums font-semibold text-xs"
+                                                        >
+                                                            {cluster.customer_count}
+                                                        </Badge>
+                                                        {Number(cluster.total_lifetime_value || 0) > 0 && (
+                                                            <p className="text-[10px] text-emerald-600 font-semibold mt-0.5 tabular-nums">
+                                                                ${Number(cluster.total_lifetime_value).toLocaleString()}
+                                                            </p>
+                                                        )}
                                                     </div>
                                                 </div>
-                                                <div className="text-right shrink-0">
-                                                    <Badge variant="secondary" className="tabular-nums">
-                                                        {cluster.customer_count}
-                                                    </Badge>
-                                                    {Number(cluster.total_lifetime_value || 0) > 0 && (
-                                                        <p className="text-[11px] text-emerald-600 font-medium mt-0.5 tabular-nums">
-                                                            ${Number(cluster.total_lifetime_value).toLocaleString()}
-                                                        </p>
-                                                    )}
+                                                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                                                    <div
+                                                        className="h-full rounded-full transition-all"
+                                                        style={{
+                                                            width: `${pct}%`,
+                                                            backgroundColor: bg,
+                                                        }}
+                                                    />
                                                 </div>
                                             </button>
                                         )

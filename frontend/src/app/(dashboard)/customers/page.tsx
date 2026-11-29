@@ -158,7 +158,7 @@ export default function CustomersPage() {
                         </TabsTrigger>
                         <TabsTrigger value="map">
                             <MapIcon className="h-4 w-4 mr-1.5" />
-                            Map
+                            Heatmap
                         </TabsTrigger>
                     </TabsList>
                 </Tabs>
