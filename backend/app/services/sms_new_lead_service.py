@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.timezone import utc_now
+from app.models.campaign_mapping import CampaignMapping
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.sms_log import MessageDirection, SMSLog
@@ -83,11 +84,19 @@ async def _send_new_lead_texts(db: AsyncSession, lead_id: UUID) -> None:
     if customer.sms_opted_out or await _recent_auto_first(db, customer.id):
         return
 
+    # Resolve onboarding message language: lead.language -> campaign_mapping.language -> 'es'
+    lead_language = lead.language
+    if not lead_language and lead.campaign_mapping_id:
+        mapping = await db.get(CampaignMapping, lead.campaign_mapping_id)
+        if mapping and mapping.language:
+            lead_language = mapping.language
+    lead_language = sms_consent.normalize_language(lead_language)
+
     service = SMSConversationService(db)
     vehicle = lead.interested_in or (lead.meta_data or {}).get("vehicle")
     ok, _, error = await service.send_sms(
         to_number=customer.phone,
-        body=sms_consent.auto_first_message(customer.first_name, vehicle),
+        body=sms_consent.auto_first_message(customer.first_name, vehicle, language=lead_language),
         user_id=None,
         lead_id=lead.id,
         dealership_id=lead.dealership_id,
@@ -101,7 +110,7 @@ async def _send_new_lead_texts(db: AsyncSession, lead_id: UUID) -> None:
     if customer.sms_promo_consent and not customer.sms_promo_confirmed_at:
         ok, _, error = await service.send_sms(
             to_number=customer.phone,
-            body=sms_consent.promo_confirmation_message(),
+            body=sms_consent.promo_confirmation_message(language=lead_language),
             user_id=None,
             lead_id=lead.id,
             dealership_id=lead.dealership_id,

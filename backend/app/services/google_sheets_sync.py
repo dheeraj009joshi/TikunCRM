@@ -703,6 +703,8 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                         matched_mapping = lead_data.get("matched_mapping")
                         if matched_mapping and not lead.campaign_mapping_id:
                             lead.campaign_mapping_id = matched_mapping.id
+                        if matched_mapping and not lead.language:
+                            lead.language = matched_mapping.language
                             lead.campaign_version_id = await _version_id_for(matched_mapping)
                             matched_mapping.leads_matched += 1
                         if lead_data.get("postal_code") and lead.customer_id:
@@ -802,6 +804,7 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                             "campaign_mapping_id": matched_mapping.id if matched_mapping else None,
                             "campaign_version_id": await _version_id_for(matched_mapping),
                             "source_campaign_raw": lead_data.get("campaign_name_raw"),
+                            "language": matched_mapping.language if matched_mapping else None,
                         }
                         
                         if lead_data.get("created_at"):

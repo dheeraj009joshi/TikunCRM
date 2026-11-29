@@ -162,6 +162,10 @@ class Lead(Base):
         String(255), nullable=True,
         comment="Original campaign name from the sync source"
     )
+    language: Mapped[Optional[str]] = mapped_column(
+        String(10), nullable=True, index=True,
+        comment="Lead preferred language ('es' or 'en'), inherited from campaign mapping"
+    )
     
     # --- Multi-campaign tracking ---
     is_starred: Mapped[bool] = mapped_column(

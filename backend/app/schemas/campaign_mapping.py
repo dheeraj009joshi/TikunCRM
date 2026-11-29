@@ -10,6 +10,7 @@ from typing import Literal
 
 # Use string literals to match the database enum values
 MatchTypeStr = Literal["exact", "contains", "starts_with", "ends_with", "regex"]
+CampaignLanguageStr = Literal["es", "en"]
 
 
 class CampaignMappingBase(BaseModel):
@@ -21,6 +22,10 @@ class CampaignMappingBase(BaseModel):
         None,
         max_length=2000,
         description="Targeting/audience description shown on hover in the UI",
+    )
+    language: CampaignLanguageStr = Field(
+        default="es",
+        description="Language for leads matching this campaign ('es' or 'en')",
     )
     dealership_id: Optional[UUID] = Field(None, description="Dealership for leads (overrides sync source default)")
     priority: int = Field(default=100, ge=0, le=1000, description="Priority for matching (lower = higher priority)")
@@ -37,18 +42,23 @@ class CampaignMappingUpdate(BaseModel):
     match_type: Optional[MatchTypeStr] = None
     display_name: Optional[str] = Field(None, min_length=1, max_length=255)
     targeting_message: Optional[str] = Field(None, max_length=2000)
+    language: Optional[CampaignLanguageStr] = None
     dealership_id: Optional[UUID] = None
     priority: Optional[int] = Field(None, ge=0, le=1000)
     is_active: Optional[bool] = None
 
 
 class CampaignMappingDisplayNameUpdate(BaseModel):
-    """Schema for updating display name + targeting message (Manager / BDC / Super Admin)"""
+    """Schema for updating display name, targeting message, and language (Manager / BDC / Super Admin)"""
     display_name: str = Field(..., min_length=1, max_length=255, description="New display name")
     targeting_message: Optional[str] = Field(
         None,
         max_length=2000,
         description="Targeting/audience notes shown on lead details near the source",
+    )
+    language: Optional[CampaignLanguageStr] = Field(
+        None,
+        description="Language for leads matching this campaign ('es' or 'en')",
     )
 
 
@@ -144,6 +154,7 @@ class CampaignMappingForDealership(BaseModel):
     match_type: MatchTypeStr
     display_name: str
     targeting_message: Optional[str] = None
+    language: CampaignLanguageStr = "es"
     is_active: bool
     leads_matched: int
     updated_at: Optional[datetime] = None

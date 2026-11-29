@@ -1973,6 +1973,7 @@ async def get_lead(
         "sold_partner_store_id": lead.sold_partner_store_id if getattr(lead, "sold_partner_store_id", None) else None,
         "sold_partner_store": None,
         "campaign_mapping_id": lead.campaign_mapping_id if getattr(lead, "campaign_mapping_id", None) else None,
+        "language": getattr(lead, "language", None),
         "campaign_mapping": None,
         "is_starred": lead.is_starred,
         "last_inbound_at": lead.last_inbound_at,

@@ -79,6 +79,12 @@ class CampaignMapping(Base):
         comment="Targeting or audience description shown on hover in campaign mappings UI"
     )
 
+    # Language for leads arriving from this campaign ('es' = Spanish, 'en' = English)
+    language: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="es", server_default="es",
+        comment="Language for leads matching this campaign ('es' or 'en')"
+    )
+
     # Dealership assignment (override sync source default)
     dealership_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),

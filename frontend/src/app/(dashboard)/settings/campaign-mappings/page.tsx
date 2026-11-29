@@ -37,6 +37,7 @@ import {
 import { useRole } from "@/hooks/use-role"
 import { useToast } from "@/hooks/use-toast"
 import {
+    CampaignLanguage,
     DealershipCampaignMappingResponse,
     applyCampaignVersionToPastLeads,
     getDealershipCampaignMappings,
@@ -54,11 +55,12 @@ export default function CampaignMappingsPage() {
     const [isLoading, setIsLoading] = React.useState(true)
     const [isSaving, setIsSaving] = React.useState(false)
 
-    // Edit display + targeting dialog
+    // Edit display + targeting + language dialog
     const [editDialogOpen, setEditDialogOpen] = React.useState(false)
     const [editingMapping, setEditingMapping] = React.useState<DealershipCampaignMappingResponse | null>(null)
     const [editDisplayName, setEditDisplayName] = React.useState("")
     const [editTargetingMessage, setEditTargetingMessage] = React.useState("")
+    const [editLanguage, setEditLanguage] = React.useState<CampaignLanguage>("es")
 
     // WhatsApp template dialog state
     const [whatsappDialogOpen, setWhatsappDialogOpen] = React.useState(false)
@@ -119,6 +121,7 @@ export default function CampaignMappingsPage() {
         setEditingMapping(mapping)
         setEditDisplayName(mapping.display_name)
         setEditTargetingMessage(mapping.targeting_message ?? "")
+        setEditLanguage(mapping.language === "en" ? "en" : "es")
         const previous = (mapping.versions ?? []).find((version) => !version.is_current)
         setSelectedVersionByMapping((prev) => ({
             ...prev,
@@ -132,6 +135,7 @@ export default function CampaignMappingsPage() {
         setEditingMapping(null)
         setEditDisplayName("")
         setEditTargetingMessage("")
+        setEditLanguage("es")
     }
 
     const saveEdit = async () => {
@@ -142,7 +146,8 @@ export default function CampaignMappingsPage() {
             await updateCampaignMappingDisplayName(
                 editingMapping.id,
                 editDisplayName.trim(),
-                editTargetingMessage.trim() || null
+                editTargetingMessage.trim() || null,
+                editLanguage
             )
             toast({
                 title: "Saved for new leads",
@@ -428,6 +433,9 @@ export default function CampaignMappingsPage() {
                                                     <span>
                                                         {mapping.leads_matched} leads matched
                                                     </span>
+                                                    <Badge variant="outline" className="text-[10px] font-medium">
+                                                        {mapping.language === "en" ? "English (EN)" : "Spanish (ES)"}
+                                                    </Badge>
                                                     {!mapping.is_active && (
                                                         <Badge variant="secondary" className="text-[10px]">
                                                             Inactive
@@ -537,6 +545,24 @@ export default function CampaignMappingsPage() {
                             />
                             <p className="text-xs text-muted-foreground">
                                 New leads use this. Past leads stay on the previous name until you apply one below.
+                            </p>
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="campaign-language">Lead language (Auto-SMS onboarding)</Label>
+                            <Select
+                                value={editLanguage}
+                                onValueChange={(value) => setEditLanguage(value as CampaignLanguage)}
+                            >
+                                <SelectTrigger id="campaign-language">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="es">Spanish (ES)</SelectItem>
+                                    <SelectItem value="en">English (EN)</SelectItem>
+                                </SelectContent>
+                            </Select>
+                            <p className="text-xs text-muted-foreground">
+                                New leads from this campaign will inherit this language and receive their onboarding text in it.
                             </p>
                         </div>
                         {(() => {

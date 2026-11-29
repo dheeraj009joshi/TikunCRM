@@ -94,6 +94,7 @@ class CampaignMappingBrief(BaseModel):
     match_type: str
     display_name: str
     targeting_message: Optional[str] = None
+    language: str = "es"
     dealership_id: Optional[UUID] = None
     dealership: Optional[DealershipBrief] = None
     priority: int
@@ -206,6 +207,7 @@ class CampaignMappingInput(BaseModel):
     match_type: str = Field(default="contains")
     display_name: str = Field(..., min_length=1)
     targeting_message: Optional[str] = Field(None, max_length=2000)
+    language: Literal["es", "en"] = Field(default="es")
     dealership_id: Optional[UUID] = None
     priority: int = Field(default=100)
     is_active: bool = Field(default=True)

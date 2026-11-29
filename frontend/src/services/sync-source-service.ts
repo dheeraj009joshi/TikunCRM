@@ -10,6 +10,7 @@ const CAMPAIGN_MAPPINGS_PREFIX = "/campaign-mappings";
 // Enums
 export type SyncSourceType = "google_sheets" | "csv_upload" | "api";
 export type MatchType = "exact" | "contains" | "starts_with" | "ends_with" | "regex";
+export type CampaignLanguage = "es" | "en";
 
 // Brief types for nested responses
 export interface DealershipBrief {
@@ -38,6 +39,7 @@ export interface CampaignMapping {
     match_type: MatchType;
     display_name: string;
     targeting_message?: string | null;
+    language?: CampaignLanguage;
     dealership_id?: string | null;
     priority: number;
     is_active: boolean;
@@ -55,6 +57,7 @@ export interface CampaignMappingCreate {
     match_type?: MatchType;
     display_name: string;
     targeting_message?: string | null;
+    language?: CampaignLanguage;
     dealership_id?: string | null;
     priority?: number;
     is_active?: boolean;
@@ -65,6 +68,7 @@ export interface CampaignMappingUpdate {
     match_type?: MatchType;
     display_name?: string;
     targeting_message?: string | null;
+    language?: CampaignLanguage;
     dealership_id?: string | null;
     priority?: number;
     is_active?: boolean;
@@ -238,6 +242,7 @@ export interface CampaignMappingInput {
     match_type: MatchType;
     display_name: string;
     targeting_message?: string | null;
+    language?: CampaignLanguage;
     dealership_id?: string | null;
     priority?: number;
     is_active?: boolean;
@@ -296,6 +301,7 @@ export interface DealershipCampaignMappingResponse {
     match_type: MatchType;
     display_name: string;
     targeting_message?: string | null;
+    language?: CampaignLanguage;
     is_active: boolean;
     leads_matched: number;
     updated_at?: string | null;
@@ -334,13 +340,15 @@ export async function getCampaignMapping(mappingId: string): Promise<DealershipC
 export async function updateCampaignMappingDisplayName(
     mappingId: string,
     displayName: string,
-    targetingMessage?: string | null
+    targetingMessage?: string | null,
+    language?: CampaignLanguage
 ): Promise<DealershipCampaignMappingResponse> {
     const response = await apiClient.put<DealershipCampaignMappingResponse>(
         `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/display-name`,
         {
             display_name: displayName,
             targeting_message: targetingMessage ?? null,
+            ...(language ? { language } : {}),
         }
     );
     return response.data;

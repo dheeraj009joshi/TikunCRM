@@ -282,6 +282,7 @@ class LeadResponse(BaseModel):
     sold_partner_store: Optional[PartnerStoreBrief] = None
     campaign_mapping_id: Optional[UUID] = None
     campaign_mapping: Optional[CampaignMappingBriefOnLead] = None
+    language: Optional[str] = None
     has_ssn_stip: bool = False
     has_dl_stip: bool = False
     is_business: Optional[bool] = None

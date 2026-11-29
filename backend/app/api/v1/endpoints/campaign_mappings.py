@@ -143,6 +143,7 @@ def _build_mapping_response(
         match_type=m.match_type,
         display_name=m.display_name,
         targeting_message=m.targeting_message,
+        language=(m.language if m.language in ("es", "en") else "es"),
         is_active=m.is_active,
         leads_matched=lead_count,
         updated_at=m.updated_at,
@@ -302,6 +303,8 @@ async def update_campaign_display_name(
     # Apply targeting_message when sent (including empty string to clear)
     if "targeting_message" in update_in.model_fields_set:
         mapping.targeting_message = (update_in.targeting_message or "").strip() or None
+    if "language" in update_in.model_fields_set and update_in.language:
+        mapping.language = update_in.language
     mapping.updated_by = current_user.id
     # New version is for leads that arrive after this save. Past leads keep theirs.
     await ensure_current_version(db, mapping, current_user.id)

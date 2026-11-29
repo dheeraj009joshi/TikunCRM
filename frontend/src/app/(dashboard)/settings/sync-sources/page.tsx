@@ -72,6 +72,7 @@ import {
     createSyncSourceWithMappings,
     SheetPreviewByUrl,
     CampaignMappingInput,
+    CampaignLanguage,
 } from "@/services/sync-source-service"
 import { DealershipService, Dealership } from "@/services/dealership-service"
 import { useOrgDealershipId } from "@/hooks/use-org-dealership"
@@ -89,6 +90,7 @@ interface CampaignMappingEntry {
     rawName: string
     displayName: string
     targetingMessage: string
+    language: CampaignLanguage
     dealershipId: string
     matchType: MatchType
 }
@@ -138,6 +140,7 @@ export default function SyncSourcesSettingsPage() {
         match_type: "contains" as MatchType,
         display_name: "",
         targeting_message: "",
+        language: "es" as CampaignLanguage,
         dealership_id: "none",
         priority: 100,
         is_active: true,
@@ -228,6 +231,7 @@ export default function SyncSourcesSettingsPage() {
                 rawName: campaign,
                 displayName: "",
                 targetingMessage: "",
+                language: "es" as CampaignLanguage,
                 dealershipId: "default",
                 matchType: "contains" as MatchType,
             }))
@@ -303,6 +307,7 @@ export default function SyncSourcesSettingsPage() {
                 match_type: m.matchType,
                 display_name: m.displayName,
                 targeting_message: m.targetingMessage.trim() || null,
+                language: m.language || "es",
                 dealership_id: m.dealershipId === "default" || m.dealershipId === "none" ? null : m.dealershipId,
                 priority: idx * 10,
                 is_active: true,
@@ -431,6 +436,7 @@ export default function SyncSourcesSettingsPage() {
             match_type: "contains",
             display_name: "",
             targeting_message: "",
+            language: "es",
             dealership_id: "none",
             priority: 100,
             is_active: true,
@@ -446,6 +452,7 @@ export default function SyncSourcesSettingsPage() {
             match_type: mapping.match_type,
             display_name: mapping.display_name,
             targeting_message: mapping.targeting_message || "",
+            language: mapping.language === "en" ? "en" : "es",
             dealership_id: mapping.dealership_id || "none",
             priority: mapping.priority,
             is_active: mapping.is_active,
@@ -696,6 +703,9 @@ export default function SyncSourcesSettingsPage() {
                                                                         targetingMessage={mapping.targeting_message}
                                                                         nameClassName="text-sm font-medium"
                                                                     />
+                                                                    <Badge variant="outline" className="text-[10px]">
+                                                                        {mapping.language === "en" ? "EN" : "ES"}
+                                                                    </Badge>
                                                                     {!mapping.is_active && (
                                                                         <Badge variant="secondary" className="text-[10px]">
                                                                             Inactive
@@ -861,10 +871,11 @@ export default function SyncSourcesSettingsPage() {
                                         <Table>
                                             <TableHeader>
                                                 <TableRow>
-                                                    <TableHead className="w-[22%]">Campaign Name (Raw)</TableHead>
-                                                    <TableHead className="w-[26%]">Display Name *</TableHead>
-                                                    <TableHead className="w-[28%]">Targeting Message</TableHead>
-                                                    <TableHead className="w-[24%]">Dealership</TableHead>
+                                                    <TableHead className="w-[20%]">Campaign Name (Raw)</TableHead>
+                                                    <TableHead className="w-[22%]">Display Name *</TableHead>
+                                                    <TableHead className="w-[24%]">Targeting Message</TableHead>
+                                                    <TableHead className="w-[14%]">Language</TableHead>
+                                                    <TableHead className="w-[20%]">Dealership</TableHead>
                                                 </TableRow>
                                             </TableHeader>
                                             <TableBody>
@@ -889,6 +900,20 @@ export default function SyncSourcesSettingsPage() {
                                                                 rows={2}
                                                                 className="min-h-[60px] text-xs resize-y"
                                                             />
+                                                        </TableCell>
+                                                        <TableCell>
+                                                            <Select
+                                                                value={mapping.language}
+                                                                onValueChange={(value) => handleCampaignMappingChange(idx, "language", value)}
+                                                            >
+                                                                <SelectTrigger>
+                                                                    <SelectValue />
+                                                                </SelectTrigger>
+                                                                <SelectContent>
+                                                                    <SelectItem value="es">Spanish (ES)</SelectItem>
+                                                                    <SelectItem value="en">English (EN)</SelectItem>
+                                                                </SelectContent>
+                                                            </Select>
                                                         </TableCell>
                                                         <TableCell>
                                                             <Select
@@ -1083,6 +1108,25 @@ export default function SyncSourcesSettingsPage() {
                             />
                             <p className="text-xs text-muted-foreground">
                                 Optional. Team members see this when they hover the info icon next to the display name.
+                            </p>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label>Lead Language (Auto-SMS Onboarding)</Label>
+                            <Select
+                                value={mappingForm.language}
+                                onValueChange={(value) => setMappingForm({ ...mappingForm, language: value as CampaignLanguage })}
+                            >
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="es">Spanish (ES)</SelectItem>
+                                    <SelectItem value="en">English (EN)</SelectItem>
+                                </SelectContent>
+                            </Select>
+                            <p className="text-xs text-muted-foreground">
+                                Leads from this campaign inherit this language and receive their auto-onboarding text in it.
                             </p>
                         </div>
                         

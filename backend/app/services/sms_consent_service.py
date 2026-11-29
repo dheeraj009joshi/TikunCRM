@@ -45,14 +45,35 @@ _URL_RE = re.compile(
 
 
 # ---------------------------------------------------------------------------
-# Message templates (Spanish, matching the registered campaign samples)
+# Message templates (Spanish & English, matching the registered campaign samples)
 # ---------------------------------------------------------------------------
 
 def brand() -> str:
     return settings.sms_brand_name
 
 
-def auto_first_message(first_name: Optional[str], vehicle: Optional[str]) -> str:
+def normalize_language(language: Optional[str]) -> str:
+    """Normalize lead/campaign language to 'en' or 'es' (default 'es')."""
+    val = (language or "").strip().lower()
+    if val in ("en", "english", "eng"):
+        return "en"
+    return "es"
+
+
+def auto_first_message(
+    first_name: Optional[str],
+    vehicle: Optional[str],
+    language: Optional[str] = "es",
+) -> str:
+    lang = normalize_language(language)
+    if lang == "en":
+        greeting = f"Hi, {first_name.strip()}." if first_name and first_name.strip() else "Hi."
+        if vehicle and vehicle.strip():
+            topic = f"We received your inquiry about the {vehicle.strip()}. What would you like to know about the vehicle?"
+        else:
+            topic = "We received your inquiry about your next vehicle. How can we help you?"
+        return f"{greeting} This is {brand()}. {topic} Reply STOP to opt out or HELP for help."
+
     greeting = f"Hola, {first_name.strip()}." if first_name and first_name.strip() else "Hola."
     if vehicle and vehicle.strip():
         topic = f"Recibimos su consulta sobre el {vehicle.strip()}. ¿Qué le gustaría saber del vehículo?"
@@ -61,7 +82,13 @@ def auto_first_message(first_name: Optional[str], vehicle: Optional[str]) -> str
     return f"{greeting} Somos {brand()}. {topic} Responda STOP para cancelar o HELP para obtener ayuda."
 
 
-def promo_confirmation_message() -> str:
+def promo_confirmation_message(language: Optional[str] = "es") -> str:
+    if normalize_language(language) == "en":
+        return (
+            f"{brand()}: Your subscription to our vehicle offers is confirmed. "
+            "Message frequency may vary. Message and data rates may apply. "
+            "Reply HELP for help or STOP to cancel."
+        )
     return (
         f"{brand()}: Su suscripción a nuestras ofertas de vehículos está confirmada. "
         "La frecuencia de los mensajes puede variar. Pueden aplicarse tarifas de mensajes y datos. "
