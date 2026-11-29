@@ -7,6 +7,7 @@ import { Command, Menu, Sparkles } from "lucide-react"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { NotificationBell } from "@/components/layout/notification-bell"
 import { MissedCallsBell } from "@/components/layout/missed-calls-bell"
+import { ActiveCallsIndicator } from "@/components/layout/active-calls-indicator"
 import { NewLeadsBell } from "@/components/layout/new-leads-bell"
 import { UnreadSmsBell } from "@/components/layout/unread-sms-bell"
 import { HeaderClock } from "@/components/time-tracking/header-clock"
@@ -138,6 +139,7 @@ export function Header() {
                     <span>K</span>
                 </div>
 
+                <ActiveCallsIndicator />
                 <HeaderClock />
                 <NewLeadsBell />
                 <UnreadSmsBell />

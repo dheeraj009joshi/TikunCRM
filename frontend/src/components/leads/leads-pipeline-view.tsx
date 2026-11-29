@@ -42,6 +42,8 @@ function PipelineLeadCard({ lead, isDragging }: { lead: Lead; isDragging?: boole
     return (
         <Link
             href={`/leads/${lead.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
             onClick={() => rememberLeadsListLocation()}
         >
             <div

@@ -158,11 +158,22 @@ export function ConversationList({
                   </p>
                 )}
 
-                {conversation.unread_count > 0 && (
-                  <Badge variant="default" className="shrink-0 h-5 min-w-[20px] flex items-center justify-center">
-                    {conversation.unread_count}
-                  </Badge>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {last.direction === "inbound" && (
+                    <Badge
+                      variant="outline"
+                      className="h-5 px-1.5 text-[10px] font-semibold border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                      title="Customer sent the last message — awaiting reply"
+                    >
+                      Needs reply
+                    </Badge>
+                  )}
+                  {conversation.unread_count > 0 && (
+                    <Badge variant="default" className="h-5 min-w-[20px] flex items-center justify-center">
+                      {conversation.unread_count}
+                    </Badge>
+                  )}
+                </div>
               </div>
             </div>
           </button>

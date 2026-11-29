@@ -52,6 +52,27 @@ export interface CallLog {
   user_name: string | null;
 }
 
+export interface ActiveCallItem {
+  id: string;
+  twilio_call_sid: string;
+  direction: "inbound" | "outbound";
+  status: string;
+  agent_id: string | null;
+  agent_name: string;
+  agent_role: string | null;
+  lead_id: string | null;
+  customer_id: string | null;
+  customer_name: string;
+  customer_phone: string;
+  started_at: string | null;
+  answered_at: string | null;
+}
+
+export interface ActiveCallsResponse {
+  items: ActiveCallItem[];
+  count: number;
+}
+
 export interface CallLogListResponse {
   items: CallLog[];
   total: number;
@@ -220,6 +241,16 @@ class VoiceService {
       `/voice/calls/${callId}/update-lead-details`,
       data
     );
+    return response.data;
+  }
+
+  /**
+   * Get currently live/in-progress CRM calls (who is on a call, with which customer, since when)
+   */
+  async getActiveCalls(leadId?: string): Promise<ActiveCallsResponse> {
+    const response = await apiClient.get<ActiveCallsResponse>("/voice/active-calls", {
+      params: leadId ? { lead_id: leadId } : undefined,
+    });
     return response.data;
   }
 }

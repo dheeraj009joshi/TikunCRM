@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LeadStoreDrive } from "@/components/leads/lead-store-drive";
 import {
   Lead,
   LeadService,
@@ -161,6 +162,16 @@ export function LeadQuickViewModal({
               )}
             </div>
 
+            <div className="rounded-lg border bg-muted/30 p-3">
+              <LeadStoreDrive
+                postalCode={lead.customer?.postal_code}
+                onSave={async (postalCode) => {
+                  const updated = await LeadService.updateLead(lead.id, { postal_code: postalCode });
+                  setLead(updated);
+                }}
+              />
+            </div>
+
             {lead.notes && (
               <div className="rounded-lg bg-muted/50 p-3 text-sm">
                 <p className="text-xs font-medium text-muted-foreground mb-1">Notes</p>
@@ -173,7 +184,7 @@ export function LeadQuickViewModal({
                 Close
               </Button>
               <Button size="sm" asChild>
-                <Link href={`/leads/${lead.id}`}>
+                <Link href={`/leads/${lead.id}`} target="_blank" rel="noopener noreferrer">
                   Open Full Lead
                   <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
                 </Link>

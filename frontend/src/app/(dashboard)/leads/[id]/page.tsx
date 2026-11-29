@@ -107,6 +107,7 @@ import { LogContactModal } from "@/components/leads/log-contact-modal"
 import { StageStepper } from "@/components/leads/stage-stepper"
 import { NextBestAction } from "@/components/leads/next-best-action"
 import { LeadStoreDrive } from "@/components/leads/lead-store-drive"
+import { LeadActiveCallBanner } from "@/components/layout/active-calls-indicator"
 import { getCustomerFullName } from "@/services/customer-service"
 import { EmailComposerModal } from "@/components/emails/email-composer-modal"
 import { ScheduleFollowUpModal } from "@/components/follow-ups/schedule-follow-up-modal"
@@ -2235,6 +2236,7 @@ export default function LeadDetailsPage() {
 
     return (
         <div className="flex flex-col max-w-7xl mx-auto lg:h-[calc(100dvh-11rem)] lg:overflow-hidden">
+            <LeadActiveCallBanner leadId={lead.id} />
             {/* Navigation */}
             <div className="flex items-start justify-between shrink-0 mb-3 lg:mb-4 gap-3">
                 <Link href={backToLeadsHref} className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors duration-200 rounded-md hover:bg-muted/50 px-2 py-1 -mx-2 -my-1">

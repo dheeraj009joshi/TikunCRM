@@ -737,6 +737,97 @@ async def mark_missed_call_seen(
     return {"ok": True, "id": str(call.id)}
 
 
+@router.get("/active-calls")
+async def list_active_calls(
+    lead_id: Optional[UUID] = Query(None, description="Filter active calls for a specific lead"),
+    current_user: User = Depends(deps.get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Return currently live/in-progress CRM calls (who is on a call, with which
+    customer/lead, and since when).
+    """
+    from datetime import timedelta
+    from app.models.customer import Customer
+
+    cutoff = utc_now() - timedelta(hours=3)
+    active_statuses = [CallStatus.INITIATED, CallStatus.RINGING, CallStatus.IN_PROGRESS]
+
+    query = (
+        select(CallLog)
+        .where(
+            CallLog.status.in_(active_statuses),
+            CallLog.ended_at.is_(None),
+            CallLog.started_at >= cutoff,
+        )
+        .options(
+            selectinload(CallLog.user),
+            selectinload(CallLog.answered_by_user),
+            selectinload(CallLog.customer),
+            selectinload(CallLog.lead).selectinload(Lead.customer),
+        )
+        .order_by(CallLog.started_at.desc())
+        .limit(50)
+    )
+
+    if lead_id is not None:
+        query = query.where(CallLog.lead_id == lead_id)
+
+    # Dealership scoping (all roles in the dealership can see who is on a live call)
+    if current_user.role != UserRole.SUPER_ADMIN:
+        if current_user.dealership_id:
+            query = query.where(
+                or_(
+                    CallLog.dealership_id == current_user.dealership_id,
+                    CallLog.dealership_id.is_(None),
+                )
+            )
+
+    rows = (await db.execute(query)).scalars().all()
+
+    items = []
+    for call in rows:
+        agent = call.answered_by_user or call.user
+        agent_name = (
+            f"{agent.first_name or ''} {agent.last_name or ''}".strip()
+            if agent
+            else None
+        ) or (agent.email if agent else None)
+        agent_role = agent.role.value if agent and getattr(agent, "role", None) else None
+
+        cust = call.customer or (call.lead.customer if call.lead else None)
+        customer_name = (
+            f"{cust.first_name or ''} {cust.last_name or ''}".strip()
+            if cust
+            else None
+        )
+        customer_phone = (
+            call.to_number
+            if call.direction == CallDirection.OUTBOUND
+            else call.from_number
+        )
+
+        items.append(
+            {
+                "id": str(call.id),
+                "twilio_call_sid": call.twilio_call_sid,
+                "direction": call.direction.value,
+                "status": call.status.value,
+                "agent_id": str(agent.id) if agent else None,
+                "agent_name": agent_name or "Team member",
+                "agent_role": agent_role,
+                "lead_id": str(call.lead_id) if call.lead_id else None,
+                "customer_id": str(call.customer_id) if call.customer_id else None,
+                "customer_name": customer_name or customer_phone,
+                "customer_phone": customer_phone,
+                "started_at": call.started_at.isoformat() if call.started_at else None,
+                "answered_at": call.answered_at.isoformat() if call.answered_at else None,
+            }
+        )
+
+    return {"items": items, "count": len(items)}
+
+
 @router.get("/calls", response_model=CallLogListResponse)
 async def list_calls(
     page: int = Query(1, ge=1),
@@ -1208,6 +1299,19 @@ async def handle_incoming_call(
             call_log.requires_lead_details = True
 
         await db.commit()
+        try:
+            await ws_manager.broadcast_all(
+                {
+                    "type": "call:active_changed",
+                    "payload": {
+                        "call_log_id": str(call_log.id),
+                        "lead_id": str(call_log.lead_id) if call_log.lead_id else None,
+                        "status": "ringing",
+                    },
+                }
+            )
+        except Exception as e:
+            logger.warning("call:active_changed (incoming) broadcast failed: %s", e)
 
         lead_name = None
         if lead:
@@ -1325,6 +1429,19 @@ async def handle_outgoing_call(
                 media_type="application/xml",
             )
         await db.commit()
+        try:
+            await ws_manager.broadcast_all(
+                {
+                    "type": "call:active_changed",
+                    "payload": {
+                        "call_log_id": str(call_log.id),
+                        "lead_id": str(call_log.lead_id) if call_log.lead_id else None,
+                        "status": "initiated",
+                    },
+                }
+            )
+        except Exception as e:
+            logger.warning("call:active_changed (outgoing) broadcast failed: %s", e)
         if not effective or not effective.is_voice_ready():
             return Response(
                 content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Voice is not configured for your account.</Say></Response>',
@@ -1570,6 +1687,21 @@ async def handle_call_status(
             logger.warning("Status webhook: no call_log for CallSid=%s", call_sid)
 
         await db.commit()
+
+        if call_log:
+            try:
+                await ws_manager.broadcast_all(
+                    {
+                        "type": "call:active_changed",
+                        "payload": {
+                            "call_log_id": str(call_log.id),
+                            "lead_id": str(call_log.lead_id) if call_log.lead_id else None,
+                            "status": status.value,
+                        },
+                    }
+                )
+            except Exception as e:
+                logger.warning("call:active_changed broadcast failed: %s", e)
     except Exception as e:
         logger.exception("Status webhook error for CallSid=%s: %s", call_sid, e)
         try:
@@ -1693,6 +1825,20 @@ async def handle_client_status(
             )
         except Exception as e:
             logger.warning("call:answered broadcast failed: %s", e)
+
+    try:
+        await ws_manager.broadcast_all(
+            {
+                "type": "call:active_changed",
+                "payload": {
+                    "call_log_id": str(call_log.id),
+                    "lead_id": str(call_log.lead_id) if call_log.lead_id else None,
+                    "status": "in-progress",
+                },
+            }
+        )
+    except Exception as e:
+        logger.warning("call:active_changed (answered) broadcast failed: %s", e)
 
     return Response(status_code=204)
 

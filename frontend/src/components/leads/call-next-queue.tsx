@@ -286,7 +286,7 @@ export function CallNextQueue() {
                                         <span className="text-xs font-semibold tabular-nums text-muted-foreground">
                                             #{item.rank}
                                         </span>
-                                        <Link href={`/leads/${item.lead_id}`} className="font-semibold hover:underline">
+                                        <Link href={`/leads/${item.lead_id}`} target="_blank" rel="noopener noreferrer" className="font-semibold hover:underline">
                                             {item.customer_name}
                                         </Link>
                                         {item.chips.map((chip) => (
@@ -338,7 +338,7 @@ export function CallNextQueue() {
                                         Call
                                     </Button>
                                     <Button variant="outline" size="sm" asChild>
-                                        <Link href={`/leads/${item.lead_id}`}>{linkLabel}</Link>
+                                        <Link href={`/leads/${item.lead_id}`} target="_blank" rel="noopener noreferrer">{linkLabel}</Link>
                                     </Button>
                                 </div>
                             </div>

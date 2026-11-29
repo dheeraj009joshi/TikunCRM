@@ -4,9 +4,10 @@ import { useState, useRef, useEffect, KeyboardEvent, ClipboardEvent } from "reac
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Send, Loader2, Smile, Paperclip, X, FileText, Film, Mic, Square, Play, Pause } from "lucide-react";
+import { Send, Loader2, Smile, Paperclip, X, FileText, Film, Mic, Square, Play, Pause, MapPin, Store } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { smsService } from "@/services/sms-service";
+import { PartnerStore, PartnerStoreService } from "@/services/partner-store-service";
 import { useToast } from "@/hooks/use-toast";
 
 export interface ComposerAttachment {
@@ -27,6 +28,8 @@ interface MessageComposerProps {
   enableMedia?: boolean;
   /** Show the inline voice/audio recorder button (SMS MMS audio). */
   enableVoice?: boolean;
+  /** Show the partner store location picker button. */
+  enableStoreLocation?: boolean;
   /** Called when the user starts or stops typing. */
   onTypingChange?: (isTyping: boolean) => void;
 }
@@ -62,6 +65,7 @@ export function MessageComposer({
   enableEmoji = true,
   enableMedia = false,
   enableVoice = false,
+  enableStoreLocation = false,
   onTypingChange,
 }: MessageComposerProps) {
   const { toast } = useToast();
@@ -70,6 +74,9 @@ export function MessageComposer({
   const [uploading, setUploading] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [partnerStores, setPartnerStores] = useState<PartnerStore[]>([]);
+  const [storesLoading, setStoresLoading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -183,23 +190,66 @@ export function MessageComposer({
     textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
   };
 
-  const insertEmoji = (emoji: string) => {
+  const insertText = (text: string) => {
     const el = textareaRef.current;
     if (!el) {
-      setMessage((prev) => prev + emoji);
+      setMessage((prev) => (prev ? `${prev}${text}` : text));
       notifyTyping(true);
       return;
     }
     const start = el.selectionStart ?? message.length;
     const end = el.selectionEnd ?? message.length;
-    const next = message.slice(0, start) + emoji + message.slice(end);
+    const next = message.slice(0, start) + text + message.slice(end);
     setMessage(next);
     notifyTyping(next.trim().length > 0);
     requestAnimationFrame(() => {
       el.focus();
-      const pos = start + emoji.length;
+      const pos = start + text.length;
       el.setSelectionRange(pos, pos);
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
     });
+  };
+
+  const insertEmoji = (emoji: string) => {
+    insertText(emoji);
+  };
+
+  const handleOpenStoreLocations = (open: boolean) => {
+    setLocationOpen(open);
+    if (open && partnerStores.length === 0 && !storesLoading) {
+      setStoresLoading(true);
+      PartnerStoreService.list({ active_only: true })
+        .then((res) => setPartnerStores(res.items || []))
+        .catch(() => {
+          toast({
+            title: "Could not load stores",
+            description: "Unable to fetch partner store locations.",
+            variant: "destructive",
+          });
+        })
+        .finally(() => setStoresLoading(false));
+    }
+  };
+
+  const insertStoreLocation = (store: PartnerStore) => {
+    const cityStateZip = [
+      store.city,
+      [store.state, store.postal_code].filter(Boolean).join(" "),
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const addressLine = [store.address, cityStateZip].filter(Boolean).join(", ");
+    const query = encodeURIComponent(
+      [store.name, addressLine].filter(Boolean).join(" ")
+    );
+    const mapsUrl = `https://maps.google.com/?q=${query}`;
+    const lines = [`📍 ${store.name}`];
+    if (addressLine) lines.push(addressLine);
+    lines.push(mapsUrl);
+    const prefix = message.trim().length > 0 && !message.endsWith("\n") ? "\n" : "";
+    insertText(`${prefix}${lines.join("\n")}`);
+    setLocationOpen(false);
   };
 
   const uploadFiles = async (files: FileList | File[]) => {
@@ -544,6 +594,74 @@ export function MessageComposer({
                       </div>
                     </div>
                   ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+
+          {enableStoreLocation && (
+            <Popover open={locationOpen} onOpenChange={handleOpenStoreLocations}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={disabled}
+                  title="Attach store location"
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                >
+                  <MapPin className="h-5 w-5" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="start" className="w-72 p-0 overflow-hidden">
+                <div className="border-b px-3 py-2 bg-muted/30">
+                  <p className="text-xs font-semibold flex items-center gap-1.5">
+                    <Store className="h-3.5 w-3.5 text-primary" />
+                    Attach Store Location
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Inserts address &amp; Google Maps link
+                  </p>
+                </div>
+                <div className="max-h-60 overflow-y-auto divide-y">
+                  {storesLoading ? (
+                    <div className="flex items-center justify-center py-6 text-xs text-muted-foreground gap-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Loading stores...
+                    </div>
+                  ) : partnerStores.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-muted-foreground">
+                      No active partner stores found.
+                    </div>
+                  ) : (
+                    partnerStores.map((store) => {
+                      const addr = [
+                        store.address,
+                        store.city,
+                        store.state,
+                        store.postal_code,
+                      ]
+                        .filter(Boolean)
+                        .join(", ");
+                      return (
+                        <button
+                          key={store.id}
+                          type="button"
+                          onClick={() => insertStoreLocation(store)}
+                          className="w-full text-left px-3 py-2.5 hover:bg-muted/50 transition-colors"
+                        >
+                          <p className="text-xs font-semibold text-foreground truncate">
+                            📍 {store.name}
+                          </p>
+                          {addr && (
+                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                              {addr}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </PopoverContent>
             </Popover>

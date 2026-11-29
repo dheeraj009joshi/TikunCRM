@@ -653,6 +653,7 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
         disabled={blocked}
         enableEmoji
         enableMedia
+        enableStoreLocation
         enableVoice
         onTypingChange={handleTypingChange}
         placeholder={blocked ? "Texting is blocked for this customer" : "Type a message..."}

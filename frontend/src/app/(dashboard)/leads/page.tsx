@@ -535,12 +535,8 @@ export default function LeadsPage() {
                 performOpenLead(lead.id, "same")
                 return
             }
-            if (pref === "new") {
-                performOpenLead(lead.id, "new")
-                return
-            }
-            setRememberOpenChoice(false)
-            setOpenLeadDialog({ leadId: lead.id, name: getLeadFullName(lead) })
+            // Default to opening lead detail in a new tab
+            performOpenLead(lead.id, "new")
         },
         [performOpenLead]
     )
