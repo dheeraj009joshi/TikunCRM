@@ -46,6 +46,10 @@ class PartnerStore(Base):
         comment="High end of the agreed monthly lead range. Display only.",
     )
     website: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    google_place_url: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True,
+        comment="Direct Google Maps / Google Place URL for sharing store location",
+    )
     contact_person: Mapped[Optional[str]] = mapped_column(
         String(255), nullable=True,
         comment="Primary contact at the partner store",

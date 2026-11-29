@@ -232,18 +232,33 @@ export function MessageComposer({
     }
   };
 
-  const insertStoreLocation = (store: PartnerStore) => {
-    const cityStateZip = [
-      store.city,
-      [store.state, store.postal_code].filter(Boolean).join(" "),
+  const formatStoreAddress = (store: PartnerStore): string => {
+    const rawAddr = (store.address || "").trim();
+    const city = (store.city || "").trim();
+    const state = (store.state || "").trim();
+    const zip = (store.postal_code || "").trim();
+
+    // Avoid duplicating city/state/zip if address already includes them
+    const lowerAddr = rawAddr.toLowerCase();
+    const parts: string[] = [];
+    if (rawAddr) parts.push(rawAddr);
+    if (city && !lowerAddr.includes(city.toLowerCase())) parts.push(city);
+    const stateZip = [
+      state && !lowerAddr.includes(`, ${state.toLowerCase()}`) ? state : "",
+      zip && !lowerAddr.includes(zip.toLowerCase()) ? zip : "",
     ]
       .filter(Boolean)
-      .join(", ");
-    const addressLine = [store.address, cityStateZip].filter(Boolean).join(", ");
-    const query = encodeURIComponent(
-      [store.name, addressLine].filter(Boolean).join(" ")
-    );
-    const mapsUrl = `https://maps.google.com/?q=${query}`;
+      .join(" ");
+    if (stateZip) parts.push(stateZip);
+    return parts.join(", ");
+  };
+
+  const insertStoreLocation = (store: PartnerStore) => {
+    const addressLine = formatStoreAddress(store);
+    const customUrl = (store.google_place_url || "").trim();
+    const searchText = [store.name, addressLine].filter(Boolean).join(", ");
+    const query = encodeURIComponent(searchText).replace(/%20/g, "+").replace(/%2C/g, ",");
+    const mapsUrl = customUrl || `https://www.google.com/maps/search/?api=1&query=${query}`;
     const lines = [`📍 ${store.name}`];
     if (addressLine) lines.push(addressLine);
     lines.push(mapsUrl);
@@ -635,14 +650,7 @@ export function MessageComposer({
                     </div>
                   ) : (
                     partnerStores.map((store) => {
-                      const addr = [
-                        store.address,
-                        store.city,
-                        store.state,
-                        store.postal_code,
-                      ]
-                        .filter(Boolean)
-                        .join(", ");
+                      const addr = formatStoreAddress(store);
                       return (
                         <button
                           key={store.id}

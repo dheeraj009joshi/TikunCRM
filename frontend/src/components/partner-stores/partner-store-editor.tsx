@@ -63,6 +63,7 @@ export const emptyStoreForm = (): StoreFormValues => ({
     monthly_leads_min: null,
     monthly_leads_max: null,
     website: "",
+    google_place_url: "",
     contact_person: "",
     address: "",
     city: "",
@@ -135,6 +136,7 @@ export function PartnerStoreEditor({
                 next.monthly_leads_min = store.monthly_leads_min ?? null
                 next.monthly_leads_max = store.monthly_leads_max ?? null
                 next.website = store.website || ""
+                next.google_place_url = store.google_place_url || ""
                 next.contact_person = store.contact_person || ""
                 next.address = store.address || ""
                 next.city = store.city || ""
@@ -272,6 +274,22 @@ export function PartnerStoreEditor({
                             <Label htmlFor="postal_code">Postal code</Label>
                             <Input id="postal_code" value={form.postal_code || ""} onChange={(e) => update("postal_code", e.target.value)} />
                         </div>
+                    </div>
+                    <div className="space-y-2">
+                        <Label htmlFor="google_place_url">Google Place / Maps URL</Label>
+                        <div className="relative">
+                            <MapPin className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                            <Input
+                                id="google_place_url"
+                                className="pl-8"
+                                placeholder="https://maps.app.goo.gl/... or https://www.google.com/maps/place/..."
+                                value={form.google_place_url || ""}
+                                onChange={(e) => update("google_place_url", e.target.value)}
+                            />
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                            Optional. Used when attaching this store&apos;s location in SMS conversations.
+                        </p>
                     </div>
 
                     <div className="space-y-3 border-t pt-4">

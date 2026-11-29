@@ -21,6 +21,7 @@ export interface PartnerStore {
     monthly_leads_min?: number | null;
     monthly_leads_max?: number | null;
     website?: string | null;
+    google_place_url?: string | null;
     contact_person?: string | null;
     notes?: string | null;
     is_active: boolean;
@@ -48,6 +49,7 @@ export interface PartnerStoreCreate {
     monthly_leads_min?: number | null;
     monthly_leads_max?: number | null;
     website?: string | null;
+    google_place_url?: string | null;
     contact_person?: string | null;
     notes?: string | null;
 }
@@ -66,6 +68,7 @@ export interface PartnerStoreUpdate {
     monthly_leads_min?: number | null;
     monthly_leads_max?: number | null;
     website?: string | null;
+    google_place_url?: string | null;
     contact_person?: string | null;
     notes?: string | null;
     is_active?: boolean;

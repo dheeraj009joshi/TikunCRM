@@ -82,12 +82,12 @@ export function MessageBubble({ message, onReact }: MessageBubbleProps) {
 
   return (
     <div className={cn("group flex flex-col", isOutbound ? "items-end" : "items-start")}>
-      <div className={cn("flex items-end gap-1.5 max-w-[82%]", isOutbound ? "flex-row" : "flex-row")}>
+      <div className={cn("flex items-end gap-1.5 max-w-[82%] min-w-0", isOutbound ? "flex-row" : "flex-row")}>
         {isOutbound && reactionTrigger}
 
         <div
           className={cn(
-            "rounded-2xl px-3.5 py-2 shadow-xs",
+            "min-w-0 max-w-full overflow-hidden rounded-2xl px-3.5 py-2 shadow-xs",
             isOutbound
               ? "bg-primary text-primary-foreground rounded-br-sm"
               : "bg-muted text-foreground rounded-bl-sm"
@@ -199,7 +199,26 @@ export function MessageBubble({ message, onReact }: MessageBubbleProps) {
           )}
 
           {message.body && (
-            <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{message.body}</p>
+            <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+              {message.body.split(/(https?:\/\/[^\s]+)/g).map((part, i) =>
+                /^https?:\/\/[^\s]+$/.test(part) ? (
+                  <a
+                    key={i}
+                    href={part}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={cn(
+                      "underline underline-offset-2 break-all",
+                      isOutbound ? "text-primary-foreground hover:opacity-85" : "text-primary hover:opacity-85"
+                    )}
+                  >
+                    {part}
+                  </a>
+                ) : (
+                  <span key={i}>{part}</span>
+                )
+              )}
+            </p>
           )}
 
           {isOutbound && (message.status === "failed" || message.status === "undelivered") && (

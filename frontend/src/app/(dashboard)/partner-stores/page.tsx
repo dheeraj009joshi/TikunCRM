@@ -103,6 +103,7 @@ export default function PartnerStoresPage() {
                 monthly_leads_min: monthlyMin,
                 monthly_leads_max: monthlyMax,
                 website: data.website,
+                google_place_url: data.google_place_url || null,
                 contact_person: data.contact_person,
                 address: data.address,
                 city: data.city,

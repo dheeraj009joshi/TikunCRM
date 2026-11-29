@@ -38,6 +38,7 @@ class PartnerStoreCreate(BaseModel):
     monthly_leads_min: Optional[int] = Field(None, ge=0, le=100000)
     monthly_leads_max: Optional[int] = Field(None, ge=0, le=100000)
     website: Optional[str] = Field(None, max_length=255)
+    google_place_url: Optional[str] = Field(None, max_length=2000)
     contact_person: Optional[str] = Field(None, max_length=255)
     notes: Optional[str] = None
 
@@ -56,6 +57,7 @@ class PartnerStoreUpdate(BaseModel):
     monthly_leads_min: Optional[int] = Field(None, ge=0, le=100000)
     monthly_leads_max: Optional[int] = Field(None, ge=0, le=100000)
     website: Optional[str] = Field(None, max_length=255)
+    google_place_url: Optional[str] = Field(None, max_length=2000)
     contact_person: Optional[str] = Field(None, max_length=255)
     notes: Optional[str] = None
     is_active: Optional[bool] = None
@@ -76,6 +78,7 @@ class PartnerStoreResponse(BaseModel):
     monthly_leads_min: Optional[int] = None
     monthly_leads_max: Optional[int] = None
     website: Optional[str] = None
+    google_place_url: Optional[str] = None
     contact_person: Optional[str] = None
     notes: Optional[str] = None
     is_active: bool
@@ -253,6 +256,8 @@ def _store_payload(data: dict) -> dict:
         data["external_code"] = code or None
     if "email" in data and isinstance(data["email"], str):
         data["email"] = data["email"].strip() or None
+    if "google_place_url" in data and isinstance(data["google_place_url"], str):
+        data["google_place_url"] = data["google_place_url"].strip() or None
     return data
 
 
