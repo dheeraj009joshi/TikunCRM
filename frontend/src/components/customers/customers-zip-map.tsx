@@ -48,7 +48,7 @@ interface ZipMarkerOptions extends L.MarkerOptions {
 }
 
 type LayerMode = "hybrid" | "heatmap" | "cars"
-type BasemapStyle = "clean" | "streets"
+type BasemapStyle = "clean" | "streets" | "satellite"
 type SortBy = "customers" | "ltv" | "zip"
 
 const US_CENTER: [number, number] = [39.8283, -98.5795]
@@ -517,7 +517,7 @@ export function CustomersZipMap({
         return () => window.clearTimeout(timer)
     }, [isExpanded])
 
-    // Basemap tiles: Clean (Carto Voyager / Dark Matter) or Streets (OSM)
+    // 100% free, no-API-key basemap tiles (OpenStreetMap + Esri World Imagery)
     React.useEffect(() => {
         const map = mapRef.current
         if (!map) return
@@ -531,12 +531,9 @@ export function CustomersZipMap({
         let url: string
         let attribution: string
 
-        if (basemapStyle === "clean") {
-            url = isDark
-                ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-                : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-            attribution =
-                '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        if (basemapStyle === "satellite") {
+            url = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+            attribution = "Tiles &copy; Esri"
         } else {
             url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
             attribution =
@@ -546,15 +543,21 @@ export function CustomersZipMap({
         tileLayerRef.current = L.tileLayer(url, {
             attribution,
             maxZoom: 19,
-            subdomains: basemapStyle === "clean" ? "abcd" : "abc",
         }).addTo(map)
 
         const tilePane = map.getPane("tilePane")
         if (tilePane) {
-            tilePane.style.filter =
-                basemapStyle === "streets" && isDark
+            if (basemapStyle === "satellite") {
+                tilePane.style.filter = isDark ? "brightness(0.88) contrast(1.06)" : ""
+            } else if (basemapStyle === "clean") {
+                tilePane.style.filter = isDark
+                    ? "invert(100%) hue-rotate(180deg) saturate(0.55) brightness(0.92) contrast(0.95)"
+                    : "saturate(0.65) contrast(1.04) brightness(1.03)"
+            } else {
+                tilePane.style.filter = isDark
                     ? "invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)"
                     : ""
+            }
         }
     }, [resolvedTheme, basemapStyle])
 
@@ -891,13 +894,19 @@ export function CustomersZipMap({
                         <button
                             type="button"
                             onClick={() =>
-                                setBasemapStyle((prev) => (prev === "clean" ? "streets" : "clean"))
+                                setBasemapStyle((prev) =>
+                                    prev === "clean" ? "streets" : prev === "streets" ? "satellite" : "clean"
+                                )
                             }
                             className="inline-flex items-center gap-1.5 rounded-lg border bg-card/95 backdrop-blur-md px-2.5 py-2 text-xs font-medium text-foreground shadow-md hover:bg-muted/70 transition-colors"
-                            title="Switch map style"
+                            title="Switch map style (Clean / Streets / Satellite)"
                         >
                             <Layers className="h-3.5 w-3.5 text-primary" />
-                            {basemapStyle === "clean" ? "Clean Map" : "Streets"}
+                            {basemapStyle === "clean"
+                                ? "Clean Map"
+                                : basemapStyle === "streets"
+                                  ? "Streets"
+                                  : "Satellite"}
                         </button>
                     </div>
 
