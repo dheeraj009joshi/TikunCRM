@@ -3,15 +3,19 @@ Customer Service — find-or-create, deduplication, 360 view.
 """
 import logging
 import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.customer import Customer
 from app.models.lead import Lead
+from app.models.lead_campaign import LeadCampaign
+from app.models.lead_stage import LeadStage
+from app.models.showroom_visit import ShowroomVisit
 
 logger = logging.getLogger(__name__)
 
@@ -129,12 +133,92 @@ class CustomerService:
         return items, total
 
     @staticmethod
+    def _build_lead_filter(
+        *,
+        stage_id: Optional[UUID] = None,
+        sold_only: Optional[bool] = None,
+        has_checkin: Optional[bool] = None,
+        source: Optional[str] = None,
+        campaign_mapping_id: Optional[UUID] = None,
+        partner_store_id: Optional[UUID] = None,
+        assigned_to: Optional[UUID] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+    ):
+        lead_conds = [Lead.customer_id == Customer.id]
+        has_any = False
+
+        if stage_id is not None:
+            lead_conds.append(Lead.stage_id == stage_id)
+            has_any = True
+        if sold_only:
+            conv_stages = select(LeadStage.id).where(LeadStage.name == "converted")
+            lead_conds.append(
+                or_(Lead.outcome == "converted", Lead.stage_id.in_(conv_stages))
+            )
+            has_any = True
+        if has_checkin:
+            lead_conds.append(exists(select(1).where(ShowroomVisit.lead_id == Lead.id)))
+            has_any = True
+        if source and source.strip():
+            lead_conds.append(func.lower(cast(Lead.source, String)) == source.strip().lower())
+            has_any = True
+        if campaign_mapping_id is not None:
+            lead_conds.append(
+                or_(
+                    Lead.campaign_mapping_id == campaign_mapping_id,
+                    exists(
+                        select(1).where(
+                            LeadCampaign.lead_id == Lead.id,
+                            LeadCampaign.campaign_mapping_id == campaign_mapping_id,
+                        )
+                    ),
+                )
+            )
+            has_any = True
+        if partner_store_id is not None:
+            lead_conds.append(
+                or_(
+                    Lead.partner_store_id == partner_store_id,
+                    Lead.sold_partner_store_id == partner_store_id,
+                )
+            )
+            has_any = True
+        if assigned_to is not None:
+            lead_conds.append(
+                or_(
+                    Lead.assigned_to == assigned_to,
+                    Lead.secondary_salesperson_id == assigned_to,
+                )
+            )
+            has_any = True
+        if date_from is not None:
+            lead_conds.append(Lead.created_at >= date_from)
+            has_any = True
+        if date_to is not None:
+            lead_conds.append(Lead.created_at <= date_to)
+            has_any = True
+
+        if not has_any:
+            return None
+        return exists(select(1).where(*lead_conds))
+
+    @staticmethod
     async def list_customers(
         db: AsyncSession,
         page: int = 1,
         page_size: int = 20,
         search: Optional[str] = None,
         postal_code: Optional[str] = None,
+        stage_id: Optional[UUID] = None,
+        sold_only: Optional[bool] = None,
+        has_checkin: Optional[bool] = None,
+        source: Optional[str] = None,
+        campaign_mapping_id: Optional[UUID] = None,
+        partner_store_id: Optional[UUID] = None,
+        assigned_to: Optional[UUID] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
     ) -> Tuple[List[Customer], int]:
         conditions = []
         if search and search.strip():
@@ -145,6 +229,20 @@ class CustomerService:
                 conditions.append(Customer.postal_code.ilike(f"{zip_digits}%"))
             else:
                 conditions.append(Customer.postal_code.ilike(f"%{postal_code.strip()}%"))
+
+        lead_filter = CustomerService._build_lead_filter(
+            stage_id=stage_id,
+            sold_only=sold_only,
+            has_checkin=has_checkin,
+            source=source,
+            campaign_mapping_id=campaign_mapping_id,
+            partner_store_id=partner_store_id,
+            assigned_to=assigned_to,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        if lead_filter is not None:
+            conditions.append(lead_filter)
 
         count_q = select(func.count()).select_from(Customer)
         items_q = select(Customer)
@@ -167,11 +265,33 @@ class CustomerService:
     async def list_customers_for_map(
         db: AsyncSession,
         search: Optional[str] = None,
+        stage_id: Optional[UUID] = None,
+        sold_only: Optional[bool] = None,
+        has_checkin: Optional[bool] = None,
+        source: Optional[str] = None,
+        campaign_mapping_id: Optional[UUID] = None,
+        partner_store_id: Optional[UUID] = None,
+        assigned_to: Optional[UUID] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
     ) -> List[Customer]:
         """Return matching customers for ZIP-code map clustering."""
         q = select(Customer).order_by(Customer.created_at.desc())
         if search and search.strip():
             q = q.where(CustomerService._build_search_filter(search.strip()))
+        lead_filter = CustomerService._build_lead_filter(
+            stage_id=stage_id,
+            sold_only=sold_only,
+            has_checkin=has_checkin,
+            source=source,
+            campaign_mapping_id=campaign_mapping_id,
+            partner_store_id=partner_store_id,
+            assigned_to=assigned_to,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        if lead_filter is not None:
+            q = q.where(lead_filter)
         return list((await db.execute(q)).scalars().all())
 
     @staticmethod

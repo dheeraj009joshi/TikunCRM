@@ -103,13 +103,27 @@ export function getCustomerFullName(c: CustomerBrief | Customer | CustomerMapIte
     return [c.first_name, c.last_name].filter(Boolean).join(" ") || "Unknown";
 }
 
+export interface CustomerLeadFilterParams {
+    search?: string;
+    postal_code?: string;
+    stage_id?: string;
+    sold_only?: boolean;
+    has_checkin?: boolean;
+    source?: string;
+    campaign_mapping_id?: string;
+    partner_store_id?: string;
+    assigned_to?: string;
+    date_from?: string;
+    date_to?: string;
+}
+
 export const CustomerService = {
-    async list(params: { page?: number; page_size?: number; search?: string; postal_code?: string } = {}): Promise<CustomerListResponse> {
+    async list(params: CustomerLeadFilterParams & { page?: number; page_size?: number } = {}): Promise<CustomerListResponse> {
         const response = await apiClient.get(`${PREFIX}/`, { params });
         return response.data;
     },
 
-    async getMap(params: { search?: string } = {}): Promise<CustomerMapResponse> {
+    async getMap(params: CustomerLeadFilterParams = {}): Promise<CustomerMapResponse> {
         const response = await apiClient.get(`${PREFIX}/map`, { params });
         return response.data;
     },

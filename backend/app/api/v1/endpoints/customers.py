@@ -2,6 +2,7 @@
 Customer Endpoints
 """
 from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
@@ -57,10 +58,32 @@ async def list_customers(
     page_size: int = Query(20, ge=1, le=100),
     search: Optional[str] = None,
     postal_code: Optional[str] = Query(None),
+    stage_id: Optional[UUID] = Query(None),
+    sold_only: Optional[bool] = Query(None),
+    has_checkin: Optional[bool] = Query(None),
+    source: Optional[str] = Query(None),
+    campaign_mapping_id: Optional[UUID] = Query(None),
+    partner_store_id: Optional[UUID] = Query(None),
+    assigned_to: Optional[UUID] = Query(None),
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
 ) -> Any:
-    """List / search customers."""
+    """List / search customers with optional lead-based filters."""
     items, total = await CustomerService.list_customers(
-        db, page, page_size, search, postal_code=postal_code
+        db,
+        page,
+        page_size,
+        search,
+        postal_code=postal_code,
+        stage_id=stage_id,
+        sold_only=sold_only,
+        has_checkin=has_checkin,
+        source=source,
+        campaign_mapping_id=campaign_mapping_id,
+        partner_store_id=partner_store_id,
+        assigned_to=assigned_to,
+        date_from=date_from,
+        date_to=date_to,
     )
     return {
         "items": items,
@@ -76,9 +99,30 @@ async def get_customers_map(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
     search: Optional[str] = Query(None),
+    stage_id: Optional[UUID] = Query(None),
+    sold_only: Optional[bool] = Query(None),
+    has_checkin: Optional[bool] = Query(None),
+    source: Optional[str] = Query(None),
+    campaign_mapping_id: Optional[UUID] = Query(None),
+    partner_store_id: Optional[UUID] = Query(None),
+    assigned_to: Optional[UUID] = Query(None),
+    date_from: Optional[datetime] = Query(None),
+    date_to: Optional[datetime] = Query(None),
 ) -> Any:
     """Return customers clustered by 5-digit US ZIP code with lat/lng coordinates."""
-    customers = await CustomerService.list_customers_for_map(db, search=search)
+    customers = await CustomerService.list_customers_for_map(
+        db,
+        search=search,
+        stage_id=stage_id,
+        sold_only=sold_only,
+        has_checkin=has_checkin,
+        source=source,
+        campaign_mapping_id=campaign_mapping_id,
+        partner_store_id=partner_store_id,
+        assigned_to=assigned_to,
+        date_from=date_from,
+        date_to=date_to,
+    )
     total_customers = len(customers)
 
     by_zip: dict[str, list[Customer]] = defaultdict(list)
