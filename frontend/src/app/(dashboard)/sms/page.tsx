@@ -26,6 +26,7 @@ const CAMPAIGN_ROLES = new Set(["super_admin", "dealership_admin", "dealership_o
 const LIST_FILTERS: { id: SMSListView; label: string }[] = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
+  { id: "pending_reply", label: "Pending reply" },
   { id: "automatic", label: "Automatic" },
   { id: "campaigns", label: "Campaigns" },
 ];
@@ -33,6 +34,7 @@ const LIST_FILTERS: { id: SMSListView; label: string }[] = [
 const EMPTY_BY_VIEW: Record<SMSListView, string> = {
   all: "No conversations yet",
   unread: "No unread texts",
+  pending_reply: "No messages pending reply",
   automatic: "No automatic texts yet",
   campaigns: "No campaign texts yet",
 };
@@ -47,7 +49,7 @@ export default function SMSPage() {
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [totalUnread, setTotalUnread] = useState(0);
   const [listView, setListView] = useState<SMSListView>("all");
-  const [counts, setCounts] = useState<SMSListCounts>({ all: 0, unread: 0, automatic: 0, campaigns: 0 });
+  const [counts, setCounts] = useState<SMSListCounts>({ all: 0, unread: 0, pending_reply: 0, automatic: 0, campaigns: 0 });
   const [delivery, setDelivery] = useState<SMSDeliveryCounts>({ delivered: 0, sent: 0, undelivered: 0, failed: 0 });
   const [loading, setLoading] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);

@@ -140,6 +140,7 @@ class ConversationListItem(BaseModel):
 class ConversationTabCounts(BaseModel):
     all: int = 0
     unread: int = 0
+    pending_reply: int = 0
     automatic: int = 0
     campaigns: int = 0
 
@@ -320,9 +321,9 @@ async def list_conversations(
     current_user: User = Depends(deps.get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """List SMS conversations. view is all, unread, automatic, or campaigns."""
+    """List SMS conversations. view is all, unread, pending_reply, automatic, or campaigns."""
     service = get_sms_conversation_service(db)
-    if view not in ("all", "unread", "automatic", "campaigns"):
+    if view not in ("all", "unread", "pending_reply", "automatic", "campaigns"):
         view = "all"
 
     # Apply role-based filtering

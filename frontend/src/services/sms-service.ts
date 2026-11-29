@@ -198,11 +198,12 @@ export interface ConversationListItem {
   unread_count: number;
 }
 
-export type SMSListView = "all" | "unread" | "automatic" | "campaigns";
+export type SMSListView = "all" | "unread" | "pending_reply" | "automatic" | "campaigns";
 
 export interface SMSListCounts {
   all: number;
   unread: number;
+  pending_reply: number;
   automatic: number;
   campaigns: number;
 }

@@ -553,6 +553,38 @@ class SMSConversationService:
         query = self._apply_lead_scope(query, user_id, dealership_id, dealership_ids)
         return (await self.db.execute(query)).scalar() or 0
 
+    async def _count_pending_reply(
+        self,
+        user_id: Optional[UUID] = None,
+        dealership_id: Optional[UUID] = None,
+        dealership_ids: Optional[List[UUID]] = None,
+    ) -> int:
+        """Count leads whose latest SMS message is inbound (awaiting a reply)."""
+        subq = (
+            select(
+                SMSLog.lead_id,
+                func.max(SMSLog.created_at).label("last_message_at"),
+            )
+            .where(SMSLog.lead_id.isnot(None))
+            .group_by(SMSLog.lead_id)
+        ).subquery()
+
+        query = (
+            select(func.count(func.distinct(SMSLog.lead_id)))
+            .select_from(SMSLog)
+            .join(
+                subq,
+                and_(
+                    SMSLog.lead_id == subq.c.lead_id,
+                    SMSLog.created_at == subq.c.last_message_at,
+                ),
+            )
+            .join(Lead, SMSLog.lead_id == Lead.id)
+            .where(SMSLog.direction == MessageDirection.INBOUND)
+        )
+        query = self._apply_lead_scope(query, user_id, dealership_id, dealership_ids)
+        return (await self.db.execute(query)).scalar() or 0
+
     async def conversation_tab_counts(
         self,
         user_id: Optional[UUID] = None,
@@ -564,6 +596,7 @@ class SMSConversationService:
         return {
             "all": await self._count_leads(inbox, **scope),
             "unread": await self._count_leads(inbox, unread=True, **scope),
+            "pending_reply": await self._count_pending_reply(**scope),
             "automatic": await self._count_leads(self._view_message_filter("automatic"), **scope),
             "campaigns": await self._count_leads(self._view_message_filter("campaigns"), **scope),
         }
@@ -612,7 +645,7 @@ class SMSConversationService:
           automatic — new-lead greeting or offers confirmation
           campaigns — offer blasts, including people who never replied
         """
-        if view not in ("all", "unread", "automatic", "campaigns"):
+        if view not in ("all", "unread", "pending_reply", "automatic", "campaigns"):
             view = "all"
         if view == "unread":
             unread_only = True
@@ -638,9 +671,10 @@ class SMSConversationService:
         ).subquery()
 
         other = aliased(SMSLog)
+        filter_view = "all" if view == "pending_reply" else view
         on_this_tab = (
             select(other.id)
-            .where(other.lead_id == SMSLog.lead_id, self._view_message_filter(view, other))
+            .where(other.lead_id == SMSLog.lead_id, self._view_message_filter(filter_view, other))
             .exists()
         )
 
@@ -671,6 +705,8 @@ class SMSConversationService:
             query = query.where(Lead.dealership_id == dealership_id)
         if unread_only:
             query = query.where(unread_subq.c.unread_count > 0)
+        if view == "pending_reply":
+            query = query.where(SMSLog.direction == MessageDirection.INBOUND)
 
         query = query.order_by(SMSLog.created_at.desc()).offset(offset).limit(limit)
         result = await self.db.execute(query)
