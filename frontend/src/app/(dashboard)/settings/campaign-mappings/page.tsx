@@ -11,6 +11,12 @@ import {
     Building2,
     MessageSquare,
     Zap,
+    Search,
+    Globe,
+    History,
+    ChevronDown,
+    ChevronUp,
+    Users,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -71,6 +77,13 @@ export default function CampaignMappingsPage() {
     const [templatesLoadError, setTemplatesLoadError] = React.useState<string | null>(null)
     const [selectedVersionByMapping, setSelectedVersionByMapping] = React.useState<Record<string, string>>({})
     const [applyingMappingId, setApplyingMappingId] = React.useState<string | null>(null)
+    const [searchQuery, setSearchQuery] = React.useState("")
+    const [languageFilter, setLanguageFilter] = React.useState<"all" | "es" | "en">("all")
+    const [expandedHistoryIds, setExpandedHistoryIds] = React.useState<Record<string, boolean>>({})
+
+    const toggleHistory = (mappingId: string) => {
+        setExpandedHistoryIds((prev) => ({ ...prev, [mappingId]: !prev[mappingId] }))
+    }
 
     const { isSuperAdmin, isDealershipAdmin, isDealershipOwner, isBdc } = useRole()
     const canEdit = isSuperAdmin || isDealershipAdmin || isDealershipOwner || isBdc
