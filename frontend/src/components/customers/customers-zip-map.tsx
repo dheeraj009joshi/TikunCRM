@@ -832,12 +832,132 @@ export function CustomersZipMap({
                 </Card>
             )}
 
+            {/* Map Controls Toolbar (above the map so the map canvas stays 100% unobstructed) */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center rounded-lg border bg-card p-1 shadow-xs">
+                        <button
+                            type="button"
+                            onClick={() => setLayerMode("hybrid")}
+                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                layerMode === "hybrid"
+                                    ? "bg-primary text-primary-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            }`}
+                        >
+                            <Flame className="h-3.5 w-3.5" />
+                            Heat + 🚗
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setLayerMode("heatmap")}
+                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                layerMode === "heatmap"
+                                    ? "bg-orange-600 text-white shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            }`}
+                        >
+                            <Flame className="h-3.5 w-3.5" />
+                            Heatmap
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setLayerMode("cars")}
+                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                                layerMode === "cars"
+                                    ? "bg-primary text-primary-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            }`}
+                        >
+                            <Car className="h-3.5 w-3.5" />
+                            Cars Only
+                        </button>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() =>
+                            setBasemapStyle((prev) =>
+                                prev === "clean" ? "streets" : prev === "streets" ? "satellite" : "clean"
+                            )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-xs hover:bg-muted/70 transition-colors"
+                        title="Switch map style (Clean / Streets / Satellite)"
+                    >
+                        <Layers className="h-3.5 w-3.5 text-primary" />
+                        {basemapStyle === "clean"
+                            ? "Clean Map"
+                            : basemapStyle === "streets"
+                              ? "Streets"
+                              : "Satellite"}
+                    </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <div className="inline-flex items-center rounded-lg border bg-card p-1 shadow-xs">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSelectedZip(null)
+                                focusCoreArea()
+                            }}
+                            disabled={clusters.length === 0}
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                                focusedView === "core"
+                                    ? "bg-primary text-primary-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            }`}
+                            title="Zoom to core customer market (ignores distant outliers)"
+                        >
+                            <Crosshair className="h-3.5 w-3.5" />
+                            Core Market
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSelectedZip(null)
+                                fitAllClusters()
+                            }}
+                            disabled={clusters.length === 0}
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                                focusedView === "all"
+                                    ? "bg-primary text-primary-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            }`}
+                            title="Fit all customer ZIPs across the US"
+                        >
+                            <Globe className="h-3.5 w-3.5" />
+                            All US
+                        </button>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => setIsExpanded((prev) => !prev)}
+                        className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-xs font-medium text-foreground shadow-xs hover:bg-muted/70 transition-colors"
+                        title={isExpanded ? "Show side panel" : "Expand map"}
+                    >
+                        {isExpanded ? (
+                            <>
+                                <Minimize2 className="h-3.5 w-3.5" />
+                                <span>Split View</span>
+                            </>
+                        ) : (
+                            <>
+                                <Maximize2 className="h-3.5 w-3.5" />
+                                <span>Full Width</span>
+                            </>
+                        )}
+                    </button>
+                </div>
+            </div>
+
             {/* Main Interactive Map Workspace */}
             <div
                 className={
                     isExpanded
                         ? "grid grid-cols-1 gap-4"
-                        : "grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-4"
+                        : "grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-4"
                 }
             >
                 <Card className="relative overflow-hidden p-0 border shadow-sm">
@@ -845,123 +965,10 @@ export function CustomersZipMap({
                         ref={mapContainerRef}
                         className={
                             isExpanded
-                                ? "h-[680px] lg:h-[760px] w-full z-0"
-                                : "h-[540px] lg:h-[640px] w-full z-0"
+                                ? "h-[720px] lg:h-[800px] w-full z-0"
+                                : "h-[580px] lg:h-[680px] w-full z-0"
                         }
                     />
-
-                    {/* Top-Left Floating Layer Mode Switcher */}
-                    <div className="absolute top-3 left-3 z-[400] flex flex-wrap items-center gap-2">
-                        <div className="inline-flex items-center rounded-lg border bg-card/95 backdrop-blur-md p-1 shadow-md">
-                            <button
-                                type="button"
-                                onClick={() => setLayerMode("hybrid")}
-                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                                    layerMode === "hybrid"
-                                        ? "bg-primary text-primary-foreground shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                                }`}
-                            >
-                                <Flame className="h-3.5 w-3.5" />
-                                Heat + 🚗
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setLayerMode("heatmap")}
-                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                                    layerMode === "heatmap"
-                                        ? "bg-orange-600 text-white shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                                }`}
-                            >
-                                <Flame className="h-3.5 w-3.5" />
-                                Heatmap
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setLayerMode("cars")}
-                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                                    layerMode === "cars"
-                                        ? "bg-primary text-primary-foreground shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                                }`}
-                            >
-                                <Car className="h-3.5 w-3.5" />
-                                Cars Only
-                            </button>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                setBasemapStyle((prev) =>
-                                    prev === "clean" ? "streets" : prev === "streets" ? "satellite" : "clean"
-                                )
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-lg border bg-card/95 backdrop-blur-md px-2.5 py-2 text-xs font-medium text-foreground shadow-md hover:bg-muted/70 transition-colors"
-                            title="Switch map style (Clean / Streets / Satellite)"
-                        >
-                            <Layers className="h-3.5 w-3.5 text-primary" />
-                            {basemapStyle === "clean"
-                                ? "Clean Map"
-                                : basemapStyle === "streets"
-                                  ? "Streets"
-                                  : "Satellite"}
-                        </button>
-                    </div>
-
-                    {/* Top-Right Floating Focus / Expand Controls */}
-                    <div className="absolute top-3 right-3 z-[400] flex items-center gap-1.5">
-                        <div className="inline-flex items-center rounded-lg border bg-card/95 backdrop-blur-md p-1 shadow-md">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setSelectedZip(null)
-                                    focusCoreArea()
-                                }}
-                                disabled={clusters.length === 0}
-                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
-                                    focusedView === "core"
-                                        ? "bg-primary text-primary-foreground shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                                }`}
-                                title="Zoom to core customer market (ignores distant outliers)"
-                            >
-                                <Crosshair className="h-3.5 w-3.5" />
-                                Core Market
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setSelectedZip(null)
-                                    fitAllClusters()
-                                }}
-                                disabled={clusters.length === 0}
-                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
-                                    focusedView === "all"
-                                        ? "bg-primary text-primary-foreground shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                                }`}
-                                title="Fit all customer ZIPs across the US"
-                            >
-                                <Globe className="h-3.5 w-3.5" />
-                                All US
-                            </button>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() => setIsExpanded((prev) => !prev)}
-                            className="hidden xl:inline-flex items-center justify-center rounded-lg border bg-card/95 backdrop-blur-md p-2 text-foreground shadow-md hover:bg-muted/70 transition-colors"
-                            title={isExpanded ? "Show side panel" : "Expand map"}
-                        >
-                            {isExpanded ? (
-                                <Minimize2 className="h-4 w-4" />
-                            ) : (
-                                <Maximize2 className="h-4 w-4" />
-                            )}
-                        </button>
-                    </div>
 
                     {/* Loading Overlay */}
                     {isLoading && (
@@ -1017,7 +1024,7 @@ export function CustomersZipMap({
                     className={
                         isExpanded
                             ? "flex flex-col max-h-[420px] overflow-hidden"
-                            : "flex flex-col h-[540px] lg:h-[640px] overflow-hidden"
+                            : "flex flex-col h-[580px] lg:h-[680px] overflow-hidden"
                     }
                 >
                     {selectedCluster ? (
