@@ -180,7 +180,11 @@ export function LeadStoreDrive({
                         </ul>
                     )}
                     {zip && !showForm && data && (data.stores?.length ?? 0) === 0 && !failed && (
-                        <p className="mt-1 text-xs text-muted-foreground">No store address to compare.</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                            {data.place
+                                ? "No store address to compare."
+                                : "ZIP code not found — enter a valid 5-digit US ZIP."}
+                        </p>
                     )}
                 </div>
             </div>

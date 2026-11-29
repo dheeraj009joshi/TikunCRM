@@ -183,10 +183,10 @@ export function LeadQuickViewModal({
               <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
                 Close
               </Button>
-              <Button size="sm" asChild>
-                <Link href={`/leads/${lead.id}`} target="_blank" rel="noopener noreferrer">
-                  Open Full Lead
-                  <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
+              <Button size="sm" asChild className="whitespace-nowrap">
+                <Link href={`/leads/${lead.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5">
+                  <span>Open Full Lead</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 </Link>
               </Button>
             </div>
