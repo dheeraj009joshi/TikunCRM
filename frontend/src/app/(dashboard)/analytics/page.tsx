@@ -55,7 +55,6 @@ import {
     type DealershipSummary,
     type SalespersonAnalysisRow,
     type CheckInRow,
-    type SoldLeadRow,
     type PartnerStoreSoldRow,
     type PartnerStoreCheckInRow,
     type AnalyticsFilters,
@@ -261,19 +260,6 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
         ...(analysis.sold_by_partner_store ?? []).map((r) => [
             r.partner_store_name,
             String(r.sold_count),
-        ]),
-        [],
-        ["Converted / Sold Lead", "Assigned to", "Sold at", "Partner store", "Check-in status"],
-        ...(analysis.sold_leads ?? []).map((r) => [
-            r.lead_name,
-            r.assigned_to_name ?? "",
-            r.sold_at ? new Date(r.sold_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "",
-            r.partner_store_name ?? "",
-            r.has_period_sold_check_in
-                ? "Sold at check-in (in period)"
-                : r.last_check_in_at
-                  ? `Direct conversion (last check-in ${new Date(r.last_check_in_at).toLocaleDateString()} · ${r.last_check_in_outcome ?? "—"})`
-                  : "Direct conversion (no check-in)",
         ]),
         [],
         ["Lead", "Assigned to", "Checked in at", "Checked in by", "Partner store", "Outcome"],
@@ -1119,83 +1105,12 @@ function AnalyticsPageContent() {
                         </div>
                     </div>
 
-                    {/* Converted / Sold leads table (matches Converted card 1-to-1) */}
-                    <div>
-                        <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
-                            <CheckCircle className="h-5 w-5" />
-                            Converted / Sold (in period)
-                        </h2>
-                        <p className="text-xs text-muted-foreground -mt-2 mb-3">
-                            Adds up to Converted ({analysis.summary.converted_leads}). Includes leads sold at showroom check-in as well as leads marked Converted directly or from an earlier visit.
-                        </p>
-                        <Card className="overflow-hidden">
-                            <Table>
-                                <TableHeader>
-                                    <TableRow className="bg-muted/50">
-                                        <TableHead>Lead</TableHead>
-                                        <TableHead>Assigned to</TableHead>
-                                        <TableHead>Sold at</TableHead>
-                                        <TableHead>Partner store</TableHead>
-                                        <TableHead>Check-in source</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {!analysis.sold_leads || analysis.sold_leads.length === 0 ? (
-                                        <TableEmpty
-                                            icon={<CheckCircle className="h-10 w-10" />}
-                                            title="No converted leads"
-                                            description="No leads were marked sold in the selected date range."
-                                        />
-                                    ) : (
-                                        analysis.sold_leads.map((row: SoldLeadRow) => (
-                                            <TableRow key={row.lead_id}>
-                                                <TableCell className="font-medium">
-                                                    <Link href={`/leads/${row.lead_id}`} className="hover:underline">
-                                                        {row.lead_name}
-                                                    </Link>
-                                                </TableCell>
-                                                <TableCell>{row.assigned_to_name ?? "—"}</TableCell>
-                                                <TableCell>
-                                                    {row.sold_at
-                                                        ? new Date(row.sold_at).toLocaleString(undefined, {
-                                                              dateStyle: "short",
-                                                              timeStyle: "short",
-                                                          })
-                                                        : "—"}
-                                                </TableCell>
-                                                <TableCell>{row.partner_store_name ?? "—"}</TableCell>
-                                                <TableCell className="text-xs text-muted-foreground">
-                                                    {row.has_period_sold_check_in ? (
-                                                        <span className="text-emerald-600 font-medium">Sold at check-in</span>
-                                                    ) : row.last_check_in_at ? (
-                                                        <span>
-                                                            Direct / late conversion (last check-in{" "}
-                                                            {new Date(row.last_check_in_at).toLocaleDateString(undefined, {
-                                                                dateStyle: "short",
-                                                            })}
-                                                            {row.last_check_in_outcome ? ` · ${row.last_check_in_outcome}` : ""})
-                                                        </span>
-                                                    ) : (
-                                                        <span>Direct conversion (no check-in)</span>
-                                                    )}
-                                                </TableCell>
-                                            </TableRow>
-                                        ))
-                                    )}
-                                </TableBody>
-                            </Table>
-                        </Card>
-                    </div>
-
                     {/* Check-ins table (showroom visits in period) */}
                     <div>
                         <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
                             <LogIn className="h-5 w-5" />
                             Check-ins (in period)
                         </h2>
-                        <p className="text-xs text-muted-foreground -mt-2 mb-3">
-                            Showroom visits checked in during this period ({analysis.summary.total_check_ins_in_period}). Leads marked Converted directly or from an earlier visit appear in Converted / Sold above.
-                        </p>
                         <Card className="overflow-hidden">
                             <Table>
                                 <TableHeader>

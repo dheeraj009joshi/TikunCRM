@@ -2314,6 +2314,56 @@ async def update_lead_stage(
                 is_converted=True,
             )
             lead.snapshot_sold_partner()
+            # Keep ShowroomVisit in sync so Check-ins (in period) and Converted always match
+            from app.models.showroom_visit import ShowroomVisit, ShowroomOutcome
+            from app.models.appointment import Appointment, AppointmentStatus
+            from datetime import timedelta
+
+            visit_dealership_id = lead.dealership_id or current_user.dealership_id
+            if visit_dealership_id:
+                recent_window_start = sold_ts - timedelta(hours=48)
+                visit_res = await db.execute(
+                    select(ShowroomVisit)
+                    .where(
+                        ShowroomVisit.lead_id == lead.id,
+                        or_(
+                            ShowroomVisit.checked_out_at.is_(None),
+                            and_(
+                                ShowroomVisit.checked_in_at >= recent_window_start,
+                                ShowroomVisit.checked_in_at <= sold_ts + timedelta(hours=24),
+                            ),
+                        ),
+                    )
+                    .order_by(ShowroomVisit.checked_in_at.desc())
+                    .limit(1)
+                )
+                existing_visit = visit_res.scalar_one_or_none()
+                if existing_visit:
+                    existing_visit.outcome = ShowroomOutcome.SOLD
+                    if existing_visit.checked_out_at is None:
+                        existing_visit.checked_out_at = sold_ts
+                        existing_visit.checked_out_by = current_user.id
+                    if existing_visit.appointment_id:
+                        appt_res = await db.execute(
+                            select(Appointment).where(Appointment.id == existing_visit.appointment_id)
+                        )
+                        linked_appt = appt_res.scalar_one_or_none()
+                        if linked_appt:
+                            linked_appt.status = AppointmentStatus.SOLD
+                            linked_appt.completed_at = linked_appt.completed_at or sold_ts
+                else:
+                    db.add(
+                        ShowroomVisit(
+                            lead_id=lead.id,
+                            dealership_id=visit_dealership_id,
+                            checked_in_at=sold_ts,
+                            checked_out_at=sold_ts,
+                            checked_in_by=current_user.id,
+                            checked_out_by=current_user.id,
+                            outcome=ShowroomOutcome.SOLD,
+                            notes=stage_in.notes,
+                        )
+                    )
             # Update customer lifetime value
             cust = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
             customer = cust.scalar_one_or_none()

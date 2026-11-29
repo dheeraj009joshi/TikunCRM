@@ -210,20 +210,6 @@ class CheckInRow(BaseModel):
     partner_store_name: Optional[str] = None
 
 
-class SoldLeadRow(BaseModel):
-    """One converted/sold lead counted in the report period (matches Converted card 1-to-1)."""
-    lead_id: str
-    lead_name: str
-    assigned_to_id: Optional[str] = None
-    assigned_to_name: Optional[str] = None
-    sold_at: Optional[datetime] = None
-    partner_store_id: Optional[str] = None
-    partner_store_name: Optional[str] = None
-    has_period_sold_check_in: bool = False
-    last_check_in_at: Optional[datetime] = None
-    last_check_in_outcome: Optional[str] = None
-
-
 class PartnerStoreSoldRow(BaseModel):
     """Sold leads in the period, grouped by partner store."""
     partner_store_id: Optional[str] = None
@@ -242,7 +228,6 @@ class DealershipAnalysisResponse(BaseModel):
     summary: DealershipSummary
     salespeople: List[SalespersonAnalysisRow]
     check_ins: List[CheckInRow] = []  # Check-ins in period (for dedicated table)
-    sold_leads: List[SoldLeadRow] = []  # Converted/sold leads in period (matches Converted card)
     sold_by_partner_store: List[PartnerStoreSoldRow] = []
     check_ins_by_partner_store: List[PartnerStoreCheckInRow] = []
 
@@ -1752,86 +1737,10 @@ async def get_dealership_analysis(
             )
         ]
 
-    # Sold / converted leads table (always matches Converted card 1-to-1)
-    sold_leads_list: List[SoldLeadRow] = []
-    if sold_leads_subq is not None and converted_leads > 0:
-        sold_store_key = func.coalesce(Lead.sold_partner_store_id, Lead.partner_store_id)
-        sold_rows_q = (
-            select(
-                Lead.id,
-                Customer.first_name,
-                Customer.last_name,
-                Lead.assigned_to,
-                func.coalesce(Lead.converted_at, Lead.closed_at).label("sold_at"),
-                sold_store_key.label("store_id"),
-                PartnerStore.name.label("store_name"),
-                PartnerStore.brand.label("store_brand"),
-            )
-            .select_from(Lead)
-            .join(sold_leads_subq, sold_leads_subq.c.lead_id == Lead.id)
-            .join(Customer, Customer.id == Lead.customer_id)
-            .outerjoin(PartnerStore, PartnerStore.id == sold_store_key)
-            .order_by(func.coalesce(Lead.converted_at, Lead.closed_at).desc().nulls_last())
-            .limit(500)
-        )
-        sold_rows = (await db.execute(sold_rows_q)).all()
-        sold_lead_ids = [r.id for r in sold_rows]
-        sold_assigned_ids = list({r.assigned_to for r in sold_rows if r.assigned_to})
-        sold_user_names: dict[UUID, str] = {}
-        if sold_assigned_ids:
-            u_res = await db.execute(
-                select(User.id, User.first_name, User.last_name).where(User.id.in_(sold_assigned_ids))
-            )
-            for u in u_res.all():
-                sold_user_names[u.id] = f"{u.first_name or ''} {u.last_name or ''}".strip() or str(u.id)
-
-        # Fetch latest showroom visit for each sold lead + whether it had a sold check-in in period
-        period_sold_checkin_lead_ids = {
-            UUID(c.lead_id)
-            for c in check_ins_list
-            if c.outcome == ShowroomOutcome.SOLD.value
-        }
-        latest_visit_by_lead: dict[UUID, tuple[datetime, Optional[str]]] = {}
-        if sold_lead_ids:
-            v_res = await db.execute(
-                select(
-                    ShowroomVisit.lead_id,
-                    ShowroomVisit.checked_in_at,
-                    ShowroomVisit.outcome,
-                )
-                .where(ShowroomVisit.lead_id.in_(sold_lead_ids))
-                .order_by(ShowroomVisit.checked_in_at.desc())
-            )
-            for vr in v_res.all():
-                if vr.lead_id not in latest_visit_by_lead:
-                    latest_visit_by_lead[vr.lead_id] = (
-                        vr.checked_in_at,
-                        vr.outcome.value if vr.outcome else None,
-                    )
-
-        for r in sold_rows:
-            lead_name = f"{r.first_name or ''} {r.last_name or ''}".strip() or "—"
-            last_visit = latest_visit_by_lead.get(r.id)
-            sold_leads_list.append(
-                SoldLeadRow(
-                    lead_id=str(r.id),
-                    lead_name=lead_name,
-                    assigned_to_id=str(r.assigned_to) if r.assigned_to else None,
-                    assigned_to_name=sold_user_names.get(r.assigned_to) if r.assigned_to else None,
-                    sold_at=r.sold_at,
-                    partner_store_id=str(r.store_id) if r.store_id else None,
-                    partner_store_name=_partner_store_label(r.store_name, r.store_brand),
-                    has_period_sold_check_in=r.id in period_sold_checkin_lead_ids,
-                    last_check_in_at=last_visit[0] if last_visit else None,
-                    last_check_in_outcome=last_visit[1] if last_visit else None,
-                )
-            )
-
     return DealershipAnalysisResponse(
         summary=summary,
         salespeople=salespeople_rows,
         check_ins=check_ins_list,
-        sold_leads=sold_leads_list,
         sold_by_partner_store=sold_by_store,
         check_ins_by_partner_store=check_ins_by_store,
     )
