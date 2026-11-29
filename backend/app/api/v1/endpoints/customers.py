@@ -28,9 +28,10 @@ from app.schemas.customer import (
     CustomerResponse,
     CustomerUpdate,
     CustomerZipCluster,
+    PartnerStoreMapPin,
 )
 from app.services.customer_service import CustomerService
-from app.services.zip_distance import lookup_zips_batch, zip5
+from app.services.zip_distance import locate, lookup_zips_batch, store_location_query, zip5
 
 router = APIRouter()
 
@@ -168,8 +169,52 @@ async def get_customers_map(
 
     clusters.sort(key=lambda cl: (-cl.customer_count, cl.zip_code))
 
+    # Geocode active partner stores so they can be shown as dealership pins on the map
+    import asyncio
+    import httpx
+    from app.models.partner_store import PartnerStore
+
+    active_stores = list(
+        (
+            await db.execute(
+                select(PartnerStore)
+                .where(PartnerStore.is_active.is_(True))
+                .order_by(PartnerStore.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    store_pins: list[PartnerStoreMapPin] = []
+    if active_stores:
+        async with httpx.AsyncClient(timeout=8) as client:
+            async def _locate_store(st: PartnerStore) -> Optional[PartnerStoreMapPin]:
+                q = store_location_query(st.address, st.city, st.state, st.postal_code)
+                if not q:
+                    return None
+                loc = await locate(client, q, postal_fallback=st.postal_code)
+                if loc is None:
+                    return None
+                return PartnerStoreMapPin(
+                    id=st.id,
+                    name=st.name,
+                    brand=st.brand,
+                    address=st.address,
+                    city=st.city,
+                    state=st.state,
+                    postal_code=st.postal_code,
+                    google_place_url=st.google_place_url,
+                    latitude=loc[0],
+                    longitude=loc[1],
+                )
+
+            located = await asyncio.gather(*(_locate_store(st) for st in active_stores))
+            store_pins = [p for p in located if p is not None]
+
     return CustomerMapResponse(
         clusters=clusters,
+        stores=store_pins,
         total_customers=total_customers,
         mapped_customers=mapped_customers,
         unmapped_customers=unmapped_customers,

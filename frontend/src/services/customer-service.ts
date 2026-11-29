@@ -90,8 +90,22 @@ export interface CustomerZipCluster {
     customers: CustomerMapItem[];
 }
 
+export interface PartnerStoreMapPin {
+    id: string;
+    name: string;
+    brand?: string | null;
+    address?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
+    google_place_url?: string | null;
+    latitude: number;
+    longitude: number;
+}
+
 export interface CustomerMapResponse {
     clusters: CustomerZipCluster[];
+    stores?: PartnerStoreMapPin[];
     total_customers: number;
     mapped_customers: number;
     unmapped_customers: number;

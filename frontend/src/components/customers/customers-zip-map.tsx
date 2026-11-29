@@ -29,6 +29,7 @@ import {
     Minimize2,
     TrendingUp,
     ArrowUpDown,
+    Store,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -38,6 +39,7 @@ import { UserAvatar } from "@/components/ui/avatar"
 import {
     CustomerMapResponse,
     CustomerZipCluster,
+    PartnerStoreMapPin,
     getCustomerFullName,
 } from "@/services/customer-service"
 
@@ -325,6 +327,60 @@ function escapeHtml(value: string): string {
         .replace(/"/g, "&quot;")
 }
 
+function createStorePinIcon(storeName: string): L.DivIcon {
+    const safeName = escapeHtml(storeName)
+    return L.divIcon({
+        className: "partner-store-map-pin-icon",
+        html: `<div style="
+            position:relative;
+            display:inline-flex;
+            flex-direction:column;
+            align-items:center;
+            transform:translate(-50%, -100%);
+        ">
+            <div style="
+                display:inline-flex;
+                align-items:center;
+                gap:5px;
+                padding:5px 10px 5px 8px;
+                border-radius:10px;
+                background:linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
+                color:#ffffff;
+                border:2px solid #facc15;
+                box-shadow:0 4px 14px rgba(15, 23, 42, 0.45);
+                font-weight:700;
+                font-size:11.5px;
+                line-height:1.1;
+                white-space:nowrap;
+            ">
+                <span style="font-size:13px;line-height:1;">🏬</span>
+                <span>${safeName}</span>
+            </div>
+            <div style="
+                width:0;
+                height:0;
+                border-left:6px solid transparent;
+                border-right:6px solid transparent;
+                border-top:8px solid #facc15;
+                margin-top:-1px;
+                filter:drop-shadow(0 2px 2px rgba(0,0,0,0.35));
+            "></div>
+        </div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+    })
+}
+
+function buildStoreMapsUrl(store: PartnerStoreMapPin): string {
+    const custom = (store.google_place_url || "").trim()
+    if (custom) return custom
+    const addr = [store.name, store.address, store.city, store.state, store.postal_code]
+        .filter(Boolean)
+        .join(", ")
+    const q = encodeURIComponent(addr).replace(/%20/g, "+").replace(/%2C/g, ",")
+    return `https://www.google.com/maps/search/?api=1&query=${q}`
+}
+
 /**
  * Compute bounds around the core 85% of mapped customers (weighted by count)
  * so 1-2 distant outlier ZIPs don't zoom the map out to the entire country.
@@ -416,10 +472,12 @@ export function CustomersZipMap({
     const heatmapLayerRef = React.useRef<CustomerHeatmapLayer | null>(null)
     const clusterGroupRef = React.useRef<MarkerClusterGroup | null>(null)
     const hitLayerRef = React.useRef<L.LayerGroup | null>(null)
+    const storeLayerRef = React.useRef<L.LayerGroup | null>(null)
     const markersByZipRef = React.useRef<Map<string, { marker: L.Marker; cluster: CustomerZipCluster }>>(new Map())
 
     const [selectedZip, setSelectedZip] = React.useState<string | null>(null)
     const [layerMode, setLayerMode] = React.useState<LayerMode>("hybrid")
+    const [showStores, setShowStores] = React.useState(true)
     const [basemapStyle, setBasemapStyle] = React.useState<BasemapStyle>("clean")
     const [zipSearch, setZipSearch] = React.useState("")
     const [sortBy, setSortBy] = React.useState<SortBy>("customers")
@@ -427,6 +485,7 @@ export function CustomersZipMap({
     const [focusedView, setFocusedView] = React.useState<"core" | "all">("core")
 
     const clusters = React.useMemo(() => data?.clusters ?? [], [data])
+    const stores = React.useMemo(() => data?.stores ?? [], [data])
 
     const { coreBounds, allBounds, hasOutliers } = React.useMemo(
         () => computeCoreBounds(clusters),
@@ -503,6 +562,7 @@ export function CustomersZipMap({
             heatmapLayerRef.current = null
             clusterGroupRef.current = null
             hitLayerRef.current = null
+            storeLayerRef.current = null
             markersByZipRef.current.clear()
         }
     }, [])
@@ -720,6 +780,59 @@ export function CustomersZipMap({
         })
     }, [selectedZip])
 
+    // Render Partner Store pin markers on top of the map
+    React.useEffect(() => {
+        const map = mapRef.current
+        if (!map) return
+
+        if (storeLayerRef.current) {
+            map.removeLayer(storeLayerRef.current)
+            storeLayerRef.current = null
+        }
+
+        if (!showStores || stores.length === 0) return
+
+        const group = L.layerGroup()
+        for (const store of stores) {
+            const marker = L.marker([store.latitude, store.longitude], {
+                icon: createStorePinIcon(store.name),
+                zIndexOffset: 900,
+            })
+
+            const fullAddress = [
+                store.address,
+                [store.city, [store.state, store.postal_code].filter(Boolean).join(" ")]
+                    .filter(Boolean)
+                    .join(", "),
+            ]
+                .filter(Boolean)
+                .join(", ")
+
+            const mapsUrl = buildStoreMapsUrl(store)
+            const brandBadge = store.brand
+                ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:9999px;background:#eef2ff;color:#3730a3;font-size:10px;font-weight:600;">${escapeHtml(store.brand)}</span>`
+                : ""
+
+            marker.bindPopup(
+                `<div style="font-size:12px;line-height:1.4;min-width:180px;">
+                    <div style="font-weight:700;font-size:13px;color:#0f172a;margin-bottom:3px;">
+                        🏬 ${escapeHtml(store.name)}${brandBadge}
+                    </div>
+                    ${fullAddress ? `<div style="color:#475569;margin-bottom:6px;">${escapeHtml(fullAddress)}</div>` : ""}
+                    <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:underline;">
+                        Open in Google Maps ↗
+                    </a>
+                </div>`,
+                { offset: [0, -34] }
+            )
+
+            group.addLayer(marker)
+        }
+
+        group.addTo(map)
+        storeLayerRef.current = group
+    }, [stores, showStores])
+
     const handleSelectFromList = (cluster: CustomerZipCluster) => {
         setSelectedZip(cluster.zip_code)
         const map = mapRef.current
@@ -890,6 +1003,20 @@ export function CustomersZipMap({
                             : basemapStyle === "streets"
                               ? "Streets"
                               : "Satellite"}
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setShowStores((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium shadow-xs transition-colors ${
+                            showStores
+                                ? "border-indigo-700 bg-indigo-950 text-amber-300 hover:bg-indigo-900"
+                                : "bg-card text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                        }`}
+                        title="Show or hide Partner Store pin markers on the map"
+                    >
+                        <Store className="h-3.5 w-3.5" />
+                        <span>Stores{stores.length > 0 ? ` (${stores.length})` : ""}</span>
                     </button>
                 </div>
 

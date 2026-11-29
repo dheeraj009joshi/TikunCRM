@@ -186,9 +186,24 @@ class CustomerZipCluster(BaseModel):
     customers: List[CustomerMapItem]
 
 
+class PartnerStoreMapPin(BaseModel):
+    """Geocoded partner store location pin for the Customers Map view."""
+    id: UUID
+    name: str
+    brand: Optional[str] = None
+    address: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    postal_code: Optional[str] = None
+    google_place_url: Optional[str] = None
+    latitude: float
+    longitude: float
+
+
 class CustomerMapResponse(BaseModel):
     """All customers clustered by ZIP code for the Customers Map view."""
     clusters: List[CustomerZipCluster]
+    stores: List[PartnerStoreMapPin] = Field(default_factory=list)
     total_customers: int
     mapped_customers: int
     unmapped_customers: int
