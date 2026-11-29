@@ -763,7 +763,6 @@ def _build_leads_list_select(
     intake: Optional[str] = None,
     fresh_only: Optional[bool] = None,
     multi_campaign_only: Optional[bool] = None,
-    action_required_only: Optional[bool] = None,
     campaign_mapping_id: Optional[UUID] = None,
     campaign_mapping_ids: Optional[List[UUID]] = None,
     dealership_id: Optional[UUID] = None,
@@ -855,10 +854,6 @@ def _build_leads_list_select(
 
     if multi_campaign_only:
         query = query.where(Lead.is_starred.is_(True))
-
-    if action_required_only:
-        from app.services.lead_action_required_service import action_required_condition
-        query = query.where(action_required_condition())
 
     selected_campaign_ids: List[UUID] = []
     if campaign_mapping_ids:
@@ -982,10 +977,6 @@ async def list_leads(
         None,
         description="Only leads with multiple campaign submissions (duplicate form fills / is_starred)",
     ),
-    action_required_only: Optional[bool] = Query(
-        None,
-        description="Only leads missing Sent To or Sold To partner store",
-    ),
     campaign_mapping_id: Optional[UUID] = Query(
         None,
         description="Leads tied to this campaign (primary campaign or lead_campaigns row)",
@@ -1042,7 +1033,6 @@ async def list_leads(
         intake=intake,
         fresh_only=fresh_only,
         multi_campaign_only=multi_campaign_only,
-        action_required_only=action_required_only,
         campaign_mapping_id=campaign_mapping_id,
         campaign_mapping_ids=_parse_campaign_id_list(campaign_mapping_ids),
         dealership_id=dealership_id,
@@ -1875,35 +1865,6 @@ async def fresh_lead_count(
     return {"count": int(count)}
 
 
-@router.get("/action-required-count")
-async def action_required_lead_count(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.get_current_active_user),
-) -> Any:
-    """
-    Leads that were checked in or marked sold without Sent To / Sold To partner store.
-    Matches the Action Required tab on the Leads page.
-    """
-    from app.services.lead_action_required_service import action_required_condition
-
-    accessible_ids = await get_accessible_dealership_ids(db, current_user)
-    query = (
-        select(func.count())
-        .select_from(Lead)
-        .where(action_required_condition())
-    )
-    query = apply_dealership_scope_to_lead_query(query, accessible_ids, Lead)
-    if current_user.role == UserRole.SALESPERSON:
-        query = query.where(
-            or_(
-                Lead.assigned_to == current_user.id,
-                Lead.secondary_salesperson_id == current_user.id,
-            )
-        )
-    count = (await db.execute(query)).scalar() or 0
-    return {"count": int(count)}
-
-
 @router.get("/{lead_id}", response_model=LeadDetail)
 async def get_lead(
     lead_id: UUID,
@@ -2382,16 +2343,6 @@ async def update_lead_stage(
     )
 
     await db.flush()
-
-    if new_stage.name == "converted":
-        from app.services.lead_action_required_service import notify_missing_partner_store
-        await notify_missing_partner_store(
-            db,
-            lead,
-            current_user,
-            reason="marked sold",
-            is_converted=True,
-        )
 
     # Notify managers when lead is set to Manager review; notify assigned salesperson when manager sets a terminal decision
     from app.models.notification import NotificationType

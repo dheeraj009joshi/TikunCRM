@@ -35,13 +35,11 @@ import {
     QrCode,
     Timer,
     Smartphone,
-    AlertTriangle,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuthStore, UserRole } from "@/stores/auth-store"
 import { useRole, getRoleDisplayName } from "@/hooks/use-role"
 import { subscribeShellBadges } from "@/lib/shell-badges"
-import { LeadService } from "@/services/lead-service"
 import { useSidebarOptional } from "@/contexts/sidebar-context"
 import { UserAvatar } from "@/components/ui/avatar"
 import { Badge, getRoleVariant } from "@/components/ui/badge"
@@ -79,7 +77,6 @@ const allSidebarItems: SidebarItem[] = [
             { name: "All leads", icon: Inbox, href: "/leads?filter=all" },
             { name: "Call next", icon: Sparkles, href: "/leads?filter=call_next", roles: ["bdc"] },
             { name: "Unassigned", icon: InboxIcon, href: "/leads?filter=unassigned" },
-            { name: "Action Required", icon: AlertTriangle, href: "/leads?filter=action_required" },
             {
                 name: "Manager review",
                 icon: ClipboardCheck,
@@ -203,7 +200,6 @@ interface BadgeCounts {
     followUps: number
     unassigned: number
     managerReview: number
-    actionRequired: number
     notifications: number
     whatsappUnread: number
     smsUnread: number
@@ -253,7 +249,6 @@ export function Sidebar() {
         followUps: 0,
         unassigned: 0,
         managerReview: 0,
-        actionRequired: 0,
         notifications: 0,
         whatsappUnread: 0,
         smsUnread: 0,
@@ -265,21 +260,11 @@ export function Sidebar() {
             followUps: badges.followUps,
             unassigned: badges.unassigned,
             managerReview: badges.managerReview,
-            actionRequired: badges.actionRequired,
             notifications: badges.notifications,
             whatsappUnread: badges.whatsappUnread,
             smsUnread: badges.smsUnread,
         })
     }), [])
-
-    React.useEffect(() => {
-        if (!user) return
-        LeadService.getActionRequiredCount()
-            .then((res) => {
-                setBadgeCounts((prev) => ({ ...prev, actionRequired: res.count || 0 }))
-            })
-            .catch(() => {})
-    }, [user, pathname])
     
     // Expand Conversations when on any conversation surface
     const isConversationsActive = ["/whatsapp", "/inbox", "/communications", "/sms", "/calls"].some(
@@ -331,9 +316,6 @@ export function Sidebar() {
                     }
                     if (child.href === "/leads?filter=unassigned" && badgeCounts.unassigned > 0) {
                         return { ...child, badge: badgeCounts.unassigned }
-                    }
-                    if (child.href === "/leads?filter=action_required" && badgeCounts.actionRequired > 0) {
-                        return { ...child, badge: badgeCounts.actionRequired }
                     }
                     if (child.href === "/leads?filter=manager_review" && badgeCounts.managerReview > 0) {
                         return { ...child, badge: badgeCounts.managerReview }
@@ -511,14 +493,7 @@ export function Sidebar() {
                                                             <span className="truncate">{child.name}</span>
                                                         </div>
                                                         {(child as any).badge > 0 && (
-                                                            <span
-                                                                className={cn(
-                                                                    "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white",
-                                                                    child.href === "/leads?filter=action_required"
-                                                                        ? "bg-amber-600"
-                                                                        : "bg-emerald-500"
-                                                                )}
-                                                            >
+                                                            <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-white">
                                                                 {(child as any).badge}
                                                             </span>
                                                         )}

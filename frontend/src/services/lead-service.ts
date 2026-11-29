@@ -248,8 +248,6 @@ export interface LeadListParams {
     intake?: "new" | "duplicate";
     /** Only leads with multiple campaign submissions (is_starred) */
     multi_campaign_only?: boolean;
-    /** Only leads missing Sent To or Sold To partner store */
-    action_required_only?: boolean;
     /** Filter by one campaign mapping (primary or lead_campaigns) */
     campaign_mapping_id?: string;
     /** Comma-separated campaign mapping ids (primary or lead_campaigns) */
@@ -322,11 +320,6 @@ export const LeadService = {
 
     async getFreshCount(): Promise<{ count: number }> {
         const response = await apiClient.get<{ count: number }>(`${LEADS_PREFIX}/fresh-count`);
-        return response.data;
-    },
-
-    async getActionRequiredCount(): Promise<{ count: number }> {
-        const response = await apiClient.get<{ count: number }>(`${LEADS_PREFIX}/action-required-count`);
         return response.data;
     },
 
