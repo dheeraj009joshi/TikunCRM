@@ -30,11 +30,14 @@ import {
     TrendingUp,
     ArrowUpDown,
     Store,
+    Check,
+    ChevronDown,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { UserAvatar } from "@/components/ui/avatar"
 import {
     CustomerMapResponse,
@@ -477,7 +480,8 @@ export function CustomersZipMap({
 
     const [selectedZip, setSelectedZip] = React.useState<string | null>(null)
     const [layerMode, setLayerMode] = React.useState<LayerMode>("hybrid")
-    const [showStores, setShowStores] = React.useState(true)
+    const [visibleStoreIds, setVisibleStoreIds] = React.useState<Set<string> | null>(null)
+    const [storesMenuOpen, setStoresMenuOpen] = React.useState(false)
     const [basemapStyle, setBasemapStyle] = React.useState<BasemapStyle>("clean")
     const [zipSearch, setZipSearch] = React.useState("")
     const [sortBy, setSortBy] = React.useState<SortBy>("customers")
@@ -486,6 +490,26 @@ export function CustomersZipMap({
 
     const clusters = React.useMemo(() => data?.clusters ?? [], [data])
     const stores = React.useMemo(() => data?.stores ?? [], [data])
+
+    // Default to showing all stores on initial load; user can toggle any individual store on/off
+    const activeStoreIds = React.useMemo(() => {
+        if (visibleStoreIds === null) {
+            return new Set(stores.map((s) => s.id))
+        }
+        return visibleStoreIds
+    }, [visibleStoreIds, stores])
+
+    const toggleStorePin = (storeId: string) => {
+        setVisibleStoreIds((prev) => {
+            const next = new Set(prev === null ? stores.map((s) => s.id) : prev)
+            if (next.has(storeId)) next.delete(storeId)
+            else next.add(storeId)
+            return next
+        })
+    }
+
+    const selectAllStores = () => setVisibleStoreIds(new Set(stores.map((s) => s.id)))
+    const clearAllStores = () => setVisibleStoreIds(new Set())
 
     const { coreBounds, allBounds, hasOutliers } = React.useMemo(
         () => computeCoreBounds(clusters),
@@ -790,10 +814,11 @@ export function CustomersZipMap({
             storeLayerRef.current = null
         }
 
-        if (!showStores || stores.length === 0) return
+        if (stores.length === 0 || activeStoreIds.size === 0) return
 
         const group = L.layerGroup()
         for (const store of stores) {
+            if (!activeStoreIds.has(store.id)) continue
             const marker = L.marker([store.latitude, store.longitude], {
                 icon: createStorePinIcon(store.name),
                 zIndexOffset: 900,
@@ -831,7 +856,7 @@ export function CustomersZipMap({
 
         group.addTo(map)
         storeLayerRef.current = group
-    }, [stores, showStores])
+    }, [stores, activeStoreIds])
 
     const handleSelectFromList = (cluster: CustomerZipCluster) => {
         setSelectedZip(cluster.zip_code)
@@ -1005,19 +1030,117 @@ export function CustomersZipMap({
                               : "Satellite"}
                     </button>
 
-                    <button
-                        type="button"
-                        onClick={() => setShowStores((prev) => !prev)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium shadow-xs transition-colors ${
-                            showStores
-                                ? "border-indigo-700 bg-indigo-950 text-amber-300 hover:bg-indigo-900"
-                                : "bg-card text-muted-foreground hover:text-foreground hover:bg-muted/70"
-                        }`}
-                        title="Show or hide Partner Store pin markers on the map"
-                    >
-                        <Store className="h-3.5 w-3.5" />
-                        <span>Stores{stores.length > 0 ? ` (${stores.length})` : ""}</span>
-                    </button>
+                    <Popover open={storesMenuOpen} onOpenChange={setStoresMenuOpen}>
+                        <PopoverTrigger asChild>
+                            <button
+                                type="button"
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium shadow-xs transition-colors ${
+                                    activeStoreIds.size > 0
+                                        ? "border-indigo-700 bg-indigo-950 text-amber-300 hover:bg-indigo-900"
+                                        : "bg-card text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                                }`}
+                                title="Select which Partner Store reference pins to show on the map"
+                            >
+                                <Store className="h-3.5 w-3.5" />
+                                <span>
+                                    Store Pins
+                                    {stores.length > 0
+                                        ? ` (${activeStoreIds.size}/${stores.length})`
+                                        : ""}
+                                </span>
+                                <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                            </button>
+                        </PopoverTrigger>
+                        <PopoverContent align="start" className="w-72 p-0 overflow-hidden">
+                            <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-2.5">
+                                <div>
+                                    <p className="text-xs font-semibold">Store Reference Pins</p>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        Toggle stores on/off on the map
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                    <button
+                                        type="button"
+                                        onClick={selectAllStores}
+                                        className="text-[11px] font-medium text-primary hover:underline px-1"
+                                    >
+                                        All
+                                    </button>
+                                    <span className="text-muted-foreground/50 text-[11px]">·</span>
+                                    <button
+                                        type="button"
+                                        onClick={clearAllStores}
+                                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline px-1"
+                                    >
+                                        None
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="max-h-64 overflow-y-auto divide-y">
+                                {stores.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-muted-foreground">
+                                        No partner stores with geocoded addresses.
+                                    </div>
+                                ) : (
+                                    stores.map((store) => {
+                                        const isOn = activeStoreIds.has(store.id)
+                                        const loc = [store.city, store.state]
+                                            .filter(Boolean)
+                                            .join(", ")
+                                        return (
+                                            <div
+                                                key={store.id}
+                                                className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/40 transition-colors"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleStorePin(store.id)}
+                                                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                                                >
+                                                    <span
+                                                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                                            isOn
+                                                                ? "border-indigo-700 bg-indigo-900 text-amber-300"
+                                                                : "border-muted-foreground/40 bg-background"
+                                                        }`}
+                                                    >
+                                                        {isOn && <Check className="h-3 w-3 stroke-[3]" />}
+                                                    </span>
+                                                    <div className="min-w-0">
+                                                        <p className="text-xs font-semibold truncate">
+                                                            🏬 {store.name}
+                                                        </p>
+                                                        {loc && (
+                                                            <p className="text-[11px] text-muted-foreground truncate">
+                                                                {loc}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        if (!isOn) toggleStorePin(store.id)
+                                                        mapRef.current?.flyTo(
+                                                            [store.latitude, store.longitude],
+                                                            Math.max(mapRef.current.getZoom(), 11),
+                                                            { duration: 0.6 }
+                                                        )
+                                                        setStoresMenuOpen(false)
+                                                    }}
+                                                    className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                    title={`Zoom to ${store.name}`}
+                                                >
+                                                    <Crosshair className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        )
+                                    })
+                                )}
+                            </div>
+                        </PopoverContent>
+                    </Popover>
                 </div>
 
                 <div className="flex items-center gap-2">
