@@ -135,6 +135,19 @@ export interface CheckInRow {
     partner_store_name?: string | null;
 }
 
+export interface SoldLeadRow {
+    lead_id: string;
+    lead_name: string;
+    assigned_to_id: string | null;
+    assigned_to_name: string | null;
+    sold_at: string | null;
+    partner_store_id?: string | null;
+    partner_store_name?: string | null;
+    has_period_sold_check_in: boolean;
+    last_check_in_at?: string | null;
+    last_check_in_outcome?: string | null;
+}
+
 export interface PartnerStoreSoldRow {
     partner_store_id: string | null;
     partner_store_name: string;
@@ -151,6 +164,7 @@ export interface DealershipAnalysisResponse {
     summary: DealershipSummary;
     salespeople: SalespersonAnalysisRow[];
     check_ins: CheckInRow[];
+    sold_leads?: SoldLeadRow[];
     sold_by_partner_store?: PartnerStoreSoldRow[];
     check_ins_by_partner_store?: PartnerStoreCheckInRow[];
 }

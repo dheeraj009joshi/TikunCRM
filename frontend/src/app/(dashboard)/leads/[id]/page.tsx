@@ -555,6 +555,7 @@ export default function LeadDetailsPage() {
     const [showStageNotesModal, setShowStageNotesModal] = React.useState(false)
     const [pendingStageForNotes, setPendingStageForNotes] = React.useState<string | null>(null)
     const [stageNotes, setStageNotes] = React.useState("")
+    const [stageConvertedDate, setStageConvertedDate] = React.useState("")
     const [lostReason, setLostReason] = React.useState("")
     
     // Showroom check-in/out
@@ -1874,13 +1875,19 @@ export default function LeadDetailsPage() {
         if (stage?.is_terminal) {
             setPendingStageForNotes(newStatus)
             setStageNotes("")
+            setStageConvertedDate("")
             setShowStageNotesModal(true)
             return
         }
         handleStatusChange(newStatus)
     }
 
-    const handleStatusChange = async (newStatus: string, notes?: string, confirmSkate?: boolean) => {
+    const handleStatusChange = async (
+        newStatus: string,
+        notes?: string,
+        confirmSkate?: boolean,
+        convertedAt?: string
+    ) => {
         if (!lead) return
         
         // If changing to lost, show the lost reason modal
@@ -1891,12 +1898,18 @@ export default function LeadDetailsPage() {
         
         setIsUpdatingStatus(true)
         try {
-            const result = await LeadService.updateLeadStatus(lead.id, newStatus, notes, confirmSkate)
+            const result = await LeadService.updateLeadStatus(
+                lead.id,
+                newStatus,
+                notes,
+                confirmSkate,
+                convertedAt
+            )
             // Check if this is a skate warning response
             if (isSkateWarningResponse(result)) {
                 useSkateConfirmStore.getState().show(
                     result as SkateWarningInfo,
-                    () => handleStatusChange(newStatus, notes, true) // Retry with confirmation
+                    () => handleStatusChange(newStatus, notes, true, convertedAt) // Retry with confirmation
                 )
             } else {
                 setLead(result as Lead)
@@ -1922,9 +1935,14 @@ export default function LeadDetailsPage() {
         if (pendingStageForNotes == null) return
         const notesText = stageNotes.trim()
         const hasMentions = stageMentionedUserIds.length > 0
+        // Use noon EST (17:00 UTC) so a date-only selection stays on that calendar day in US timezones
+        const convertedAtIso =
+            pendingStageForNotes === "converted" && stageConvertedDate
+                ? `${stageConvertedDate}T17:00:00Z`
+                : undefined
 
         if (hasMentions && notesText) {
-            await handleStatusChange(pendingStageForNotes)
+            await handleStatusChange(pendingStageForNotes, undefined, undefined, convertedAtIso)
             try {
                 await LeadService.addNote(leadId, notesText, {
                     mentioned_user_ids: stageMentionedUserIds,
@@ -1934,11 +1952,12 @@ export default function LeadDetailsPage() {
                 console.error("Failed to add stage note with mentions:", error)
             }
         } else {
-            await handleStatusChange(pendingStageForNotes, notesText || undefined)
+            await handleStatusChange(pendingStageForNotes, notesText || undefined, undefined, convertedAtIso)
         }
         setShowStageNotesModal(false)
         setPendingStageForNotes(null)
         setStageNotes("")
+        setStageConvertedDate("")
         setStageMentionedUserIds([])
     }
 
@@ -3458,7 +3477,7 @@ export default function LeadDetailsPage() {
                                 <Button 
                                     className="w-full justify-start" 
                                     variant="outline"
-                                    onClick={() => handleStatusChange("converted")}
+                                    onClick={() => onStatusSelect("converted")}
                                     disabled={isUpdatingStatus}
                                 >
                                     <CheckCircle className="h-4 w-4 mr-2 text-emerald-500" />
@@ -5860,16 +5879,32 @@ export default function LeadDetailsPage() {
                 </DialogContent>
             </Dialog>
 
-            {/* Optional notes when setting terminal stage (e.g. Qualified / Not qualified) */}
-            <Dialog open={showStageNotesModal} onOpenChange={(open) => { if (!open) { setShowStageNotesModal(false); setPendingStageForNotes(null); setStageNotes(""); setStageMentionedUserIds([]) } }}>
+            {/* Optional notes when setting terminal stage (e.g. Qualified / Not qualified / Converted) */}
+            <Dialog open={showStageNotesModal} onOpenChange={(open) => { if (!open) { setShowStageNotesModal(false); setPendingStageForNotes(null); setStageNotes(""); setStageConvertedDate(""); setStageMentionedUserIds([]) } }}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle>Add notes (optional)</DialogTitle>
+                        <DialogTitle>
+                            {pendingStageForNotes === "converted" ? "Mark as Converted" : "Add notes (optional)"}
+                        </DialogTitle>
                         <DialogDescription>
                             Add notes for this status change. Use @ to mention team members or BDC agents — they will be notified.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4 py-4">
+                        {pendingStageForNotes === "converted" && (
+                            <div className="space-y-1.5">
+                                <Label htmlFor="stage-converted-date">Sale / Conversion date (optional)</Label>
+                                <Input
+                                    id="stage-converted-date"
+                                    type="date"
+                                    value={stageConvertedDate}
+                                    onChange={(e) => setStageConvertedDate(e.target.value)}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    Leave blank for today, or choose the actual purchase date if marking this sale late.
+                                </p>
+                            </div>
+                        )}
                         <MentionInput
                             placeholder="e.g. Reason for decision, follow-up instructions... Use @ to mention someone"
                             value={stageNotes}
@@ -5881,7 +5916,7 @@ export default function LeadDetailsPage() {
                         />
                     </div>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => { setShowStageNotesModal(false); setPendingStageForNotes(null); setStageNotes("") }}>
+                        <Button variant="outline" onClick={() => { setShowStageNotesModal(false); setPendingStageForNotes(null); setStageNotes(""); setStageConvertedDate("") }}>
                             Cancel
                         </Button>
                         <Button onClick={handleConfirmStageNotes} disabled={isUpdatingStatus}>

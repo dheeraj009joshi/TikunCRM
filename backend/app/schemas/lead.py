@@ -120,6 +120,7 @@ class LeadStageChangeRequest(BaseModel):
     stage_id: UUID
     notes: Optional[str] = None
     confirm_skate: bool = False
+    converted_at: Optional[datetime] = None
 
 
 class LeadStatusUpdateCompat(BaseModel):
@@ -128,6 +129,7 @@ class LeadStatusUpdateCompat(BaseModel):
     stage_id: Optional[UUID] = None
     notes: Optional[str] = None
     confirm_skate: bool = False
+    converted_at: Optional[datetime] = None
 
 
 class LeadAssignment(BaseModel):

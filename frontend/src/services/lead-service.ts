@@ -375,21 +375,35 @@ export const LeadService = {
     },
 
     /** Change lead's pipeline stage */
-    async updateLeadStage(id: string, stageId: string, notes?: string, confirmSkate?: boolean): Promise<Lead> {
+    async updateLeadStage(
+        id: string,
+        stageId: string,
+        notes?: string,
+        confirmSkate?: boolean,
+        convertedAt?: string
+    ): Promise<Lead> {
         const response = await apiClient.post(`${LEADS_PREFIX}/${id}/stage`, {
             stage_id: stageId,
             notes,
             confirm_skate: confirmSkate ?? false,
+            ...(convertedAt ? { converted_at: convertedAt } : {}),
         });
         return response.data;
     },
 
     /** Legacy compat — use stage name (backend translates to stage_id) */
-    async updateLeadStatus(id: string, status: string, notes?: string, confirmSkate?: boolean): Promise<Lead> {
+    async updateLeadStatus(
+        id: string,
+        status: string,
+        notes?: string,
+        confirmSkate?: boolean,
+        convertedAt?: string
+    ): Promise<Lead> {
         const response = await apiClient.post(`${LEADS_PREFIX}/${id}/status`, {
             status,
             notes,
             confirm_skate: confirmSkate ?? false,
+            ...(convertedAt ? { converted_at: convertedAt } : {}),
         });
         return response.data;
     },

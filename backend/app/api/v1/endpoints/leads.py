@@ -3,7 +3,7 @@ Lead Endpoints
 CODE VERSION: 2024-01-28-v2 (admin-auto-assign-blocked)
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, List, Literal, Optional
 from uuid import UUID
 
@@ -2297,10 +2297,14 @@ async def update_lead_stage(
     # Terminal stage handling
     if new_stage.is_terminal:
         lead.is_active = False
-        lead.closed_at = utc_now()
+        now_ts = utc_now()
         if new_stage.name == "converted":
+            sold_ts = stage_in.converted_at or now_ts
+            if sold_ts.tzinfo is None:
+                sold_ts = sold_ts.replace(tzinfo=timezone.utc)
             lead.outcome = "converted"
-            lead.converted_at = utc_now()
+            lead.converted_at = sold_ts
+            lead.closed_at = sold_ts
             from app.services.lead_action_required_service import (
                 sync_lead_partner_store_from_appointments,
             )
@@ -2316,8 +2320,10 @@ async def update_lead_stage(
             if customer:
                 customer.lifetime_value += 1  # Placeholder — real value from deal
         elif new_stage.name == "lost":
+            lead.closed_at = now_ts
             lead.outcome = "lost"
         else:
+            lead.closed_at = now_ts
             lead.outcome = new_stage.name
 
     # Cancel all pending follow-ups when lead is closed (terminal) or moved to specific stages
@@ -2431,7 +2437,12 @@ async def update_lead_status_compat(
         target_stage_id = stage.id
     else:
         raise HTTPException(status_code=400, detail="Provide stage_id or status")
-    req = LeadStageChangeRequest(stage_id=target_stage_id, notes=body.notes, confirm_skate=body.confirm_skate)
+    req = LeadStageChangeRequest(
+        stage_id=target_stage_id,
+        notes=body.notes,
+        confirm_skate=body.confirm_skate,
+        converted_at=body.converted_at,
+    )
     return await update_lead_stage(lead_id, req, background_tasks, db, current_user)
 
 
