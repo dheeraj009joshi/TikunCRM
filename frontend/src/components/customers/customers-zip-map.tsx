@@ -25,13 +25,12 @@ import {
     Globe,
     Search,
     X,
-    Maximize2,
-    Minimize2,
-    TrendingUp,
     ArrowUpDown,
     Store,
     Check,
     ChevronDown,
+    Eye,
+    Route,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -41,6 +40,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { UserAvatar } from "@/components/ui/avatar"
 import { LeadQuickViewModal } from "@/components/sms/lead-quick-view-modal"
 import {
+    CustomerMapItem,
     CustomerMapResponse,
     CustomerZipCluster,
     PartnerStoreMapPin,
@@ -385,6 +385,104 @@ function buildStoreMapsUrl(store: PartnerStoreMapPin): string {
     return `https://www.google.com/maps/search/?api=1&query=${q}`
 }
 
+function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
+    const toRad = (deg: number) => (deg * Math.PI) / 180
+    const R = 3958.7613
+    const dLat = toRad(lat2 - lat1)
+    const dLng = toRad(lng2 - lng1)
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    return R * c
+}
+
+function formatMiles(miles: number): string {
+    if (miles < 0.1) return "< 0.1 mi"
+    if (miles < 10) return `${miles.toFixed(1)} mi`
+    return `${miles.toFixed(1)} mi`
+}
+
+function createFocusedCustomerPinIcon(name: string, zipCode: string, isConverted: boolean): L.DivIcon {
+    const safeName = escapeHtml(name)
+    const safeZip = escapeHtml(zipCode)
+    const accent = isConverted ? "#059669" : "#2563eb"
+    const bg = isConverted
+        ? "linear-gradient(135deg, #065f46 0%, #059669 100%)"
+        : "linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%)"
+    return L.divIcon({
+        className: "focused-customer-pin-icon",
+        html: `<div style="
+            position:relative;
+            display:inline-flex;
+            flex-direction:column;
+            align-items:center;
+            transform:translate(-50%, -100%);
+        ">
+            <div style="
+                display:inline-flex;
+                align-items:center;
+                gap:6px;
+                padding:5px 10px 5px 8px;
+                border-radius:10px;
+                background:${bg};
+                color:#ffffff;
+                border:2px solid #ffffff;
+                box-shadow:0 4px 16px rgba(15, 23, 42, 0.42);
+                font-weight:700;
+                font-size:12px;
+                line-height:1.15;
+                white-space:nowrap;
+            ">
+                <span style="font-size:14px;line-height:1;">🚗</span>
+                <span>${safeName}</span>
+                <span style="font-weight:500;font-size:10.5px;opacity:0.88;">(${safeZip})</span>
+            </div>
+            <div style="
+                width:0;
+                height:0;
+                border-left:6px solid transparent;
+                border-right:6px solid transparent;
+                border-top:8px solid ${accent};
+                margin-top:-1px;
+                filter:drop-shadow(0 2px 2px rgba(0,0,0,0.3));
+            "></div>
+        </div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+    })
+}
+
+function createDistanceBadgeIcon(label: string, isConverted: boolean): L.DivIcon {
+    const safe = escapeHtml(label)
+    const border = isConverted ? "#059669" : "#4f46e5"
+    const text = isConverted ? "#065f46" : "#3730a3"
+    return L.divIcon({
+        className: "customer-store-distance-badge",
+        html: `<div style="
+            transform:translate(-50%, -50%);
+            display:inline-flex;
+            align-items:center;
+            gap:4px;
+            padding:4px 9px;
+            border-radius:9999px;
+            background:#ffffff;
+            color:${text};
+            border:2px solid ${border};
+            box-shadow:0 3px 12px rgba(15, 23, 42, 0.25);
+            font-weight:800;
+            font-size:11.5px;
+            line-height:1;
+            white-space:nowrap;
+        ">
+            <span>📏</span>
+            <span>${safe}</span>
+        </div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+    })
+}
+
 /**
  * Compute bounds around the core 85% of mapped customers (weighted by count)
  * so 1-2 distant outlier ZIPs don't zoom the map out to the entire country.
@@ -461,6 +559,8 @@ interface CustomersZipMapProps {
     isLoading: boolean
     error?: string | null
     onFilterByZip?: (zipCode: string) => void
+    focusZipRequest?: { zip: string; seq: number } | null
+    filtersSlot?: React.ReactNode
 }
 
 export function CustomersZipMap({
@@ -468,6 +568,8 @@ export function CustomersZipMap({
     isLoading,
     error,
     onFilterByZip,
+    focusZipRequest,
+    filtersSlot,
 }: CustomersZipMapProps) {
     const { resolvedTheme } = useTheme()
     const mapContainerRef = React.useRef<HTMLDivElement | null>(null)
@@ -477,9 +579,15 @@ export function CustomersZipMap({
     const clusterGroupRef = React.useRef<MarkerClusterGroup | null>(null)
     const hitLayerRef = React.useRef<L.LayerGroup | null>(null)
     const storeLayerRef = React.useRef<L.LayerGroup | null>(null)
+    const focusLayerRef = React.useRef<L.LayerGroup | null>(null)
     const markersByZipRef = React.useRef<Map<string, { marker: L.Marker; cluster: CustomerZipCluster }>>(new Map())
 
     const [selectedZip, setSelectedZip] = React.useState<string | null>(null)
+    const [focusedCustomer, setFocusedCustomer] = React.useState<{
+        customer: CustomerMapItem
+        cluster: CustomerZipCluster
+    } | null>(null)
+    const [customersMenuOpen, setCustomersMenuOpen] = React.useState(false)
     const [quickViewLeadId, setQuickViewLeadId] = React.useState<string | null>(null)
     const [layerMode, setLayerMode] = React.useState<LayerMode>("hybrid")
     const [visibleStoreIds, setVisibleStoreIds] = React.useState<Set<string> | null>(null)
@@ -487,7 +595,6 @@ export function CustomersZipMap({
     const [basemapStyle, setBasemapStyle] = React.useState<BasemapStyle>("clean")
     const [zipSearch, setZipSearch] = React.useState("")
     const [sortBy, setSortBy] = React.useState<SortBy>("customers")
-    const [isExpanded, setIsExpanded] = React.useState(false)
     const [focusedView, setFocusedView] = React.useState<"core" | "all">("core")
 
     const clusters = React.useMemo(() => data?.clusters ?? [], [data])
@@ -515,16 +622,6 @@ export function CustomersZipMap({
 
     const { coreBounds, allBounds, hasOutliers } = React.useMemo(
         () => computeCoreBounds(clusters),
-        [clusters]
-    )
-
-    const topCluster = React.useMemo(() => {
-        if (clusters.length === 0) return null
-        return clusters.reduce((best, c) => (c.customer_count > best.customer_count ? c : best), clusters[0])
-    }, [clusters])
-
-    const totalMappedLtv = React.useMemo(
-        () => clusters.reduce((sum, c) => sum + Number(c.total_lifetime_value || 0), 0),
         [clusters]
     )
 
@@ -559,12 +656,47 @@ export function CustomersZipMap({
         [clusters, selectedZip]
     )
 
+    const focusedStore = React.useMemo(() => {
+        if (!focusedCustomer) return null
+        const c = focusedCustomer.customer
+        if (c.dealership_store_id) {
+            const byId = stores.find((s) => s.id === c.dealership_store_id)
+            if (byId) return byId
+        }
+        if (c.dealership_store_name) {
+            const target = c.dealership_store_name.trim().toLowerCase()
+            const byName = stores.find((s) => s.name.trim().toLowerCase() === target)
+            if (byName) return byName
+        }
+        return null
+    }, [focusedCustomer, stores])
+
+    const focusedDistanceMiles = React.useMemo(() => {
+        if (!focusedCustomer || !focusedStore) return null
+        return haversineMiles(
+            focusedCustomer.cluster.latitude,
+            focusedCustomer.cluster.longitude,
+            focusedStore.latitude,
+            focusedStore.longitude
+        )
+    }, [focusedCustomer, focusedStore])
+
     // Clear selection if selected ZIP is no longer in filtered clusters
     React.useEffect(() => {
         if (selectedZip && !clusters.some((c) => c.zip_code === selectedZip)) {
             setSelectedZip(null)
         }
-    }, [clusters, selectedZip])
+        if (focusedCustomer) {
+            const stillThere = clusters.some(
+                (cl) =>
+                    cl.zip_code === focusedCustomer.cluster.zip_code &&
+                    cl.customers.some((cu) => cu.id === focusedCustomer.customer.id)
+            )
+            if (!stillThere) {
+                setFocusedCustomer(null)
+            }
+        }
+    }, [clusters, selectedZip, focusedCustomer])
 
     // Initialize Leaflet map once
     React.useEffect(() => {
@@ -589,19 +721,21 @@ export function CustomersZipMap({
             clusterGroupRef.current = null
             hitLayerRef.current = null
             storeLayerRef.current = null
+            focusLayerRef.current = null
             markersByZipRef.current.clear()
         }
     }, [])
 
-    // Resize Leaflet when toggling expanded mode
+    // Keep Leaflet sized cleanly on container/window resize
     React.useEffect(() => {
-        const map = mapRef.current
-        if (!map) return
-        const timer = window.setTimeout(() => {
-            map.invalidateSize()
-        }, 120)
-        return () => window.clearTimeout(timer)
-    }, [isExpanded])
+        const container = mapContainerRef.current
+        if (!container || typeof ResizeObserver === "undefined") return
+        const observer = new ResizeObserver(() => {
+            mapRef.current?.invalidateSize()
+        })
+        observer.observe(container)
+        return () => observer.disconnect()
+    }, [])
 
     // 100% free, no-API-key basemap tiles (OpenStreetMap + Esri World Imagery)
     React.useEffect(() => {
@@ -706,6 +840,11 @@ export function CustomersZipMap({
             return
         }
 
+        // When a single customer is focused, hide all other customers & heatmap
+        if (focusedCustomer) {
+            return
+        }
+
         // 1. Add Heatmap layer in "hybrid" or "heatmap" mode
         if (layerMode === "hybrid" || layerMode === "heatmap") {
             const heatPoints: HeatPoint[] = clusters.map((c) => ({
@@ -754,6 +893,7 @@ export function CustomersZipMap({
 
                 marker.on("click", () => {
                     setSelectedZip(cluster.zip_code)
+                    setCustomersMenuOpen(true)
                 })
 
                 clusterGroup.addLayer(marker)
@@ -783,14 +923,17 @@ export function CustomersZipMap({
                     </div>`,
                     { direction: "top", offset: [0, -8] }
                 )
-                circle.on("click", () => setSelectedZip(cluster.zip_code))
+                circle.on("click", () => {
+                    setSelectedZip(cluster.zip_code)
+                    setCustomersMenuOpen(true)
+                })
                 hitGroup.addLayer(circle)
             }
             hitGroup.addTo(map)
             hitLayerRef.current = hitGroup
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [clusters, layerMode])
+    }, [clusters, layerMode, focusedCustomer])
 
     // Auto-focus core market when clusters data changes
     React.useEffect(() => {
@@ -815,6 +958,10 @@ export function CustomersZipMap({
             map.removeLayer(storeLayerRef.current)
             storeLayerRef.current = null
         }
+
+        // When focusing a customer who has a matched dealership, focusLayerRef renders
+        // that specific store + travel line so other store pins don't clutter the view.
+        if (focusedCustomer && focusedStore) return
 
         if (stores.length === 0 || activeStoreIds.size === 0) return
 
@@ -858,17 +1005,135 @@ export function CustomersZipMap({
 
         group.addTo(map)
         storeLayerRef.current = group
-    }, [stores, activeStoreIds])
+    }, [stores, activeStoreIds, focusedCustomer, focusedStore])
 
-    const handleSelectFromList = (cluster: CustomerZipCluster) => {
+    // Render single-customer focus mode (isolates customer point + line to dealership + distance)
+    React.useEffect(() => {
+        const map = mapRef.current
+        if (!map) return
+
+        if (focusLayerRef.current) {
+            map.removeLayer(focusLayerRef.current)
+            focusLayerRef.current = null
+        }
+
+        if (!focusedCustomer) return
+
+        const { customer, cluster } = focusedCustomer
+        const customerLatLng: [number, number] = [cluster.latitude, cluster.longitude]
+        const customerName = getCustomerFullName(customer)
+        const isConverted = Boolean(customer.is_converted)
+        const lineColor = isConverted ? "#059669" : "#4f46e5"
+
+        const group = L.layerGroup()
+
+        // Glowing anchor dot at customer location
+        L.circleMarker(customerLatLng, {
+            radius: 8,
+            color: "#ffffff",
+            weight: 3,
+            fillColor: lineColor,
+            fillOpacity: 1,
+        }).addTo(group)
+
+        // Customer label pin
+        L.marker(customerLatLng, {
+            icon: createFocusedCustomerPinIcon(customerName, cluster.zip_code, isConverted),
+            zIndexOffset: 1000,
+        }).addTo(group)
+
+        if (focusedStore) {
+            const storeLatLng: [number, number] = [focusedStore.latitude, focusedStore.longitude]
+
+            // Dashed travel line from customer to dealership
+            L.polyline([customerLatLng, storeLatLng], {
+                color: lineColor,
+                weight: 4,
+                opacity: 0.9,
+                dashArray: "9 7",
+            }).addTo(group)
+
+            // Anchor dot at store location
+            L.circleMarker(storeLatLng, {
+                radius: 8,
+                color: "#facc15",
+                weight: 3,
+                fillColor: "#1e1b4b",
+                fillOpacity: 1,
+            }).addTo(group)
+
+            // Store label pin with popup
+            const fullAddress = [
+                focusedStore.address,
+                [
+                    focusedStore.city,
+                    [focusedStore.state, focusedStore.postal_code].filter(Boolean).join(" "),
+                ]
+                    .filter(Boolean)
+                    .join(", "),
+            ]
+                .filter(Boolean)
+                .join(", ")
+            const mapsUrl = buildStoreMapsUrl(focusedStore)
+            const storeMarker = L.marker(storeLatLng, {
+                icon: createStorePinIcon(focusedStore.name),
+                zIndexOffset: 1050,
+            })
+            storeMarker.bindPopup(
+                `<div style="font-size:12px;line-height:1.4;min-width:180px;">
+                    <div style="font-weight:700;font-size:13px;color:#0f172a;margin-bottom:3px;">
+                        🏬 ${escapeHtml(focusedStore.name)}
+                    </div>
+                    ${fullAddress ? `<div style="color:#475569;margin-bottom:6px;">${escapeHtml(fullAddress)}</div>` : ""}
+                    <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:underline;">
+                        Open in Google Maps ↗
+                    </a>
+                </div>`,
+                { offset: [0, -34] }
+            )
+            storeMarker.addTo(group)
+
+            // Distance badge at midpoint of the line
+            if (focusedDistanceMiles !== null) {
+                const midLat = (customerLatLng[0] + storeLatLng[0]) / 2
+                const midLng = (customerLatLng[1] + storeLatLng[1]) / 2
+                L.marker([midLat, midLng], {
+                    icon: createDistanceBadgeIcon(formatMiles(focusedDistanceMiles), isConverted),
+                    interactive: false,
+                    zIndexOffset: 1100,
+                }).addTo(group)
+            }
+
+            group.addTo(map)
+            focusLayerRef.current = group
+
+            const bounds = L.latLngBounds([customerLatLng, storeLatLng])
+            map.fitBounds(bounds, { padding: [95, 95], maxZoom: 12 })
+        } else {
+            group.addTo(map)
+            focusLayerRef.current = group
+            map.flyTo(customerLatLng, Math.max(map.getZoom(), 11), { duration: 0.55 })
+        }
+    }, [focusedCustomer, focusedStore, focusedDistanceMiles])
+
+    const handleSelectFromList = React.useCallback((cluster: CustomerZipCluster) => {
         setSelectedZip(cluster.zip_code)
+        setCustomersMenuOpen(true)
         const map = mapRef.current
         if (map) {
             map.flyTo([cluster.latitude, cluster.longitude], Math.max(map.getZoom(), 11), {
                 duration: 0.65,
             })
         }
-    }
+    }, [])
+
+    React.useEffect(() => {
+        if (!focusZipRequest) return
+        const target = clusters.find((c) => c.zip_code === focusZipRequest.zip)
+        if (target) {
+            handleSelectFromList(target)
+        }
+    }, [focusZipRequest, clusters, handleSelectFromList])
 
     const cycleSort = () => {
         setSortBy((prev) => (prev === "customers" ? "ltv" : prev === "ltv" ? "zip" : "customers"))
@@ -878,139 +1143,430 @@ export function CustomersZipMap({
         sortBy === "customers" ? "Most cars" : sortBy === "ltv" ? "Highest LTV" : "ZIP code"
 
     return (
-        <div className="space-y-4">
-            {/* Compact KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <Card className="p-3.5 flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center text-lg shrink-0">
-                        🚗
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                            Mapped Customers
-                        </p>
-                        <p className="text-lg font-bold tabular-nums leading-tight">
-                            {(data?.mapped_customers ?? 0).toLocaleString()}
-                        </p>
-                    </div>
-                </Card>
-
-                <Card className="p-3.5 flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
-                        <MapPin className="h-4.5 w-4.5" />
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                            Active ZIPs
-                        </p>
-                        <div className="flex items-baseline gap-1.5">
-                            <p className="text-lg font-bold tabular-nums leading-tight">
-                                {(data?.total_zip_codes ?? 0).toLocaleString()}
-                            </p>
-                            {(data?.unmapped_customers ?? 0) > 0 && (
-                                <span
-                                    className="text-[11px] text-muted-foreground truncate"
-                                    title={`${data?.unmapped_customers} customers without a valid 5-digit US ZIP`}
-                                >
-                                    ({data?.unmapped_customers} no ZIP)
-                                </span>
-                            )}
-                        </div>
-                    </div>
-                </Card>
-
-                <Card
-                    className={`p-3.5 flex items-center gap-3 ${topCluster ? "cursor-pointer hover:bg-muted/40 transition-colors" : ""}`}
-                    onClick={() => topCluster && handleSelectFromList(topCluster)}
-                >
-                    <div className="h-9 w-9 rounded-lg bg-orange-500/10 text-orange-600 flex items-center justify-center shrink-0">
-                        <Flame className="h-4.5 w-4.5" />
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                            Top Hotspot
-                        </p>
-                        {topCluster ? (
-                            <p className="text-sm font-bold truncate leading-tight">
-                                {topCluster.zip_code}{" "}
-                                <span className="font-semibold text-orange-600">
-                                    ({topCluster.customer_count} 🚗)
-                                </span>
-                            </p>
-                        ) : (
-                            <p className="text-sm text-muted-foreground">—</p>
-                        )}
-                        {topCluster?.place && (
-                            <p className="text-[11px] text-muted-foreground truncate">
-                                {topCluster.place}
-                            </p>
-                        )}
-                    </div>
-                </Card>
-
-                <Card className="p-3.5 flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                        <TrendingUp className="h-4.5 w-4.5" />
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                            Mapped LTV
-                        </p>
-                        <p className="text-lg font-bold tabular-nums leading-tight text-emerald-600">
-                            ${totalMappedLtv.toLocaleString()}
-                        </p>
-                    </div>
-                </Card>
-            </div>
-
+        <div className="space-y-2.5 min-w-0">
             {error && (
                 <Card className="border-destructive/40 bg-destructive/5">
-                    <CardContent className="py-3 text-sm text-destructive flex items-center gap-2">
+                    <CardContent className="py-2.5 text-sm text-destructive flex items-center gap-2">
                         <AlertCircle className="h-4 w-4 shrink-0" />
                         {error}
                     </CardContent>
                 </Card>
             )}
 
-            {/* Map Controls Toolbar (above the map so the map canvas stays 100% unobstructed) */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex items-center rounded-lg border bg-card p-1 shadow-xs">
+            {/* Compact Unified Toolbar: Hamburger Filters + Customers Dropdown + Map Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    {filtersSlot}
+
+                    {/* Customers / ZIP Hotspots Dropdown */}
+                    <Popover open={customersMenuOpen} onOpenChange={setCustomersMenuOpen}>
+                        <PopoverTrigger asChild>
+                            <button
+                                type="button"
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-xs transition-colors ${
+                                    selectedCluster
+                                        ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/15"
+                                        : "bg-card text-foreground hover:bg-muted/70"
+                                }`}
+                                title="Browse ZIP hotspots and customers"
+                            >
+                                <Users className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate max-w-[160px]">
+                                    {selectedCluster
+                                        ? `ZIP ${selectedCluster.zip_code} (${selectedCluster.customer_count})`
+                                        : `Customers (${data?.total_customers ?? 0})`}
+                                </span>
+                                <ChevronDown className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                            </button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                            align="start"
+                            className="w-[340px] sm:w-[370px] p-0 overflow-hidden z-[600]"
+                        >
+                            {selectedCluster ? (
+                                <div className="flex flex-col max-h-[70vh]">
+                                    <div className="border-b p-3.5 space-y-2 bg-muted/20">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setFocusedCustomer(null)
+                                                    setSelectedZip(null)
+                                                }}
+                                                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                                            >
+                                                <ChevronLeft className="h-3.5 w-3.5" />
+                                                All ZIPs ({clusters.length})
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setCustomersMenuOpen(false)}
+                                                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                aria-label="Close"
+                                            >
+                                                <X className="h-3.5 w-3.5" />
+                                            </button>
+                                        </div>
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <h3 className="text-sm font-bold tracking-tight flex items-center gap-1.5">
+                                                    <span>🚗</span>
+                                                    <span>ZIP {selectedCluster.zip_code}</span>
+                                                </h3>
+                                                {selectedCluster.place && (
+                                                    <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                                                        {selectedCluster.place}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <Badge
+                                                className="shrink-0 text-white border-0 text-[11px]"
+                                                style={{
+                                                    backgroundColor: getDensityStyle(
+                                                        selectedCluster.customer_count
+                                                    ).bg,
+                                                }}
+                                            >
+                                                {selectedCluster.customer_count} 🚗
+                                            </Badge>
+                                        </div>
+                                        <div className="flex items-center justify-between pt-0.5">
+                                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
+                                                <DollarSign className="h-3.5 w-3.5" />
+                                                {Number(
+                                                    selectedCluster.total_lifetime_value || 0
+                                                ).toLocaleString()}{" "}
+                                                LTV
+                                            </span>
+                                            {onFilterByZip && (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="h-7 text-xs px-2"
+                                                    onClick={() => {
+                                                        setCustomersMenuOpen(false)
+                                                        onFilterByZip(selectedCluster.zip_code)
+                                                    }}
+                                                >
+                                                    <Filter className="mr-1 h-3 w-3" />
+                                                    View in list
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="px-3 py-1.5 bg-muted/30 border-b text-[11px] text-muted-foreground flex items-center justify-between gap-2">
+                                        <span>Click a customer to isolate on map</span>
+                                        <span className="shrink-0">👁 info · ↗ tab</span>
+                                    </div>
+                                    <div className="overflow-y-auto divide-y">
+                                        {selectedCluster.customers.map((customer) => {
+                                            const newTabHref = customer.latest_lead_id
+                                                ? `/leads/${customer.latest_lead_id}`
+                                                : `/customers/${customer.id}`
+                                            const statusText =
+                                                customer.status_label ||
+                                                (customer.is_converted ? "Converted" : null)
+                                            const isFocused =
+                                                focusedCustomer?.customer.id === customer.id
+                                            const toggleFocusOnMap = () => {
+                                                if (isFocused) {
+                                                    setFocusedCustomer(null)
+                                                } else {
+                                                    setFocusedCustomer({
+                                                        customer,
+                                                        cluster: selectedCluster,
+                                                    })
+                                                    setCustomersMenuOpen(false)
+                                                }
+                                            }
+                                            return (
+                                                <div
+                                                    key={customer.id}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    onClick={toggleFocusOnMap}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Enter" || e.key === " ") {
+                                                            e.preventDefault()
+                                                            toggleFocusOnMap()
+                                                        }
+                                                    }}
+                                                    className={`flex items-start gap-2.5 p-3 transition-colors cursor-pointer ${
+                                                        isFocused
+                                                            ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
+                                                            : "hover:bg-muted/40"
+                                                    }`}
+                                                >
+                                                    <UserAvatar
+                                                        firstName={customer.first_name}
+                                                        lastName={customer.last_name ?? undefined}
+                                                        size="sm"
+                                                    />
+                                                    <div className="min-w-0 flex-1 space-y-1">
+                                                        <div className="flex items-center justify-between gap-1.5">
+                                                            <p className="font-medium text-sm truncate">
+                                                                {getCustomerFullName(customer)}
+                                                            </p>
+                                                            <div className="flex items-center gap-0.5 shrink-0">
+                                                                {customer.latest_lead_id && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation()
+                                                                            setCustomersMenuOpen(false)
+                                                                            setQuickViewLeadId(
+                                                                                customer.latest_lead_id!
+                                                                            )
+                                                                        }}
+                                                                        title="Quick view lead info"
+                                                                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                                    >
+                                                                        <Eye className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                )}
+                                                                <Link
+                                                                    href={newTabHref}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    title="Open in new tab"
+                                                                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                                >
+                                                                    <ArrowUpRight className="h-3.5 w-3.5" />
+                                                                </Link>
+                                                            </div>
+                                                        </div>
+
+                                                        {(statusText ||
+                                                            customer.dealership_store_name) && (
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                {statusText && (
+                                                                    <Badge
+                                                                        variant="secondary"
+                                                                        className="text-[10px] px-1.5 py-0 h-4.5 font-semibold"
+                                                                        style={
+                                                                            customer.status_color
+                                                                                ? {
+                                                                                      backgroundColor: `${customer.status_color}22`,
+                                                                                      color: customer.status_color,
+                                                                                  }
+                                                                                : customer.is_converted
+                                                                                  ? {
+                                                                                        backgroundColor:
+                                                                                            "rgba(16, 185, 129, 0.14)",
+                                                                                        color: "#059669",
+                                                                                    }
+                                                                                  : undefined
+                                                                        }
+                                                                    >
+                                                                        {statusText}
+                                                                    </Badge>
+                                                                )}
+                                                                {customer.dealership_store_name && (
+                                                                    <Badge
+                                                                        variant="outline"
+                                                                        className={
+                                                                            customer.is_converted
+                                                                                ? "text-[10px] px-1.5 py-0 h-4.5 font-medium border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 truncate max-w-full"
+                                                                                : "text-[10px] px-1.5 py-0 h-4.5 font-medium text-muted-foreground truncate max-w-full"
+                                                                        }
+                                                                    >
+                                                                        🏬{" "}
+                                                                        {customer.is_converted
+                                                                            ? "Sold at "
+                                                                            : ""}
+                                                                        {
+                                                                            customer.dealership_store_name
+                                                                        }
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                        )}
+
+                                                        {customer.phone && (
+                                                            <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
+                                                                <Phone className="h-3 w-3 shrink-0" />
+                                                                {customer.phone}
+                                                            </p>
+                                                        )}
+                                                        {customer.email && (
+                                                            <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
+                                                                <Mail className="h-3 w-3 shrink-0" />
+                                                                {customer.email}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="flex flex-col max-h-[70vh]">
+                                    <div className="border-b p-3 space-y-2 bg-muted/20">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <h3 className="text-xs font-semibold flex items-center gap-1.5">
+                                                <Users className="h-3.5 w-3.5 text-primary" />
+                                                ZIP Hotspots ({clusters.length})
+                                            </h3>
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={cycleSort}
+                                                className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                                                title="Change sort order"
+                                            >
+                                                <ArrowUpDown className="h-3 w-3 mr-1" />
+                                                {sortLabel}
+                                            </Button>
+                                        </div>
+                                        <div className="relative">
+                                            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                                            <Input
+                                                value={zipSearch}
+                                                onChange={(e) => setZipSearch(e.target.value)}
+                                                placeholder="Search ZIP or city..."
+                                                className="h-8 pl-8 pr-7 text-xs bg-background"
+                                            />
+                                            {zipSearch && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setZipSearch("")}
+                                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="overflow-y-auto divide-y">
+                                        {isLoading ? (
+                                            <div className="flex items-center justify-center py-10 text-xs text-muted-foreground gap-2">
+                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                                Loading hotspots...
+                                            </div>
+                                        ) : filteredSidebarClusters.length === 0 ? (
+                                            <div className="p-6 text-center text-xs text-muted-foreground">
+                                                {zipSearch
+                                                    ? `No ZIP codes match "${zipSearch}".`
+                                                    : "No ZIP hotspots to display."}
+                                            </div>
+                                        ) : (
+                                            filteredSidebarClusters.map((cluster) => {
+                                                const { bg } = getDensityStyle(
+                                                    cluster.customer_count
+                                                )
+                                                const pct = Math.max(
+                                                    6,
+                                                    Math.round(
+                                                        (cluster.customer_count / maxClusterCount) *
+                                                            100
+                                                    )
+                                                )
+                                                return (
+                                                    <button
+                                                        key={cluster.zip_code}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            handleSelectFromList(cluster)
+                                                        }
+                                                        className="w-full text-left px-3 py-2.5 hover:bg-muted/40 transition-colors space-y-1.5"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="min-w-0 flex items-center gap-2">
+                                                                <span className="text-sm leading-none shrink-0">
+                                                                    🚗
+                                                                </span>
+                                                                <div className="min-w-0">
+                                                                    <p className="font-semibold text-xs tabular-nums leading-tight">
+                                                                        {cluster.zip_code}
+                                                                    </p>
+                                                                    <p className="text-[11px] text-muted-foreground truncate">
+                                                                        {cluster.place ||
+                                                                            "United States"}
+                                                                    </p>
+                                                                </div>
+                                                            </div>
+                                                            <div className="text-right shrink-0">
+                                                                <Badge
+                                                                    variant="secondary"
+                                                                    className="tabular-nums font-semibold text-[11px]"
+                                                                >
+                                                                    {cluster.customer_count}
+                                                                </Badge>
+                                                                {Number(
+                                                                    cluster.total_lifetime_value ||
+                                                                        0
+                                                                ) > 0 && (
+                                                                    <p className="text-[10px] text-emerald-600 font-semibold mt-0.5 tabular-nums">
+                                                                        $
+                                                                        {Number(
+                                                                            cluster.total_lifetime_value
+                                                                        ).toLocaleString()}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                                                            <div
+                                                                className="h-full rounded-full transition-all"
+                                                                style={{
+                                                                    width: `${pct}%`,
+                                                                    backgroundColor: bg,
+                                                                }}
+                                                            />
+                                                        </div>
+                                                    </button>
+                                                )
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </PopoverContent>
+                    </Popover>
+                </div>
+
+                {/* Right Map Controls */}
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <div className="inline-flex items-center rounded-lg border bg-card p-0.5 shadow-xs">
                         <button
                             type="button"
                             onClick={() => setLayerMode("hybrid")}
-                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                                 layerMode === "hybrid"
                                     ? "bg-primary text-primary-foreground shadow-sm"
                                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                             }`}
                         >
-                            <Flame className="h-3.5 w-3.5" />
+                            <Flame className="h-3 w-3" />
                             Heat + 🚗
                         </button>
                         <button
                             type="button"
                             onClick={() => setLayerMode("heatmap")}
-                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                                 layerMode === "heatmap"
                                     ? "bg-orange-600 text-white shadow-sm"
                                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                             }`}
                         >
-                            <Flame className="h-3.5 w-3.5" />
-                            Heatmap
+                            <Flame className="h-3 w-3" />
+                            Heat
                         </button>
                         <button
                             type="button"
                             onClick={() => setLayerMode("cars")}
-                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                                 layerMode === "cars"
                                     ? "bg-primary text-primary-foreground shadow-sm"
                                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                             }`}
                         >
-                            <Car className="h-3.5 w-3.5" />
-                            Cars Only
+                            <Car className="h-3 w-3" />
+                            Cars
                         </button>
                     </div>
 
@@ -1018,15 +1574,19 @@ export function CustomersZipMap({
                         type="button"
                         onClick={() =>
                             setBasemapStyle((prev) =>
-                                prev === "clean" ? "streets" : prev === "streets" ? "satellite" : "clean"
+                                prev === "clean"
+                                    ? "streets"
+                                    : prev === "streets"
+                                      ? "satellite"
+                                      : "clean"
                             )
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-xs hover:bg-muted/70 transition-colors"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-xs font-medium text-foreground shadow-xs hover:bg-muted/70 transition-colors"
                         title="Switch map style (Clean / Streets / Satellite)"
                     >
                         <Layers className="h-3.5 w-3.5 text-primary" />
                         {basemapStyle === "clean"
-                            ? "Clean Map"
+                            ? "Clean"
                             : basemapStyle === "streets"
                               ? "Streets"
                               : "Satellite"}
@@ -1036,7 +1596,7 @@ export function CustomersZipMap({
                         <PopoverTrigger asChild>
                             <button
                                 type="button"
-                                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium shadow-xs transition-colors ${
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-xs transition-colors ${
                                     activeStoreIds.size > 0
                                         ? "border-indigo-700 bg-indigo-950 text-amber-300 hover:bg-indigo-900"
                                         : "bg-card text-muted-foreground hover:text-foreground hover:bg-muted/70"
@@ -1045,15 +1605,15 @@ export function CustomersZipMap({
                             >
                                 <Store className="h-3.5 w-3.5" />
                                 <span>
-                                    Store Pins
+                                    Stores
                                     {stores.length > 0
                                         ? ` (${activeStoreIds.size}/${stores.length})`
                                         : ""}
                                 </span>
-                                <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                                <ChevronDown className="h-3 w-3 opacity-75" />
                             </button>
                         </PopoverTrigger>
-                        <PopoverContent align="start" className="w-72 p-0 overflow-hidden">
+                        <PopoverContent align="end" className="w-72 p-0 overflow-hidden z-[600]">
                             <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-2.5">
                                 <div>
                                     <p className="text-xs font-semibold">Store Reference Pins</p>
@@ -1107,7 +1667,9 @@ export function CustomersZipMap({
                                                                 : "border-muted-foreground/40 bg-background"
                                                         }`}
                                                     >
-                                                        {isOn && <Check className="h-3 w-3 stroke-[3]" />}
+                                                        {isOn && (
+                                                            <Check className="h-3 w-3 stroke-[3]" />
+                                                        )}
                                                     </span>
                                                     <div className="min-w-0">
                                                         <p className="text-xs font-semibold truncate">
@@ -1143,418 +1705,221 @@ export function CustomersZipMap({
                             </div>
                         </PopoverContent>
                     </Popover>
-                </div>
 
-                <div className="flex items-center gap-2">
-                    <div className="inline-flex items-center rounded-lg border bg-card p-1 shadow-xs">
+                    <div className="inline-flex items-center rounded-lg border bg-card p-0.5 shadow-xs">
                         <button
                             type="button"
                             onClick={() => {
+                                setFocusedCustomer(null)
                                 setSelectedZip(null)
                                 focusCoreArea()
                             }}
                             disabled={clusters.length === 0}
-                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
                                 focusedView === "core"
                                     ? "bg-primary text-primary-foreground shadow-sm"
                                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                             }`}
                             title="Zoom to core customer market (ignores distant outliers)"
                         >
-                            <Crosshair className="h-3.5 w-3.5" />
-                            Core Market
+                            <Crosshair className="h-3 w-3" />
+                            Core
                         </button>
                         <button
                             type="button"
                             onClick={() => {
+                                setFocusedCustomer(null)
                                 setSelectedZip(null)
                                 fitAllClusters()
                             }}
                             disabled={clusters.length === 0}
-                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
                                 focusedView === "all"
                                     ? "bg-primary text-primary-foreground shadow-sm"
                                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                             }`}
                             title="Fit all customer ZIPs across the US"
                         >
-                            <Globe className="h-3.5 w-3.5" />
+                            <Globe className="h-3 w-3" />
                             All US
                         </button>
                     </div>
-
-                    <button
-                        type="button"
-                        onClick={() => setIsExpanded((prev) => !prev)}
-                        className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border bg-card px-2.5 py-2 text-xs font-medium text-foreground shadow-xs hover:bg-muted/70 transition-colors"
-                        title={isExpanded ? "Show side panel" : "Expand map"}
-                    >
-                        {isExpanded ? (
-                            <>
-                                <Minimize2 className="h-3.5 w-3.5" />
-                                <span>Split View</span>
-                            </>
-                        ) : (
-                            <>
-                                <Maximize2 className="h-3.5 w-3.5" />
-                                <span>Full Width</span>
-                            </>
-                        )}
-                    </button>
                 </div>
             </div>
 
-            {/* Main Interactive Map Workspace */}
-            <div
-                className={
-                    isExpanded
-                        ? "grid grid-cols-1 gap-4"
-                        : "grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-4"
-                }
-            >
-                <Card className="relative overflow-hidden p-0 border shadow-sm">
-                    <div
-                        ref={mapContainerRef}
-                        className={
-                            isExpanded
-                                ? "h-[720px] lg:h-[800px] w-full z-0"
-                                : "h-[580px] lg:h-[680px] w-full z-0"
-                        }
-                    />
+            {/* Full-Size Interactive Map */}
+            <Card className="relative overflow-hidden p-0 border shadow-sm w-full">
+                <div
+                    ref={mapContainerRef}
+                    className="h-[calc(100vh-172px)] min-h-[520px] w-full z-0"
+                />
 
-                    {/* Loading Overlay */}
-                    {isLoading && (
-                        <div className="absolute inset-0 z-[500] flex items-center justify-center bg-background/70 backdrop-blur-[1px]">
-                            <div className="flex items-center gap-2 rounded-lg border bg-card px-4 py-2.5 text-sm shadow-md">
-                                <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                                Building customer heatmap...
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Empty Overlay */}
-                    {!isLoading && clusters.length === 0 && !error && (
-                        <div className="absolute inset-0 z-[450] flex items-center justify-center bg-background/60 backdrop-blur-[1px] pointer-events-none">
-                            <div className="rounded-lg border bg-card p-6 text-center shadow-md max-w-sm">
-                                <div className="text-3xl mb-2">🚗</div>
-                                <p className="font-medium text-sm">No mappable ZIP codes found</p>
-                                <p className="text-xs text-muted-foreground mt-1">
-                                    Customers need a valid 5-digit US ZIP code to appear on the heatmap.
-                                </p>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Bottom-Left Heatmap & Car Density Legend */}
-                    <div className="absolute bottom-3 left-3 z-[400] rounded-lg border bg-card/95 backdrop-blur-md px-3 py-2 text-xs shadow-md">
-                        <div className="flex items-center justify-between gap-4 mb-1.5">
-                            <span className="font-semibold text-foreground flex items-center gap-1">
-                                🚗 Customer Density
-                            </span>
-                            {hasOutliers && focusedView === "core" && (
-                                <button
-                                    type="button"
-                                    onClick={fitAllClusters}
-                                    className="text-[11px] font-medium text-primary hover:underline"
-                                >
-                                    Show outliers →
-                                </button>
-                            )}
-                        </div>
-                        <div className="h-2 w-44 rounded-full bg-gradient-to-r from-emerald-500 via-blue-500 via-amber-500 to-red-600 mb-1" />
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
-                            <span>1–4</span>
-                            <span>5–19</span>
-                            <span>20–49</span>
-                            <span>50+ hot</span>
-                        </div>
-                    </div>
-                </Card>
-
-                {/* Right Side Inspector Panel */}
-                <Card
-                    className={
-                        isExpanded
-                            ? "flex flex-col max-h-[420px] overflow-hidden"
-                            : "flex flex-col h-[580px] lg:h-[680px] overflow-hidden"
-                    }
-                >
-                    {selectedCluster ? (
-                        <>
-                            <div className="border-b p-4 space-y-2.5 bg-muted/20">
-                                <button
-                                    type="button"
-                                    onClick={() => setSelectedZip(null)}
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-                                >
-                                    <ChevronLeft className="h-3.5 w-3.5" />
-                                    Back to all ZIPs ({clusters.length})
-                                </button>
-                                <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0">
-                                        <h3 className="text-base font-bold tracking-tight flex items-center gap-1.5">
-                                            <span>🚗</span>
-                                            <span>ZIP {selectedCluster.zip_code}</span>
-                                        </h3>
-                                        {selectedCluster.place && (
-                                            <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                                                {selectedCluster.place}
-                                            </p>
+                {/* Top-Left Focused Customer Journey Banner */}
+                {focusedCustomer && (() => {
+                    const c = focusedCustomer.customer
+                    const cl = focusedCustomer.cluster
+                    const statusText = c.status_label || (c.is_converted ? "Converted" : null)
+                    const newTabHref = c.latest_lead_id
+                        ? `/leads/${c.latest_lead_id}`
+                        : `/customers/${c.id}`
+                    return (
+                        <div className="absolute top-3 left-3 z-[450] max-w-[calc(100%-24px)] sm:max-w-lg rounded-xl border bg-card/95 backdrop-blur-md px-3.5 py-2.5 shadow-lg space-y-2">
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-semibold text-sm text-foreground truncate">
+                                            🚗 {getCustomerFullName(c)}
+                                        </span>
+                                        {statusText && (
+                                            <Badge
+                                                variant="secondary"
+                                                className="text-[10px] px-1.5 py-0 h-4.5 font-semibold"
+                                                style={
+                                                    c.status_color
+                                                        ? {
+                                                              backgroundColor: `${c.status_color}22`,
+                                                              color: c.status_color,
+                                                          }
+                                                        : c.is_converted
+                                                          ? {
+                                                                backgroundColor:
+                                                                    "rgba(16, 185, 129, 0.14)",
+                                                                color: "#059669",
+                                                            }
+                                                          : undefined
+                                                }
+                                            >
+                                                {statusText}
+                                            </Badge>
                                         )}
                                     </div>
-                                    <Badge
-                                        className="shrink-0 text-white border-0"
-                                        style={{
-                                            backgroundColor: getDensityStyle(
-                                                selectedCluster.customer_count
-                                            ).bg,
-                                        }}
-                                    >
-                                        {selectedCluster.customer_count} 🚗
-                                    </Badge>
+                                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                                        ZIP {cl.zip_code}
+                                        {cl.place ? ` · ${cl.place}` : ""}
+                                    </p>
                                 </div>
-                                <div className="flex items-center justify-between pt-1">
-                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                                        <DollarSign className="h-3.5 w-3.5" />
-                                        {Number(selectedCluster.total_lifetime_value || 0).toLocaleString()} total LTV
-                                    </span>
-                                    {onFilterByZip && (
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                    {c.latest_lead_id && (
                                         <Button
+                                            type="button"
                                             variant="outline"
                                             size="sm"
-                                            className="h-7 text-xs px-2.5"
-                                            onClick={() => onFilterByZip(selectedCluster.zip_code)}
+                                            className="h-7 px-2 text-xs gap-1"
+                                            onClick={() => setQuickViewLeadId(c.latest_lead_id!)}
                                         >
-                                            <Filter className="mr-1 h-3 w-3" />
-                                            View in table
+                                            <Eye className="h-3 w-3" />
+                                            Lead Info
                                         </Button>
                                     )}
-                                </div>
-                            </div>
-
-                            <div className="flex-1 overflow-y-auto divide-y">
-                                {selectedCluster.customers.map((customer) => {
-                                    const newTabHref = customer.latest_lead_id
-                                        ? `/leads/${customer.latest_lead_id}`
-                                        : `/customers/${customer.id}`
-                                    const statusText =
-                                        customer.status_label ||
-                                        (customer.is_converted ? "Converted" : null)
-                                    return (
-                                        <div
-                                            key={customer.id}
-                                            role="button"
-                                            tabIndex={0}
-                                            onClick={() => {
-                                                if (customer.latest_lead_id) {
-                                                    setQuickViewLeadId(customer.latest_lead_id)
-                                                } else {
-                                                    window.open(newTabHref, "_blank", "noopener,noreferrer")
-                                                }
-                                            }}
-                                            onKeyDown={(e) => {
-                                                if (e.key === "Enter" || e.key === " ") {
-                                                    e.preventDefault()
-                                                    if (customer.latest_lead_id) {
-                                                        setQuickViewLeadId(customer.latest_lead_id)
-                                                    } else {
-                                                        window.open(newTabHref, "_blank", "noopener,noreferrer")
-                                                    }
-                                                }
-                                            }}
-                                            className="flex items-start gap-3 p-3.5 hover:bg-muted/40 transition-colors cursor-pointer"
-                                        >
-                                            <UserAvatar
-                                                firstName={customer.first_name}
-                                                lastName={customer.last_name ?? undefined}
-                                                size="sm"
-                                            />
-                                            <div className="min-w-0 flex-1 space-y-1">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <p className="font-medium text-sm truncate">
-                                                        {getCustomerFullName(customer)}
-                                                    </p>
-                                                    <Link
-                                                        href={newTabHref}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        onClick={(e) => e.stopPropagation()}
-                                                        title="Open in new tab"
-                                                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
-                                                    >
-                                                        <ArrowUpRight className="h-3.5 w-3.5" />
-                                                    </Link>
-                                                </div>
-
-                                                {(statusText || customer.dealership_store_name) && (
-                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                        {statusText && (
-                                                            <Badge
-                                                                variant="secondary"
-                                                                className="text-[10px] px-1.5 py-0 h-4.5 font-semibold"
-                                                                style={
-                                                                    customer.status_color
-                                                                        ? {
-                                                                              backgroundColor: `${customer.status_color}22`,
-                                                                              color: customer.status_color,
-                                                                          }
-                                                                        : customer.is_converted
-                                                                          ? {
-                                                                                backgroundColor: "rgba(16, 185, 129, 0.14)",
-                                                                                color: "#059669",
-                                                                            }
-                                                                          : undefined
-                                                                }
-                                                            >
-                                                                {statusText}
-                                                            </Badge>
-                                                        )}
-                                                        {customer.dealership_store_name && (
-                                                            <Badge
-                                                                variant="outline"
-                                                                className={
-                                                                    customer.is_converted
-                                                                        ? "text-[10px] px-1.5 py-0 h-4.5 font-medium border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 truncate max-w-full"
-                                                                        : "text-[10px] px-1.5 py-0 h-4.5 font-medium text-muted-foreground truncate max-w-full"
-                                                                }
-                                                            >
-                                                                🏬{" "}
-                                                                {customer.is_converted ? "Sold at " : ""}
-                                                                {customer.dealership_store_name}
-                                                            </Badge>
-                                                        )}
-                                                    </div>
-                                                )}
-
-                                                {customer.phone && (
-                                                    <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
-                                                        <Phone className="h-3 w-3 shrink-0" />
-                                                        {customer.phone}
-                                                    </p>
-                                                )}
-                                                {customer.email && (
-                                                    <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
-                                                        <Mail className="h-3 w-3 shrink-0" />
-                                                        {customer.email}
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )
-                                })}
-                            </div>
-                        </>
-                    ) : (
-                        <>
-                            <div className="border-b p-3.5 space-y-2.5 bg-muted/20">
-                                <div className="flex items-center justify-between gap-2">
-                                    <h3 className="text-sm font-semibold flex items-center gap-1.5">
-                                        <Users className="h-4 w-4 text-primary" />
-                                        ZIP Hotspots
-                                    </h3>
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={cycleSort}
-                                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
-                                        title="Change sort order"
+                                    <Link
+                                        href={newTabHref}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Open in new tab"
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                                     >
-                                        <ArrowUpDown className="h-3 w-3 mr-1" />
-                                        {sortLabel}
+                                        <ArrowUpRight className="h-3.5 w-3.5" />
+                                    </Link>
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        className="h-7 px-2 text-xs gap-1"
+                                        onClick={() => {
+                                            setFocusedCustomer(null)
+                                            focusCoreArea()
+                                        }}
+                                    >
+                                        <X className="h-3 w-3" />
+                                        Show all
                                     </Button>
                                 </div>
-                                <div className="relative">
-                                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                                    <Input
-                                        value={zipSearch}
-                                        onChange={(e) => setZipSearch(e.target.value)}
-                                        placeholder="Search ZIP or city..."
-                                        className="h-8 pl-8 pr-7 text-xs bg-background"
-                                    />
-                                    {zipSearch && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setZipSearch("")}
-                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                                        >
-                                            <X className="h-3.5 w-3.5" />
-                                        </button>
-                                    )}
-                                </div>
                             </div>
 
-                            <div className="flex-1 overflow-y-auto divide-y">
-                                {isLoading ? (
-                                    <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                        Loading hotspots...
-                                    </div>
-                                ) : filteredSidebarClusters.length === 0 ? (
-                                    <div className="p-6 text-center text-xs text-muted-foreground">
-                                        {zipSearch
-                                            ? `No ZIP codes match "${zipSearch}".`
-                                            : "No ZIP hotspots to display."}
-                                    </div>
-                                ) : (
-                                    filteredSidebarClusters.map((cluster) => {
-                                        const { bg } = getDensityStyle(cluster.customer_count)
-                                        const pct = Math.max(
-                                            6,
-                                            Math.round((cluster.customer_count / maxClusterCount) * 100)
-                                        )
-                                        return (
-                                            <button
-                                                key={cluster.zip_code}
-                                                type="button"
-                                                onClick={() => handleSelectFromList(cluster)}
-                                                className="w-full text-left px-3.5 py-2.5 hover:bg-muted/40 transition-colors space-y-1.5"
-                                            >
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <div className="min-w-0 flex items-center gap-2">
-                                                        <span className="text-sm leading-none shrink-0">
-                                                            🚗
-                                                        </span>
-                                                        <div className="min-w-0">
-                                                            <p className="font-semibold text-sm tabular-nums leading-tight">
-                                                                {cluster.zip_code}
-                                                            </p>
-                                                            <p className="text-[11px] text-muted-foreground truncate">
-                                                                {cluster.place || "United States"}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    <div className="text-right shrink-0">
-                                                        <Badge
-                                                            variant="secondary"
-                                                            className="tabular-nums font-semibold text-xs"
-                                                        >
-                                                            {cluster.customer_count}
-                                                        </Badge>
-                                                        {Number(cluster.total_lifetime_value || 0) > 0 && (
-                                                            <p className="text-[10px] text-emerald-600 font-semibold mt-0.5 tabular-nums">
-                                                                ${Number(cluster.total_lifetime_value).toLocaleString()}
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                                                    <div
-                                                        className="h-full rounded-full transition-all"
-                                                        style={{
-                                                            width: `${pct}%`,
-                                                            backgroundColor: bg,
-                                                        }}
-                                                    />
-                                                </div>
-                                            </button>
-                                        )
-                                    })
-                                )}
-                            </div>
-                        </>
-                    )}
-                </Card>
-            </div>
+                            {(focusedStore || c.dealership_store_name) && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t text-xs">
+                                    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                                        <Route
+                                            className={
+                                                c.is_converted
+                                                    ? "h-3.5 w-3.5 text-emerald-600"
+                                                    : "h-3.5 w-3.5 text-indigo-600"
+                                            }
+                                        />
+                                        {c.is_converted ? "Sold at " : "Store: "}
+                                        <strong>
+                                            🏬 {focusedStore?.name || c.dealership_store_name}
+                                        </strong>
+                                    </span>
+                                    {focusedDistanceMiles !== null && (
+                                        <Badge
+                                            className={
+                                                c.is_converted
+                                                    ? "border-0 bg-emerald-600 text-white text-[11px] font-bold px-2 py-0.5 tabular-nums"
+                                                    : "border-0 bg-indigo-600 text-white text-[11px] font-bold px-2 py-0.5 tabular-nums"
+                                            }
+                                        >
+                                            📏 {formatMiles(focusedDistanceMiles)}{" "}
+                                            {c.is_converted ? "travelled" : "away"}
+                                        </Badge>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )
+                })()}
+
+                {/* Loading Overlay */}
+                {isLoading && (
+                    <div className="absolute inset-0 z-[500] flex items-center justify-center bg-background/70 backdrop-blur-[1px]">
+                        <div className="flex items-center gap-2 rounded-lg border bg-card px-4 py-2.5 text-sm shadow-md">
+                            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                            Building customer heatmap...
+                        </div>
+                    </div>
+                )}
+
+                {/* Empty Overlay */}
+                {!isLoading && clusters.length === 0 && !error && (
+                    <div className="absolute inset-0 z-[450] flex items-center justify-center bg-background/60 backdrop-blur-[1px] pointer-events-none">
+                        <div className="rounded-lg border bg-card p-6 text-center shadow-md max-w-sm">
+                            <div className="text-3xl mb-2">🚗</div>
+                            <p className="font-medium text-sm">No mappable ZIP codes found</p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                                Customers need a valid 5-digit US ZIP code to appear on the heatmap.
+                            </p>
+                        </div>
+                    </div>
+                )}
+
+                {/* Bottom-Left Heatmap & Car Density Legend */}
+                {!focusedCustomer && (
+                <div className="absolute bottom-3 left-3 z-[400] rounded-lg border bg-card/95 backdrop-blur-md px-3 py-2 text-xs shadow-md">
+                    <div className="flex items-center justify-between gap-4 mb-1.5">
+                        <span className="font-semibold text-foreground flex items-center gap-1">
+                            🚗 Customer Density
+                        </span>
+                        {hasOutliers && focusedView === "core" && (
+                            <button
+                                type="button"
+                                onClick={fitAllClusters}
+                                className="text-[11px] font-medium text-primary hover:underline"
+                            >
+                                Show outliers →
+                            </button>
+                        )}
+                    </div>
+                    <div className="h-2 w-44 rounded-full bg-gradient-to-r from-emerald-500 via-blue-500 via-amber-500 to-red-600 mb-1" />
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+                        <span>1–4</span>
+                        <span>5–19</span>
+                        <span>20–49</span>
+                        <span>50+ hot</span>
+                    </div>
+                </div>
+                )}
+            </Card>
 
             <LeadQuickViewModal
                 leadId={quickViewLeadId}

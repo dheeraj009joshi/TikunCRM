@@ -175,6 +175,7 @@ class CustomerMapItem(BaseModel):
     status_name: Optional[str] = None
     status_color: Optional[str] = None
     is_converted: bool = False
+    dealership_store_id: Optional[UUID] = None
     dealership_store_name: Optional[str] = None
 
     class Config:

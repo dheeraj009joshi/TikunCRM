@@ -83,6 +83,7 @@ export interface CustomerMapItem {
     status_name?: string | null;
     status_color?: string | null;
     is_converted?: boolean;
+    dealership_store_id?: string | null;
     dealership_store_name?: string | null;
 }
 

@@ -177,6 +177,7 @@ async def get_customers_map(
                 "status_name": stage_name or ("converted" if is_conv else None),
                 "status_color": ld.stage.color if ld.stage else None,
                 "is_converted": is_conv,
+                "dealership_store_id": store_obj.id if store_obj else None,
                 "dealership_store_name": store_obj.name if store_obj else None,
             }
 
@@ -206,6 +207,7 @@ async def get_customers_map(
                 item.status_name = info["status_name"]
                 item.status_color = info["status_color"]
                 item.is_converted = info["is_converted"]
+                item.dealership_store_id = info["dealership_store_id"]
                 item.dealership_store_name = info["dealership_store_name"]
             items.append(item)
         mapped_customers += len(items)
