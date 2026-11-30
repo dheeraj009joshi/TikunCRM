@@ -137,6 +137,49 @@ async def get_customers_map(
 
     coords_by_zip = await lookup_zips_batch(by_zip.keys())
 
+    # Bulk-load latest lead status & partner store for all mapped customers
+    mapped_customer_ids = [
+        c.id
+        for code, group in by_zip.items()
+        if coords_by_zip.get(code) is not None
+        for c in group
+    ]
+    lead_info_by_customer: dict[UUID, dict[str, Any]] = {}
+    if mapped_customer_ids:
+        from sqlalchemy.orm import selectinload
+
+        lead_rows = (
+            await db.execute(
+                select(Lead)
+                .where(Lead.customer_id.in_(mapped_customer_ids))
+                .options(
+                    selectinload(Lead.stage),
+                    selectinload(Lead.partner_store),
+                    selectinload(Lead.sold_partner_store),
+                )
+                .order_by(Lead.created_at.desc())
+            )
+        ).scalars().all()
+
+        for ld in lead_rows:
+            cid = ld.customer_id
+            stage_name = ld.stage.name if ld.stage else None
+            is_conv = (ld.outcome == "converted") or (stage_name == "converted")
+            existing = lead_info_by_customer.get(cid)
+            # Prefer a converted lead over non-converted; otherwise keep most recent
+            if existing is not None:
+                if existing["is_converted"] or not is_conv:
+                    continue
+            store_obj = (ld.sold_partner_store or ld.partner_store) if is_conv else ld.partner_store
+            lead_info_by_customer[cid] = {
+                "latest_lead_id": ld.id,
+                "status_label": (ld.stage.display_name or ld.stage.name) if ld.stage else ("Converted" if is_conv else None),
+                "status_name": stage_name or ("converted" if is_conv else None),
+                "status_color": ld.stage.color if ld.stage else None,
+                "is_converted": is_conv,
+                "dealership_store_name": store_obj.name if store_obj else None,
+            }
+
     clusters: list[CustomerZipCluster] = []
     mapped_customers = 0
 
@@ -153,7 +196,18 @@ async def get_customers_map(
                 place = ", ".join(p for p in (first_with_loc.city, first_with_loc.state) if p)
 
         total_ltv = sum((Decimal(c.lifetime_value or 0) for c in group), Decimal("0"))
-        items = [CustomerMapItem.model_validate(c) for c in group]
+        items = []
+        for c in group:
+            item = CustomerMapItem.model_validate(c)
+            info = lead_info_by_customer.get(c.id)
+            if info:
+                item.latest_lead_id = info["latest_lead_id"]
+                item.status_label = info["status_label"]
+                item.status_name = info["status_name"]
+                item.status_color = info["status_color"]
+                item.is_converted = info["is_converted"]
+                item.dealership_store_name = info["dealership_store_name"]
+            items.append(item)
         mapped_customers += len(items)
         clusters.append(
             CustomerZipCluster(

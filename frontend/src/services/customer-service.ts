@@ -78,6 +78,12 @@ export interface CustomerMapItem {
     postal_code?: string;
     company?: string;
     lifetime_value: number;
+    latest_lead_id?: string | null;
+    status_label?: string | null;
+    status_name?: string | null;
+    status_color?: string | null;
+    is_converted?: boolean;
+    dealership_store_name?: string | null;
 }
 
 export interface CustomerZipCluster {

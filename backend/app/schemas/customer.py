@@ -170,6 +170,12 @@ class CustomerMapItem(BaseModel):
     postal_code: Optional[str] = None
     company: Optional[str] = None
     lifetime_value: Decimal = Decimal("0")
+    latest_lead_id: Optional[UUID] = None
+    status_label: Optional[str] = None
+    status_name: Optional[str] = None
+    status_color: Optional[str] = None
+    is_converted: bool = False
+    dealership_store_name: Optional[str] = None
 
     class Config:
         from_attributes = True

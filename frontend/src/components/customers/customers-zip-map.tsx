@@ -39,6 +39,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { UserAvatar } from "@/components/ui/avatar"
+import { LeadQuickViewModal } from "@/components/sms/lead-quick-view-modal"
 import {
     CustomerMapResponse,
     CustomerZipCluster,
@@ -479,6 +480,7 @@ export function CustomersZipMap({
     const markersByZipRef = React.useRef<Map<string, { marker: L.Marker; cluster: CustomerZipCluster }>>(new Map())
 
     const [selectedZip, setSelectedZip] = React.useState<string | null>(null)
+    const [quickViewLeadId, setQuickViewLeadId] = React.useState<string | null>(null)
     const [layerMode, setLayerMode] = React.useState<LayerMode>("hybrid")
     const [visibleStoreIds, setVisibleStoreIds] = React.useState<Set<string> | null>(null)
     const [storesMenuOpen, setStoresMenuOpen] = React.useState(false)
@@ -1331,45 +1333,115 @@ export function CustomersZipMap({
                             </div>
 
                             <div className="flex-1 overflow-y-auto divide-y">
-                                {selectedCluster.customers.map((customer) => (
-                                    <Link
-                                        key={customer.id}
-                                        href={`/customers/${customer.id}`}
-                                        className="flex items-start gap-3 p-3.5 hover:bg-muted/40 transition-colors"
-                                    >
-                                        <UserAvatar
-                                            firstName={customer.first_name}
-                                            lastName={customer.last_name ?? undefined}
-                                            size="sm"
-                                        />
-                                        <div className="min-w-0 flex-1 space-y-0.5">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <p className="font-medium text-sm truncate">
-                                                    {getCustomerFullName(customer)}
-                                                </p>
-                                                <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                {selectedCluster.customers.map((customer) => {
+                                    const newTabHref = customer.latest_lead_id
+                                        ? `/leads/${customer.latest_lead_id}`
+                                        : `/customers/${customer.id}`
+                                    const statusText =
+                                        customer.status_label ||
+                                        (customer.is_converted ? "Converted" : null)
+                                    return (
+                                        <div
+                                            key={customer.id}
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={() => {
+                                                if (customer.latest_lead_id) {
+                                                    setQuickViewLeadId(customer.latest_lead_id)
+                                                } else {
+                                                    window.open(newTabHref, "_blank", "noopener,noreferrer")
+                                                }
+                                            }}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault()
+                                                    if (customer.latest_lead_id) {
+                                                        setQuickViewLeadId(customer.latest_lead_id)
+                                                    } else {
+                                                        window.open(newTabHref, "_blank", "noopener,noreferrer")
+                                                    }
+                                                }
+                                            }}
+                                            className="flex items-start gap-3 p-3.5 hover:bg-muted/40 transition-colors cursor-pointer"
+                                        >
+                                            <UserAvatar
+                                                firstName={customer.first_name}
+                                                lastName={customer.last_name ?? undefined}
+                                                size="sm"
+                                            />
+                                            <div className="min-w-0 flex-1 space-y-1">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <p className="font-medium text-sm truncate">
+                                                        {getCustomerFullName(customer)}
+                                                    </p>
+                                                    <Link
+                                                        href={newTabHref}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        title="Open in new tab"
+                                                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
+                                                    >
+                                                        <ArrowUpRight className="h-3.5 w-3.5" />
+                                                    </Link>
+                                                </div>
+
+                                                {(statusText || customer.dealership_store_name) && (
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {statusText && (
+                                                            <Badge
+                                                                variant="secondary"
+                                                                className="text-[10px] px-1.5 py-0 h-4.5 font-semibold"
+                                                                style={
+                                                                    customer.status_color
+                                                                        ? {
+                                                                              backgroundColor: `${customer.status_color}22`,
+                                                                              color: customer.status_color,
+                                                                          }
+                                                                        : customer.is_converted
+                                                                          ? {
+                                                                                backgroundColor: "rgba(16, 185, 129, 0.14)",
+                                                                                color: "#059669",
+                                                                            }
+                                                                          : undefined
+                                                                }
+                                                            >
+                                                                {statusText}
+                                                            </Badge>
+                                                        )}
+                                                        {customer.dealership_store_name && (
+                                                            <Badge
+                                                                variant="outline"
+                                                                className={
+                                                                    customer.is_converted
+                                                                        ? "text-[10px] px-1.5 py-0 h-4.5 font-medium border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 truncate max-w-full"
+                                                                        : "text-[10px] px-1.5 py-0 h-4.5 font-medium text-muted-foreground truncate max-w-full"
+                                                                }
+                                                            >
+                                                                🏬{" "}
+                                                                {customer.is_converted ? "Sold at " : ""}
+                                                                {customer.dealership_store_name}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {customer.phone && (
+                                                    <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
+                                                        <Phone className="h-3 w-3 shrink-0" />
+                                                        {customer.phone}
+                                                    </p>
+                                                )}
+                                                {customer.email && (
+                                                    <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
+                                                        <Mail className="h-3 w-3 shrink-0" />
+                                                        {customer.email}
+                                                    </p>
+                                                )}
                                             </div>
-                                            {customer.phone && (
-                                                <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
-                                                    <Phone className="h-3 w-3 shrink-0" />
-                                                    {customer.phone}
-                                                </p>
-                                            )}
-                                            {customer.email && (
-                                                <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
-                                                    <Mail className="h-3 w-3 shrink-0" />
-                                                    {customer.email}
-                                                </p>
-                                            )}
-                                            {Number(customer.lifetime_value || 0) > 0 && (
-                                                <p className="text-xs font-medium text-emerald-600 flex items-center gap-0.5 pt-0.5">
-                                                    <DollarSign className="h-3 w-3" />
-                                                    {Number(customer.lifetime_value).toLocaleString()}
-                                                </p>
-                                            )}
                                         </div>
-                                    </Link>
-                                ))}
+                                    )
+                                })}
                             </div>
                         </>
                     ) : (
@@ -1483,6 +1555,14 @@ export function CustomersZipMap({
                     )}
                 </Card>
             </div>
+
+            <LeadQuickViewModal
+                leadId={quickViewLeadId}
+                open={Boolean(quickViewLeadId)}
+                onOpenChange={(open) => {
+                    if (!open) setQuickViewLeadId(null)
+                }}
+            />
         </div>
     )
 }
