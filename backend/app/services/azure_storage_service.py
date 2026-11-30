@@ -586,7 +586,7 @@ class AzureStorageService:
 
     def get_timeline_image_url(self, blob_path: str, expiry_hours: int = 24) -> str:
         """Generate a signed read-only SAS URL for an activity timeline photo."""
-        return self.get_stip_secure_url(blob_path, expiry_hours=expiry_hours)
+        return self.get_stip_document_secure_url(blob_path, expiry_hours=expiry_hours)
 
 
 # Singleton instance
