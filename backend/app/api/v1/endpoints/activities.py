@@ -14,6 +14,7 @@ from app.core.access_scope import get_accessible_dealership_ids, user_can_access
 from app.db.database import get_db
 from app.models.activity import Activity, ActivityType
 from app.models.lead import Lead
+from app.models.showroom_visit import ShowroomVisit
 from app.models.user import User
 from app.schemas.activity import ActivityListResponse, ActivityWithUser
 
@@ -109,9 +110,65 @@ async def list_activities(
                 "dealership_id": user.dealership_id
             }
     
+    # Batch-fetch ShowroomVisit notes for historical showroom check-in/check-out activities
+    # whose meta_data did not store `notes` at the time they were logged.
+    showroom_visit_ids: List[UUID] = []
+    for activity in activities:
+        meta = activity.meta_data
+        if (
+            activity.type == ActivityType.STATUS_CHANGED
+            and isinstance(meta, dict)
+            and meta.get("action") in ("showroom_check_out", "showroom_check_in")
+            and not (isinstance(meta.get("notes"), str) and meta["notes"].strip())
+            and meta.get("visit_id")
+        ):
+            try:
+                showroom_visit_ids.append(UUID(str(meta["visit_id"])))
+            except (ValueError, TypeError):
+                pass
+
+    visits_by_id: dict[str, ShowroomVisit] = {}
+    if showroom_visit_ids:
+        visits_result = await db.execute(
+            select(ShowroomVisit).where(ShowroomVisit.id.in_(list(set(showroom_visit_ids))))
+        )
+        for v in visits_result.scalars().all():
+            visits_by_id[str(v.id)] = v
+
     # Build response with user lookup
+    from app.services.azure_storage_service import azure_storage_service
     items: List[dict] = []
     for activity in activities:
+        meta = activity.meta_data
+        if (
+            activity.type == ActivityType.STATUS_CHANGED
+            and isinstance(meta, dict)
+            and meta.get("action") in ("showroom_check_out", "showroom_check_in")
+            and not (isinstance(meta.get("notes"), str) and meta["notes"].strip())
+            and meta.get("visit_id")
+        ):
+            visit = visits_by_id.get(str(meta["visit_id"]))
+            if visit and visit.notes:
+                raw_notes = visit.notes
+                if meta.get("action") == "showroom_check_out":
+                    if "Checkout:" in raw_notes:
+                        extracted = raw_notes.rsplit("Checkout:", 1)[1].strip()
+                    else:
+                        extracted = ""
+                else:
+                    extracted = raw_notes.split("Checkout:", 1)[0].strip()
+                if extracted:
+                    meta = {**meta, "notes": extracted}
+        if isinstance(meta, dict) and isinstance(meta.get("attachments"), list) and meta["attachments"]:
+            signed_attachments = []
+            for att in meta["attachments"]:
+                if isinstance(att, dict) and att.get("blob_path"):
+                    signed = dict(att)
+                    signed["url"] = azure_storage_service.get_timeline_image_url(str(att["blob_path"]), expiry_hours=24)
+                    signed_attachments.append(signed)
+                elif isinstance(att, dict):
+                    signed_attachments.append(att)
+            meta = {**meta, "attachments": signed_attachments}
         activity_data = {
             "id": activity.id,
             "type": activity.type,
@@ -120,7 +177,7 @@ async def list_activities(
             "lead_id": activity.lead_id,
             "dealership_id": activity.dealership_id,
             "parent_id": activity.parent_id,
-            "meta_data": activity.meta_data,
+            "meta_data": meta,
             "created_at": activity.created_at,
             "user": users_by_id.get(activity.user_id) if activity.user_id else None
         }

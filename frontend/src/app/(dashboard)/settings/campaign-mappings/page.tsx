@@ -277,9 +277,22 @@ export default function CampaignMappingsPage() {
         )
     }
 
-    // Group mappings by sync source
+    // Filter & group active mappings by sync source
     const activeMappings = mappings.filter((mapping) => mapping.is_active)
-    const groupedMappings = activeMappings.reduce((acc, mapping) => {
+    const normalizedSearch = searchQuery.trim().toLowerCase()
+    const filteredMappings = activeMappings.filter((mapping) => {
+        const lang = mapping.language === "en" ? "en" : "es"
+        if (languageFilter !== "all" && lang !== languageFilter) return false
+        if (!normalizedSearch) return true
+        return (
+            mapping.display_name.toLowerCase().includes(normalizedSearch) ||
+            mapping.match_pattern.toLowerCase().includes(normalizedSearch) ||
+            (mapping.targeting_message || "").toLowerCase().includes(normalizedSearch) ||
+            (mapping.sync_source_name || "").toLowerCase().includes(normalizedSearch)
+        )
+    })
+
+    const groupedMappings = filteredMappings.reduce((acc, mapping) => {
         const sourceId = mapping.sync_source_id
         const sourceName = mapping.sync_source_name || "Unknown Source"
 
@@ -293,15 +306,66 @@ export default function CampaignMappingsPage() {
         return acc
     }, {} as Record<string, { name: string; mappings: DealershipCampaignMappingResponse[] }>)
 
+    const spanishCount = activeMappings.filter((m) => m.language !== "en").length
+    const englishCount = activeMappings.filter((m) => m.language === "en").length
+
     return (
-        <div className="space-y-6 max-w-3xl">
-            <div>
-                <h1 className="text-2xl font-bold tracking-tight">Campaign mappings</h1>
-                <p className="text-muted-foreground">
-                    Edit the display name and targeting message for each sheet campaign.
-                    Both appear on lead detail. Assign WhatsApp templates with the green icon.
-                </p>
+        <div className="space-y-6 max-w-6xl">
+            {/* Header */}
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                    <h1 className="text-2xl font-bold tracking-tight">Campaign Mappings</h1>
+                    <p className="text-sm text-muted-foreground mt-1">
+                        Manage campaign display names, ad descriptions, auto-SMS onboarding language, and WhatsApp templates.
+                    </p>
+                </div>
+                {isSuperAdmin && (
+                    <Button variant="outline" size="sm" asChild>
+                        <Link href="/settings/sync-sources">Manage Sync Sources</Link>
+                    </Button>
+                )}
             </div>
+
+            {/* Search & Language Filter Toolbar */}
+            {activeMappings.length > 0 && (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="relative flex-1 max-w-md">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search by campaign name, pattern, or sheet..."
+                            className="pl-9"
+                        />
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={languageFilter === "all" ? "default" : "outline"}
+                            onClick={() => setLanguageFilter("all")}
+                        >
+                            All ({activeMappings.length})
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={languageFilter === "es" ? "default" : "outline"}
+                            onClick={() => setLanguageFilter("es")}
+                        >
+                            Spanish ({spanishCount})
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={languageFilter === "en" ? "default" : "outline"}
+                            onClick={() => setLanguageFilter("en")}
+                        >
+                            English ({englishCount})
+                        </Button>
+                    </div>
+                </div>
+            )}
 
             {activeMappings.length === 0 ? (
                 <Card>
@@ -320,247 +384,247 @@ export default function CampaignMappingsPage() {
                         </div>
                     </CardContent>
                 </Card>
+            ) : filteredMappings.length === 0 ? (
+                <Card>
+                    <CardContent className="py-10 text-center text-sm text-muted-foreground">
+                        No campaigns match your search or language filter.
+                    </CardContent>
+                </Card>
             ) : (
                 <div className="space-y-6">
                     {Object.entries(groupedMappings).map(([sourceId, group]) => (
-                        <Card key={sourceId}>
-                            <CardHeader className="pb-3">
-                                <CardTitle className="text-base flex items-center gap-2">
-                                    <Building2 className="h-4 w-4 text-muted-foreground" />
-                                    {group.name}
-                                </CardTitle>
-                                <CardDescription>
-                                    {group.mappings.length} campaign{group.mappings.length !== 1 ? "s" : ""}
-                                </CardDescription>
+                        <Card key={sourceId} className="overflow-hidden">
+                            <CardHeader className="pb-3 bg-muted/25 border-b">
+                                <div className="flex items-center justify-between gap-2">
+                                    <CardTitle className="text-base flex items-center gap-2">
+                                        <Building2 className="h-4 w-4 text-primary" />
+                                        {group.name}
+                                    </CardTitle>
+                                    <Badge variant="secondary" className="text-xs font-normal">
+                                        {group.mappings.length} campaign{group.mappings.length !== 1 ? "s" : ""}
+                                    </Badge>
+                                </div>
                             </CardHeader>
-                            <CardContent className="pt-0">
-                                <div className="space-y-3">
-                                    {group.mappings.map((mapping) => (
+                            <CardContent className="p-0 divide-y divide-border">
+                                {group.mappings.map((mapping) => {
+                                    const isEnglish = mapping.language === "en"
+                                    const versions = mapping.versions ?? []
+                                    const pastVersionCount = versions.filter((v) => !v.is_current).length
+                                    const historyOpen = Boolean(expandedHistoryIds[mapping.id])
+
+                                    return (
                                         <div
                                             key={mapping.id}
-                                            className="flex items-start justify-between gap-3 p-3 bg-muted/30 rounded-lg"
+                                            className="p-4 sm:p-5 hover:bg-muted/15 transition-colors"
                                         >
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex items-center gap-2 mb-1 flex-wrap">
-                                                    <span className="text-xs text-muted-foreground">
-                                                        Campaign:
-                                                    </span>
-                                                    <span className="text-sm font-medium">
-                                                        {mapping.match_pattern}
-                                                    </span>
-                                                    <Badge variant="secondary" className="text-[10px]">
-                                                        {mapping.match_type}
-                                                    </Badge>
-                                                </div>
-
-                                                <div className="mt-1">
-                                                    <span className="text-xs text-muted-foreground">Display: </span>
-                                                    <span className="text-sm font-medium">{mapping.display_name}</span>
-                                                </div>
-
-                                                <div className="mt-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-2">
-                                                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-0.5">
-                                                        Targeting message
-                                                    </p>
-                                                    {mapping.targeting_message?.trim() ? (
-                                                        <p className="text-sm whitespace-pre-wrap">
-                                                            {mapping.targeting_message.trim()}
-                                                        </p>
-                                                    ) : (
-                                                        <p className="text-sm text-muted-foreground italic">
-                                                            No targeting message set — click edit to add one
-                                                        </p>
-                                                    )}
-                                                </div>
-
-                                                {(mapping.versions?.length ?? 0) > 0 && (
-                                                    <div className="mt-3">
-                                                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                                                            Version history
-                                                        </p>
-                                                        <ol className="space-y-0">
-                                                            {mapping.versions!.map((version, index) => {
-                                                                const isLast = index === mapping.versions!.length - 1
-                                                                return (
-                                                                    <li key={version.id} className="relative flex gap-3 pb-3 last:pb-0">
-                                                                        {!isLast && (
-                                                                            <span className="absolute left-[5px] top-3 bottom-0 w-px bg-border" />
-                                                                        )}
-                                                                        <span
-                                                                            className={`relative z-10 mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-background ${
-                                                                                version.is_current ? "bg-primary" : "bg-muted-foreground/35"
-                                                                            }`}
-                                                                        />
-                                                                        <div className="min-w-0 flex-1">
-                                                                            <div className="flex items-center justify-between gap-2">
-                                                                                <div className="flex min-w-0 items-center gap-2">
-                                                                                    <span className="truncate text-sm font-medium">
-                                                                                        {version.display_name}
-                                                                                    </span>
-                                                                                    {version.is_current && (
-                                                                                        <Badge className="text-[10px] px-1.5 py-0">
-                                                                                            Current
-                                                                                        </Badge>
-                                                                                    )}
-                                                                                </div>
-                                                                                {!version.is_current && (
-                                                                                    <Button
-                                                                                        type="button"
-                                                                                        size="sm"
-                                                                                        variant="ghost"
-                                                                                        className="h-7 px-2 text-xs shrink-0"
-                                                                                        disabled={applyingMappingId === mapping.id}
-                                                                                        onClick={() => applyVersion(mapping, version.id)}
-                                                                                    >
-                                                                                        {applyingMappingId === mapping.id &&
-                                                                                        selectedVersionByMapping[mapping.id] === version.id ? (
-                                                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                                                        ) : (
-                                                                                            "Apply"
-                                                                                        )}
-                                                                                    </Button>
-                                                                                )}
-                                                                            </div>
-                                                                            <p className="text-[11px] text-muted-foreground">
-                                                                                {new Date(version.created_at).toLocaleDateString(undefined, {
-                                                                                    month: "short",
-                                                                                    day: "numeric",
-                                                                                    year: "numeric",
-                                                                                })}
-                                                                                {version.is_current ? " · new leads" : " · past leads"}
-                                                                            </p>
-                                                                            {version.targeting_message?.trim() && (
-                                                                                <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2 whitespace-pre-wrap">
-                                                                                    {version.targeting_message.trim()}
-                                                                                </p>
-                                                                            )}
-                                                                        </div>
-                                                                    </li>
-                                                                )
-                                                            })}
-                                                        </ol>
-                                                    </div>
-                                                )}
-
-                                                <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
-                                                    <span>
-                                                        {mapping.leads_matched} leads matched
-                                                    </span>
-                                                    <Badge variant="outline" className="text-[10px] font-medium">
-                                                        {mapping.language === "en" ? "English (EN)" : "Spanish (ES)"}
-                                                    </Badge>
-                                                    {!mapping.is_active && (
-                                                        <Badge variant="secondary" className="text-[10px]">
-                                                            Inactive
+                                            {/* Row 1: Display Name + Key Badges + Labeled Actions */}
+                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                                <div className="min-w-0 flex-1 space-y-1">
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <h3 className="text-base font-semibold leading-snug text-foreground">
+                                                            {mapping.display_name}
+                                                        </h3>
+                                                        <Badge
+                                                            variant="outline"
+                                                            className={
+                                                                isEnglish
+                                                                    ? "text-[11px] font-medium bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+                                                                    : "text-[11px] font-medium bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                                                            }
+                                                        >
+                                                            <Globe className="h-3 w-3 mr-1" />
+                                                            {isEnglish ? "English" : "Spanish"}
                                                         </Badge>
-                                                    )}
+                                                        <Badge variant="secondary" className="text-[11px] font-normal">
+                                                            <Users className="h-3 w-3 mr-1" />
+                                                            {mapping.leads_matched} {mapping.leads_matched === 1 ? "lead" : "leads"}
+                                                        </Badge>
+                                                    </div>
+
+                                                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
+                                                        <span>Matches sheet campaign</span>
+                                                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                                                            {mapping.match_pattern}
+                                                        </code>
+                                                        <span>({mapping.match_type.replace("_", " ")})</span>
+                                                    </div>
                                                 </div>
 
-                                                {/* WhatsApp Template Info */}
-                                                <div className="flex items-center gap-2 mt-2 pt-2 border-t border-border/50">
-                                                    <MessageSquare className="h-3.5 w-3.5 text-green-600" />
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-8"
+                                                        onClick={() => openEditDialog(mapping)}
+                                                    >
+                                                        <Pencil className="h-3.5 w-3.5 mr-1.5" />
+                                                        Edit
+                                                    </Button>
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-8"
+                                                        onClick={() => openWhatsAppDialog(mapping)}
+                                                    >
+                                                        <MessageSquare className="h-3.5 w-3.5 mr-1.5 text-green-600" />
+                                                        WhatsApp
+                                                    </Button>
+                                                </div>
+                                            </div>
+
+                                            {/* Row 2: Ad / Targeting Description (single clean block, never duplicated) */}
+                                            <div className="mt-3 rounded-md bg-muted/40 border border-border/60 px-3 py-2.5">
+                                                {mapping.targeting_message?.trim() ? (
+                                                    <p className="text-sm text-foreground whitespace-pre-wrap leading-relaxed">
+                                                        {mapping.targeting_message.trim()}
+                                                    </p>
+                                                ) : (
+                                                    <p className="text-xs text-muted-foreground italic">
+                                                        No ad description added yet — click Edit to describe this campaign for your team.
+                                                    </p>
+                                                )}
+                                            </div>
+
+                                            {/* Row 3: Compact Footer — WhatsApp Status + Collapsible History */}
+                                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                                                <div className="flex items-center gap-2">
+                                                    <MessageSquare className="h-3.5 w-3.5 text-green-600 shrink-0" />
                                                     {mapping.whatsapp_template ? (
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="text-xs">
-                                                                Template: <span className="font-medium">{mapping.whatsapp_template.name}</span>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span>
+                                                                WhatsApp:{" "}
+                                                                <span className="font-medium text-foreground">
+                                                                    {mapping.whatsapp_template.name}
+                                                                </span>
                                                             </span>
                                                             {Boolean(mapping.whatsapp_auto_send) && (
-                                                                <Badge variant="outline" className="text-[10px] bg-green-50 text-green-700 border-green-200">
+                                                                <Badge
+                                                                    variant="outline"
+                                                                    className="text-[10px] bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800"
+                                                                >
                                                                     <Zap className="h-2.5 w-2.5 mr-0.5" />
                                                                     Auto-send
                                                                 </Badge>
                                                             )}
                                                         </div>
                                                     ) : (
-                                                        <span className="text-xs text-muted-foreground">
-                                                            No WhatsApp template assigned
-                                                        </span>
+                                                        <span>WhatsApp: Not configured</span>
                                                     )}
                                                 </div>
+
+                                                {pastVersionCount > 0 && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                                        onClick={() => toggleHistory(mapping.id)}
+                                                    >
+                                                        <History className="h-3.5 w-3.5 mr-1.5" />
+                                                        Past versions ({pastVersionCount})
+                                                        {historyOpen ? (
+                                                            <ChevronUp className="h-3.5 w-3.5 ml-1" />
+                                                        ) : (
+                                                            <ChevronDown className="h-3.5 w-3.5 ml-1" />
+                                                        )}
+                                                    </Button>
+                                                )}
                                             </div>
 
-                                            <div className="flex flex-col gap-1 shrink-0">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="h-8 w-8"
-                                                    onClick={() => openEditDialog(mapping)}
-                                                    title="Edit display name & targeting message"
-                                                >
-                                                    <Pencil className="h-3.5 w-3.5" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="h-8 w-8"
-                                                    onClick={() => openWhatsAppDialog(mapping)}
-                                                    title="Configure WhatsApp"
-                                                >
-                                                    <MessageSquare className="h-3.5 w-3.5 text-green-600" />
-                                                </Button>
-                                            </div>
+                                            {/* Expandable Version History */}
+                                            {historyOpen && versions.length > 0 && (
+                                                <div className="mt-3 pt-3 border-t border-border/60">
+                                                    <p className="text-[11px] font-medium text-muted-foreground mb-2.5">
+                                                        Version history — edits apply to new leads automatically. Click &ldquo;Apply to past leads&rdquo; to retroactively relabel existing leads.
+                                                    </p>
+                                                    <ol className="space-y-2">
+                                                        {versions.map((version) => (
+                                                            <li
+                                                                key={version.id}
+                                                                className="flex items-start justify-between gap-3 rounded-md border border-border/50 bg-background px-3 py-2"
+                                                            >
+                                                                <div className="min-w-0 flex-1">
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        <span className="text-sm font-medium">
+                                                                            {version.display_name}
+                                                                        </span>
+                                                                        {version.is_current && (
+                                                                            <Badge className="text-[10px] px-1.5 py-0">
+                                                                                Current
+                                                                            </Badge>
+                                                                        )}
+                                                                        <span className="text-[11px] text-muted-foreground">
+                                                                            {new Date(version.created_at).toLocaleDateString(undefined, {
+                                                                                month: "short",
+                                                                                day: "numeric",
+                                                                                year: "numeric",
+                                                                            })}
+                                                                        </span>
+                                                                    </div>
+                                                                    {version.targeting_message?.trim() && (
+                                                                        <p className="mt-1 text-xs text-muted-foreground line-clamp-2 whitespace-pre-wrap">
+                                                                            {version.targeting_message.trim()}
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                                {!version.is_current && (
+                                                                    <Button
+                                                                        type="button"
+                                                                        size="sm"
+                                                                        variant="outline"
+                                                                        className="h-7 px-2.5 text-xs shrink-0"
+                                                                        disabled={applyingMappingId === mapping.id}
+                                                                        onClick={() => applyVersion(mapping, version.id)}
+                                                                    >
+                                                                        {applyingMappingId === mapping.id &&
+                                                                        selectedVersionByMapping[mapping.id] === version.id ? (
+                                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                        ) : (
+                                                                            "Apply to past leads"
+                                                                        )}
+                                                                    </Button>
+                                                                )}
+                                                            </li>
+                                                        ))}
+                                                    </ol>
+                                                </div>
+                                            )}
                                         </div>
-                                    ))}
-                                </div>
+                                    )
+                                })}
                             </CardContent>
                         </Card>
                     ))}
                 </div>
             )}
 
-            <Card className="bg-muted/30">
-                <CardContent className="py-4">
-                    <p className="text-sm text-muted-foreground">
-                        <strong>Note:</strong> Only active campaigns are listed. Saving a name updates leads that arrive after you save. Open edit to apply an older name to past leads.
-                        {isSuperAdmin && (
-                            <span className="block mt-1">
-                                As a Super Admin, you can also manage mappings in{" "}
-                                <a href="/settings/sync-sources" className="text-primary underline">
-                                    Sync Sources
-                                </a>.
-                            </span>
-                        )}
-                    </p>
-                </CardContent>
-            </Card>
-
-            {/* Edit display name + targeting message */}
+            {/* Edit display name + targeting message + language */}
             <Dialog open={editDialogOpen} onOpenChange={(open) => !open && closeEditDialog()}>
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>Edit campaign mapping</DialogTitle>
+                        <DialogTitle>Edit Campaign</DialogTitle>
                         <DialogDescription>
-                            Pattern: <code className="text-xs">{editingMapping?.match_pattern}</code>
+                            Sheet pattern:{" "}
+                            <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
+                                {editingMapping?.match_pattern}
+                            </code>
                         </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4 py-2">
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <Label htmlFor="display-name">Display name</Label>
                             <Input
                                 id="display-name"
                                 value={editDisplayName}
                                 onChange={(e) => setEditDisplayName(e.target.value)}
-                                placeholder="e.g. Spanish Broad Targeting"
+                                placeholder="e.g. Ford Down Payment (Spanish)"
                             />
                             <p className="text-xs text-muted-foreground">
-                                Saved for leads that arrive after this. Past leads keep their previous name.
+                                Shown on leads and reports for new leads arriving after you save.
                             </p>
                         </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="targeting-message">Targeting message</Label>
-                            <Textarea
-                                id="targeting-message"
-                                value={editTargetingMessage}
-                                onChange={(e) => setEditTargetingMessage(e.target.value)}
-                                placeholder="Audience notes, offer, language, vehicle focus…"
-                                rows={4}
-                                className="resize-y"
-                            />
-                            <p className="text-xs text-muted-foreground">
-                                New leads use this. Past leads stay on the previous name until you apply one below.
-                            </p>
-                        </div>
-                        <div className="space-y-2">
+
+                        <div className="space-y-1.5">
                             <Label htmlFor="campaign-language">Lead language (Auto-SMS onboarding)</Label>
                             <Select
                                 value={editLanguage}
@@ -575,8 +639,20 @@ export default function CampaignMappingsPage() {
                                 </SelectContent>
                             </Select>
                             <p className="text-xs text-muted-foreground">
-                                New leads from this campaign will inherit this language and receive their onboarding text in it.
+                                New leads from this campaign inherit this language and receive their automatic welcome SMS in it.
                             </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="targeting-message">Ad / targeting description</Label>
+                            <Textarea
+                                id="targeting-message"
+                                value={editTargetingMessage}
+                                onChange={(e) => setEditTargetingMessage(e.target.value)}
+                                placeholder="Describe the ad copy, offer, or audience so your team has context on lead details…"
+                                rows={4}
+                                className="resize-y"
+                            />
                         </div>
                         {(() => {
                             const pastVersions = (editingMapping?.versions ?? []).filter((version) => !version.is_current)

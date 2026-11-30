@@ -41,6 +41,7 @@ import { useAuthStore, UserRole } from "@/stores/auth-store"
 import { useRole, getRoleDisplayName } from "@/hooks/use-role"
 import { subscribeShellBadges } from "@/lib/shell-badges"
 import { useSidebarOptional } from "@/contexts/sidebar-context"
+import { useAiCopilotOptional } from "@/contexts/ai-copilot-context"
 import { UserAvatar } from "@/components/ui/avatar"
 import { Badge, getRoleVariant } from "@/components/ui/badge"
 import { GlobalSearchModal } from "@/components/search/global-search-modal"
@@ -234,6 +235,7 @@ export function Sidebar() {
     const { user, logout } = useAuthStore()
     const { role, isSuperAdmin, isDealershipAdmin, isSalesperson } = useRole()
     const sidebarContext = useSidebarOptional()
+    const copilot = useAiCopilotOptional()
     const mobileOpen = sidebarContext?.mobileOpen ?? false
     // Mobile drawer always shows the expanded sidebar
     const collapsed = (sidebarContext?.collapsed ?? false) && !mobileOpen
@@ -577,6 +579,17 @@ export function Sidebar() {
                                         {role ? getRoleDisplayName(role) : "Unknown"}
                                     </Badge>
                                 </div>
+                                {copilot && (
+                                    <button
+                                        type="button"
+                                        onClick={() => copilot.toggle()}
+                                        className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition hover:scale-105"
+                                        aria-label="Open Tikun Copilot"
+                                        title="Tikun Copilot (⌘⇧J)"
+                                    >
+                                        <Sparkles className="h-4 w-4" />
+                                    </button>
+                                )}
                                 <button
                                     onClick={handleLogout}
                                     className="ml-1 shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
@@ -587,13 +600,26 @@ export function Sidebar() {
                             </>
                         )}
                         {collapsed && (
-                            <button
-                                onClick={handleLogout}
-                                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                                title="Logout"
-                            >
-                                <LogOut className="h-4 w-4" />
-                            </button>
+                            <>
+                                {copilot && (
+                                    <button
+                                        type="button"
+                                        onClick={() => copilot.toggle()}
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition hover:scale-105"
+                                        aria-label="Open Tikun Copilot"
+                                        title="Tikun Copilot (⌘⇧J)"
+                                    >
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
+                                <button
+                                    onClick={handleLogout}
+                                    className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                                    title="Logout"
+                                >
+                                    <LogOut className="h-4 w-4" />
+                                </button>
+                            </>
                         )}
                     </div>
                 </div>

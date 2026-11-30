@@ -1160,18 +1160,6 @@ export function AiCopilotPanel() {
 
   return (
     <>
-      {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="fixed bottom-20 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border bg-primary text-primary-foreground shadow-lg transition hover:scale-105 md:bottom-6 md:right-6"
-          aria-label="Open Tikun Copilot"
-          title="Tikun Copilot (⌘⇧J)"
-        >
-          <Sparkles className="h-5 w-5" />
-        </button>
-      )}
-
       <div
         className={cn(
           "fixed inset-0 z-40 bg-black/30 transition-opacity",

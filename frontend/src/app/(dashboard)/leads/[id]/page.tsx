@@ -47,7 +47,8 @@ import {
     History,
     Check,
     Star,
-    QrCode
+    QrCode,
+    ImagePlus
 } from "lucide-react"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -584,7 +585,18 @@ export default function LeadDetailsPage() {
     const [replyMentionedUserIds, setReplyMentionedUserIds] = React.useState<string[]>([])
     const [stageMentionedUserIds, setStageMentionedUserIds] = React.useState<string[]>([])
     // Ref for pending SKATE confirmation data
-    const pendingNoteSkateRef = React.useRef<{ content: string; userIds?: string[] } | null>(null)
+    const pendingNoteSkateRef = React.useRef<{
+        content: string
+        userIds?: string[]
+        attachments?: Array<{ blob_path: string; file_name: string; content_type: string; size?: number; url?: string }>
+    } | null>(null)
+    const [pendingNoteImages, setPendingNoteImages] = React.useState<
+        Array<{ blob_path: string; file_name: string; content_type: string; size?: number; url?: string }>
+    >([])
+    const [isUploadingNoteImages, setIsUploadingNoteImages] = React.useState(false)
+    const [isDraggingNoteFiles, setIsDraggingNoteFiles] = React.useState(false)
+    const noteFileInputRef = React.useRef<HTMLInputElement | null>(null)
+    const [timelineLightboxImage, setTimelineLightboxImage] = React.useState<{ url: string; fileName: string } | null>(null)
     // Which note threads have replies expanded (click to load replies)
     const [expandedReplies, setExpandedReplies] = React.useState<Set<string>>(new Set())
     // Call recording playback in timeline (activity id -> url for AudioPlayer)
@@ -1183,6 +1195,11 @@ export default function LeadDetailsPage() {
                 if (a.type === "note_added") {
                     const content = getNoteContent(a)
                     if (content) readme += `  ${content}\n`
+                } else if (a.type === "status_changed" && a.meta_data?.notes && String(a.meta_data.notes).trim()) {
+                    const statusNote = String(a.meta_data.notes).trim()
+                    if (!String(a.description || "").includes(statusNote)) {
+                        readme += `  Notes: ${statusNote}\n`
+                    }
                 }
                 readme += `\n`
             })
@@ -2028,20 +2045,54 @@ export default function LeadDetailsPage() {
         }
     }
 
+    const handleNoteImageFiles = async (files: FileList | File[]) => {
+        if (!lead) return
+        const fileArr = Array.from(files).filter((f) => f.type.startsWith("image/"))
+        if (fileArr.length === 0) {
+            toast({
+                title: "Unsupported file",
+                description: "Please drop or select image files (JPG, PNG, WEBP, GIF, HEIC).",
+                variant: "destructive",
+            })
+            return
+        }
+        setIsUploadingNoteImages(true)
+        try {
+            const uploaded: Array<{ blob_path: string; file_name: string; content_type: string; size?: number; url?: string }> = []
+            for (const file of fileArr) {
+                const res = await LeadService.uploadNoteImage(String(lead.id), file)
+                uploaded.push(res)
+            }
+            setPendingNoteImages((prev) => [...prev, ...uploaded])
+        } catch (err: any) {
+            const detail = err?.response?.data?.detail
+            toast({
+                title: "Image upload failed",
+                description: typeof detail === "string" ? detail : "Could not upload image. Max size is 10 MB.",
+                variant: "destructive",
+            })
+        } finally {
+            setIsUploadingNoteImages(false)
+        }
+    }
+
     const handleAddNote = async (confirmSkate?: boolean) => {
         if (!lead) return
         
         // If confirmSkate is true, use the pending values from ref
         let noteContent: string
         let userIds: string[] | undefined
+        let noteAttachments: Array<{ blob_path: string; file_name: string; content_type: string; size?: number; url?: string }> | undefined
         
         if (confirmSkate && pendingNoteSkateRef.current) {
             noteContent = pendingNoteSkateRef.current.content
             userIds = pendingNoteSkateRef.current.userIds
+            noteAttachments = pendingNoteSkateRef.current.attachments
         } else {
-            if (!newNote.trim()) return
+            if (!newNote.trim() && pendingNoteImages.length === 0) return
             noteContent = String(newNote)
             userIds = mentionedUserIds.length > 0 ? mentionedUserIds.map(String) : undefined
+            noteAttachments = pendingNoteImages.length > 0 ? pendingNoteImages : undefined
         }
         
         setIsAddingNote(true)
@@ -2050,12 +2101,13 @@ export default function LeadDetailsPage() {
         try {
             const result = await LeadService.addNote(leadId, noteContent, {
                 mentioned_user_ids: userIds,
+                attachments: noteAttachments,
                 confirmSkate: Boolean(confirmSkate)
             })
             // Check if this is a skate warning response
             if (isSkateWarningResponse(result)) {
                 // Store the values for retry
-                pendingNoteSkateRef.current = { content: noteContent, userIds }
+                pendingNoteSkateRef.current = { content: noteContent, userIds, attachments: noteAttachments }
                 useSkateConfirmStore.getState().show(
                     result as SkateWarningInfo,
                     () => {
@@ -2067,6 +2119,7 @@ export default function LeadDetailsPage() {
                 pendingNoteSkateRef.current = null
                 setNewNote("")
                 setMentionedUserIds([])
+                setPendingNoteImages([])
                 fetchActivities() // Refresh activities to show new note
             }
         } catch (err) {
@@ -3828,11 +3881,41 @@ export default function LeadDetailsPage() {
                                                     </div>
                                                     
                                                     {/* Show metadata for notes and calls */}
-                                                    {activity.type === "note_added" && activity.meta_data?.content != null ? (
-                                                        <div className="mt-2 p-2 bg-muted/50 rounded text-sm">
-                                                            {String(activity.meta_data.content)}
-                                                        </div>
-                                                    ) : null}
+                                                    {activity.type === "note_added" && (
+                                                        <>
+                                                            {activity.meta_data?.content != null && String(activity.meta_data.content).trim() !== "" ? (
+                                                                <div className="mt-2 p-2 bg-muted/50 rounded text-sm whitespace-pre-wrap">
+                                                                    {String(activity.meta_data.content)}
+                                                                </div>
+                                                            ) : null}
+                                                            {Array.isArray(activity.meta_data?.attachments) && activity.meta_data.attachments.length > 0 && (
+                                                                <div className="mt-2 flex flex-wrap gap-2">
+                                                                    {(activity.meta_data.attachments as Array<{ url?: string; file_name?: string; blob_path?: string }>).map((att, idx) =>
+                                                                        att.url ? (
+                                                                            <button
+                                                                                key={att.blob_path || idx}
+                                                                                type="button"
+                                                                                onClick={() =>
+                                                                                    setTimelineLightboxImage({
+                                                                                        url: att.url!,
+                                                                                        fileName: att.file_name || "Photo",
+                                                                                    })
+                                                                                }
+                                                                                className="group relative overflow-hidden rounded-md border border-border bg-background hover:ring-2 hover:ring-primary/50 transition-all"
+                                                                                title={att.file_name || "View photo"}
+                                                                            >
+                                                                                <img
+                                                                                    src={att.url}
+                                                                                    alt={att.file_name || "Timeline photo"}
+                                                                                    className="h-28 w-auto max-w-[200px] object-cover"
+                                                                                />
+                                                                            </button>
+                                                                        ) : null
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </>
+                                                    )}
                                                     {activity.type === "call_logged" && (
                                                         <div className="mt-2 p-2 bg-emerald-50 dark:bg-emerald-900/20 rounded text-sm">
                                                             <span className="font-medium">{String(activity.meta_data?.outcome || 'Call')}</span>
@@ -3908,6 +3991,16 @@ export default function LeadDetailsPage() {
                                                             </Badge>
                                                         </div>
                                                     ) : null}
+                                                    {activity.type === "status_changed" &&
+                                                        activity.meta_data?.notes != null &&
+                                                        String(activity.meta_data.notes).trim() !== "" &&
+                                                        (activity.meta_data?.action === "showroom_check_out" ||
+                                                            activity.meta_data?.action === "showroom_check_in" ||
+                                                            !String(activity.description || "").includes(String(activity.meta_data.notes).trim())) && (
+                                                        <div className="mt-2 p-2 bg-muted/50 rounded text-sm whitespace-pre-wrap">
+                                                            {String(activity.meta_data.notes).trim()}
+                                                        </div>
+                                                    )}
                                                     {updatedFieldsNode}
                                                     {null /* @ts-expect-error - Activity.meta_data Record<string,unknown> so call result inferred unknown */}
                                                     {activity.type === "credit_app_completed" ? renderCreditAppCompletedBlock(activity.meta_data) : null}
@@ -4004,9 +4097,41 @@ export default function LeadDetailsPage() {
                                                                     <LocalTime date={note.created_at} />
                                                                 </span>
                                                             </div>
-                                                            <p className="text-sm text-muted-foreground whitespace-pre-wrap">
-                                                                {String(note.meta_data?.content || note.description)}
-                                                            </p>
+                                                            {String(note.meta_data?.content || "").trim() !== "" ? (
+                                                                <p className="text-sm text-muted-foreground whitespace-pre-wrap">
+                                                                    {String(note.meta_data?.content)}
+                                                                </p>
+                                                            ) : !(Array.isArray(note.meta_data?.attachments) && note.meta_data.attachments.length > 0) ? (
+                                                                <p className="text-sm text-muted-foreground whitespace-pre-wrap">
+                                                                    {note.description}
+                                                                </p>
+                                                            ) : null}
+                                                            {Array.isArray(note.meta_data?.attachments) && note.meta_data.attachments.length > 0 && (
+                                                                <div className="mt-2 flex flex-wrap gap-2">
+                                                                    {(note.meta_data.attachments as Array<{ url?: string; file_name?: string; blob_path?: string }>).map((att, idx) =>
+                                                                        att.url ? (
+                                                                            <button
+                                                                                key={att.blob_path || idx}
+                                                                                type="button"
+                                                                                onClick={() =>
+                                                                                    setTimelineLightboxImage({
+                                                                                        url: att.url!,
+                                                                                        fileName: att.file_name || "Photo",
+                                                                                    })
+                                                                                }
+                                                                                className="overflow-hidden rounded-md border border-border bg-background hover:ring-2 hover:ring-primary/50 transition-all"
+                                                                                title={att.file_name || "View photo"}
+                                                                            >
+                                                                                <img
+                                                                                    src={att.url}
+                                                                                    alt={att.file_name || "Note photo"}
+                                                                                    className="h-28 w-auto max-w-[200px] object-cover"
+                                                                                />
+                                                                            </button>
+                                                                        ) : null
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                             {mentionedUsers && mentionedUsers.length > 0 && (
                                                                 <div className="mt-2 flex flex-wrap gap-1">
                                                                     {mentionedUsers.map(u => (
@@ -5210,23 +5335,156 @@ export default function LeadDetailsPage() {
                             </DialogContent>
                         </Dialog>
 
-                        {/* Quick Note Input - Fixed at bottom */}
-                        <div className="p-4 border-t bg-muted/30 shrink-0">
+                        {/* Timeline Photo Lightbox Dialog */}
+                        <Dialog open={!!timelineLightboxImage} onOpenChange={(open) => !open && setTimelineLightboxImage(null)}>
+                            <DialogContent className="max-w-4xl w-[95vw] max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
+                                <DialogHeader className="px-4 py-3 pr-12 border-b flex flex-row items-center justify-between space-y-0">
+                                    <DialogTitle className="text-sm font-medium truncate">
+                                        {timelineLightboxImage?.fileName || "Photo"}
+                                    </DialogTitle>
+                                    {timelineLightboxImage?.url && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 text-xs shrink-0"
+                                            onClick={() => window.open(timelineLightboxImage.url, "_blank")}
+                                        >
+                                            <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+                                            Open in new tab
+                                        </Button>
+                                    )}
+                                </DialogHeader>
+                                <div className="flex-1 min-h-0 flex items-center justify-center bg-muted/40 p-4 overflow-auto">
+                                    {timelineLightboxImage?.url && (
+                                        <img
+                                            src={timelineLightboxImage.url}
+                                            alt={timelineLightboxImage.fileName}
+                                            className="max-w-full max-h-[78vh] w-auto h-auto object-contain rounded-sm shadow-sm"
+                                        />
+                                    )}
+                                </div>
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Quick Note Input + Drag & Drop / Upload Photos - Fixed at bottom */}
+                        <div
+                            className={`p-4 border-t shrink-0 transition-colors ${
+                                isDraggingNoteFiles
+                                    ? "bg-primary/10 ring-2 ring-inset ring-primary/50"
+                                    : "bg-muted/30"
+                            }`}
+                            onDragOver={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                if (!isDraggingNoteFiles) setIsDraggingNoteFiles(true)
+                            }}
+                            onDragLeave={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                    setIsDraggingNoteFiles(false)
+                                }
+                            }}
+                            onDrop={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                setIsDraggingNoteFiles(false)
+                                if (e.dataTransfer?.files?.length) {
+                                    handleNoteImageFiles(e.dataTransfer.files)
+                                }
+                            }}
+                            onPaste={(e) => {
+                                const items = e.clipboardData?.items
+                                if (!items) return
+                                const imageFiles: File[] = []
+                                for (let i = 0; i < items.length; i++) {
+                                    if (items[i].type.startsWith("image/")) {
+                                        const file = items[i].getAsFile()
+                                        if (file) imageFiles.push(file)
+                                    }
+                                }
+                                if (imageFiles.length > 0) {
+                                    e.preventDefault()
+                                    handleNoteImageFiles(imageFiles)
+                                }
+                            }}
+                        >
+                            <input
+                                ref={noteFileInputRef}
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => {
+                                    if (e.target.files?.length) {
+                                        handleNoteImageFiles(e.target.files)
+                                        e.target.value = ""
+                                    }
+                                }}
+                            />
                             <div className="flex flex-col gap-2 relative">
+                                {isDraggingNoteFiles && (
+                                    <div className="pointer-events-none flex items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary bg-primary/5 py-3 text-xs font-medium text-primary">
+                                        <ImagePlus className="h-4 w-4" />
+                                        Drop photos here to attach to timeline
+                                    </div>
+                                )}
+                                {pendingNoteImages.length > 0 && (
+                                    <div className="flex flex-wrap gap-2">
+                                        {pendingNoteImages.map((img, idx) => (
+                                            <div
+                                                key={img.blob_path || idx}
+                                                className="relative group rounded-md overflow-hidden border border-border bg-background"
+                                            >
+                                                <img
+                                                    src={img.url}
+                                                    alt={img.file_name}
+                                                    className="h-16 w-16 object-cover"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setPendingNoteImages((prev) =>
+                                                            prev.filter((_, i) => i !== idx)
+                                                        )
+                                                    }
+                                                    className="absolute top-0.5 right-0.5 rounded-full bg-black/70 text-white p-0.5 opacity-90 hover:opacity-100"
+                                                    title="Remove photo"
+                                                >
+                                                    <X className="h-3 w-3" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                                 <MentionInput
                                     value={newNote}
                                     onChange={setNewNote}
                                     onMentionedUsersChange={setMentionedUserIds}
-                                    placeholder="Add a note... Use @ to mention someone"
+                                    placeholder="Add a note, paste a screenshot, or drag & drop photos... Use @ to mention someone"
                                     rows={2}
                                     disabled={isAddingNote}
                                     dealershipId={lead.dealership_id}
                                     leadId={leadId}
                                 />
-                                <div className="flex justify-end">
+                                <div className="flex items-center justify-between gap-2">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => noteFileInputRef.current?.click()}
+                                        disabled={isUploadingNoteImages || isAddingNote}
+                                    >
+                                        {isUploadingNoteImages ? (
+                                            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                                        ) : (
+                                            <ImagePlus className="h-4 w-4 mr-1.5" />
+                                        )}
+                                        {isUploadingNoteImages ? "Uploading..." : "Add Photos"}
+                                    </Button>
                                     <Button 
                                         onClick={() => handleAddNote()}
-                                        disabled={!newNote.trim() || isAddingNote}
+                                        disabled={(!newNote.trim() && pendingNoteImages.length === 0) || isAddingNote || isUploadingNoteImages}
                                     >
                                         {isAddingNote ? (
                                             <Loader2 className="h-4 w-4 mr-1 animate-spin" />

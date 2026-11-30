@@ -435,12 +435,34 @@ export const LeadService = {
         return response.data;
     },
 
+    async uploadNoteImage(id: string, file: File): Promise<{
+        blob_path: string;
+        file_name: string;
+        content_type: string;
+        size?: number;
+        url?: string;
+    }> {
+        const formData = new FormData();
+        formData.append("file", file);
+        const response = await apiClient.post(`${LEADS_PREFIX}/${id}/notes/upload-image`, formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+        });
+        return response.data;
+    },
+
     async addNote(
         id: string,
         content: string,
         options?: {
             parent_id?: string;
             mentioned_user_ids?: string[];
+            attachments?: Array<{
+                blob_path: string;
+                file_name: string;
+                content_type: string;
+                size?: number;
+                url?: string;
+            }>;
             confirmSkate?: boolean;
         },
     ): Promise<Lead> {
@@ -451,6 +473,9 @@ export const LeadService = {
         if (options?.parent_id) requestBody.parent_id = String(options.parent_id);
         if (options?.mentioned_user_ids?.length) {
             requestBody.mentioned_user_ids = options.mentioned_user_ids.map((i) => String(i));
+        }
+        if (options?.attachments?.length) {
+            requestBody.attachments = options.attachments;
         }
         const response = await apiClient.post(`${LEADS_PREFIX}/${id}/notes`, requestBody);
         return response.data;

@@ -353,6 +353,14 @@ async def check_in(
     cust_r = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
     cust_obj = cust_r.scalar_one_or_none()
     lead_name = cust_obj.full_name if cust_obj else "Customer"
+    check_in_meta: dict[str, Any] = {
+        "action": "showroom_check_in",
+        "old_status": old_stage_name,
+        "new_status": "in_showroom",
+        "visit_id": str(visit.id),
+    }
+    if check_in_data.notes and check_in_data.notes.strip():
+        check_in_meta["notes"] = check_in_data.notes.strip()
     await ActivityService.log_activity(
         db,
         activity_type=ActivityType.STATUS_CHANGED,
@@ -360,12 +368,7 @@ async def check_in(
         user_id=current_user.id,
         lead_id=lead.id,
         dealership_id=dealership_id,
-        meta_data={
-            "action": "showroom_check_in",
-            "old_status": old_stage_name,
-            "new_status": "in_showroom",
-            "visit_id": str(visit.id),
-        },
+        meta_data=check_in_meta,
     )
     
     if linked_appointment:
@@ -488,6 +491,15 @@ async def check_out(
         _cust = _co.scalar_one_or_none()
         lead_name = _cust.full_name if _cust else "Customer"
         outcome_label = check_out_data.outcome.value.replace("_", " ").title()
+        check_out_meta: dict[str, Any] = {
+            "action": "showroom_check_out",
+            "outcome": check_out_data.outcome.value,
+            "old_status": old_stage_name,
+            "new_status": target_stage.display_name,
+            "visit_id": str(visit.id),
+        }
+        if check_out_data.notes and check_out_data.notes.strip():
+            check_out_meta["notes"] = check_out_data.notes.strip()
         await ActivityService.log_activity(
             db,
             activity_type=ActivityType.STATUS_CHANGED,
@@ -495,13 +507,7 @@ async def check_out(
             user_id=current_user.id,
             lead_id=lead.id,
             dealership_id=visit.dealership_id,
-            meta_data={
-                "action": "showroom_check_out",
-                "outcome": check_out_data.outcome.value,
-                "old_status": old_stage_name,
-                "new_status": target_stage.display_name,
-                "visit_id": str(visit.id),
-            },
+            meta_data=check_out_meta,
         )
 
     if lead and check_out_data.notes:

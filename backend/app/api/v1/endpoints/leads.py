@@ -3352,6 +3352,74 @@ async def update_lead_partner_destinations(
     return await _partner_destination_response(db, lead)
 
 
+ALLOWED_NOTE_IMAGE_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+}
+MAX_NOTE_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+@router.post("/{lead_id}/notes/upload-image")
+async def upload_lead_note_image(
+    lead_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+) -> Any:
+    """Upload a photo to attach to a lead's activity timeline note."""
+    result = await db.execute(select(Lead).where(Lead.id == lead_id))
+    lead = result.scalar_one_or_none()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    is_unassigned_pool = lead.dealership_id is None
+    has_access = (
+        is_unassigned_pool
+        or await user_can_access_lead(db, current_user, lead.dealership_id, lead.assigned_to)
+    )
+    if not has_access:
+        raise HTTPException(status_code=403, detail="Not authorized to upload photos to this lead")
+
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_NOTE_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="Only image files (JPG, PNG, WEBP, GIF, HEIC) are supported.",
+        )
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > MAX_NOTE_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Image must be 10 MB or smaller.")
+
+    from app.services.azure_storage_service import azure_storage_service
+    try:
+        blob_path = await azure_storage_service.upload_timeline_image(
+            lead_id=lead.id,
+            data=data,
+            filename=file.filename or "photo.jpg",
+            content_type=content_type,
+        )
+        signed_url = azure_storage_service.get_timeline_image_url(blob_path, expiry_hours=24)
+    except Exception as e:
+        logger.error(f"Failed to upload timeline photo for lead {lead_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to upload image to storage")
+
+    return {
+        "blob_path": blob_path,
+        "file_name": file.filename or "photo.jpg",
+        "content_type": content_type,
+        "size": len(data),
+        "url": signed_url,
+    }
+
+
 @router.post("/{lead_id}/notes", response_model=LeadResponse)
 async def add_lead_note(
     lead_id: UUID,
@@ -3365,9 +3433,23 @@ async def add_lead_note(
     Supports:
     - Replies to existing notes (parent_id)
     - @mentions (mentioned_user_ids)
+    - Photo attachments (attachments)
     - Auto-assignment: If lead is in unassigned pool and user has a dealership,
       automatically assigns the lead to the user and their dealership.
     """
+    clean_content = (note_in.content or "").strip()
+    attachments_list = [
+        {
+            "blob_path": att.blob_path,
+            "file_name": att.file_name,
+            "content_type": att.content_type,
+            "size": att.size,
+        }
+        for att in (note_in.attachments or [])
+        if att.blob_path
+    ]
+    if not clean_content and not attachments_list:
+        raise HTTPException(status_code=400, detail="Provide note text or at least one photo.")
     result = await db.execute(select(Lead).where(Lead.id == lead_id))
     lead = result.scalar_one_or_none()
     
@@ -3456,10 +3538,12 @@ async def add_lead_note(
     
     # Build metadata
     meta_data = {
-        "content": note_in.content, 
+        "content": clean_content,
         "performer_name": performer_name,
         "is_reply": note_in.parent_id is not None
     }
+    if attachments_list:
+        meta_data["attachments"] = attachments_list
     
     # Add mentioned users to metadata
     if note_in.mentioned_user_ids:
@@ -3481,7 +3565,13 @@ async def add_lead_note(
     
     # Log note as activity with parent_id for threading
     from app.models.activity import Activity
-    description = f"{'Reply' if note_in.parent_id else 'Note'} added by {performer_name}"
+    if note_in.parent_id:
+        description = f"Reply added by {performer_name}"
+    elif attachments_list and not clean_content:
+        photo_word = "Photo" if len(attachments_list) == 1 else f"{len(attachments_list)} photos"
+        description = f"{photo_word} added by {performer_name}"
+    else:
+        description = f"Note added by {performer_name}"
     if is_skate_action:
         description = f"[SKATE] {description}"
     note_activity = Activity(

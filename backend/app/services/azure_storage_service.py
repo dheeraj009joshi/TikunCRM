@@ -545,6 +545,49 @@ class AzureStorageService:
             logger.error(f"Failed to generate WhatsApp media SAS URL: {e}")
             return ""
 
+    # ========== Activity Timeline Photo Methods ==========
+
+    async def upload_timeline_image(
+        self,
+        lead_id: UUID,
+        data: bytes,
+        filename: str,
+        content_type: str,
+    ) -> str:
+        """
+        Upload an activity timeline photo to Azure Blob Storage (lead-stips container).
+        Returns the blob_path (sign with get_timeline_image_url for browser display).
+        """
+        if not settings.is_azure_stips_configured:
+            raise RuntimeError("Azure Storage is not configured for file uploads")
+        from azure.storage.blob import ContentSettings
+        import uuid as uuid_mod
+
+        await self._ensure_stips_container()
+        container = self._get_stips_container_client()
+        if container is None:
+            raise RuntimeError("Azure Storage container unavailable")
+
+        unique_id = uuid_mod.uuid4().hex[:12]
+        safe_filename = "".join(c if c.isalnum() or c in ".-_" else "_" for c in (filename or "photo.jpg"))[:80]
+        blob_path = f"timeline-photos/{lead_id}/{unique_id}_{safe_filename}"
+        blob_client = container.get_blob_client(blob_path)
+
+        def _do_upload() -> None:
+            blob_client.upload_blob(
+                data,
+                overwrite=True,
+                content_settings=ContentSettings(content_type=content_type),
+            )
+
+        await asyncio.to_thread(_do_upload)
+        logger.info(f"Uploaded timeline photo: {blob_path}")
+        return blob_path
+
+    def get_timeline_image_url(self, blob_path: str, expiry_hours: int = 24) -> str:
+        """Generate a signed read-only SAS URL for an activity timeline photo."""
+        return self.get_stip_secure_url(blob_path, expiry_hours=expiry_hours)
+
 
 # Singleton instance
 azure_storage_service = AzureStorageService()

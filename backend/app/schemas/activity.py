@@ -51,11 +51,21 @@ class ActivityListResponse(BaseModel):
     page_size: int
 
 
+class NoteAttachment(BaseModel):
+    """Photo/file attachment uploaded for an activity timeline note"""
+    blob_path: str
+    file_name: str
+    content_type: str
+    size: Optional[int] = None
+    url: Optional[str] = None
+
+
 class NoteCreate(BaseModel):
     """Schema for adding a note to a lead"""
-    content: str = Field(..., min_length=1, max_length=5000)
+    content: str = Field(default="", max_length=5000)
     parent_id: Optional[UUID] = None  # For replies to existing notes
     mentioned_user_ids: Optional[List[UUID]] = None  # For @mentions
+    attachments: Optional[List[NoteAttachment]] = None  # Uploaded photo attachments
     confirm_skate: bool = False  # If True, user confirmed they want to proceed despite SKATE warning
 
 
