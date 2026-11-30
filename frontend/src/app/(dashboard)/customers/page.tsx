@@ -357,13 +357,13 @@ export default function CustomersPage() {
             </PopoverTrigger>
             <PopoverContent
                 align="start"
-                className="w-[330px] sm:w-[370px] p-0 overflow-hidden z-[600]"
+                className="w-[330px] sm:w-[360px] p-0 overflow-hidden z-[600]"
             >
-                <div className="flex items-center justify-between border-b bg-muted/30 px-4 py-2.5">
+                <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-2">
                     <div>
-                        <p className="text-sm font-semibold">Lead Filters</p>
-                        <p className="text-[11px] text-muted-foreground">
-                            Filter both Heatmap &amp; Customer List
+                        <p className="text-xs font-semibold">Lead Filters</p>
+                        <p className="text-[10px] text-muted-foreground">
+                            Applies to Heatmap &amp; List
                         </p>
                     </div>
                     {(activeFilterCount > 0 || (compact && search.trim())) && (
@@ -374,7 +374,7 @@ export default function CustomersPage() {
                                 clearAllFilters()
                                 if (compact) setSearch("")
                             }}
-                            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                            className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                         >
                             <RotateCcw className="mr-1 h-3 w-3" />
                             Reset
@@ -382,48 +382,45 @@ export default function CustomersPage() {
                     )}
                 </div>
 
-                <div className="max-h-[70vh] overflow-y-auto p-4 space-y-4">
+                <div className="max-h-[min(520px,70vh)] overflow-y-auto p-3 space-y-2.5">
                     {compact && (
-                        <div className="space-y-1.5">
-                            <Label className="text-xs text-muted-foreground">Search</Label>
-                            <div className="relative">
-                                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                                <Input
-                                    placeholder="Name, phone, email, city, or ZIP..."
-                                    className="h-8 pl-8 pr-7 text-xs"
-                                    value={search}
-                                    onChange={(e) => {
-                                        setSearch(e.target.value)
+                        <div className="relative">
+                            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                            <Input
+                                placeholder="Search name, phone, email, city, or ZIP..."
+                                className="h-8 pl-8 pr-7 text-xs"
+                                value={search}
+                                onChange={(e) => {
+                                    setSearch(e.target.value)
+                                    setPage(1)
+                                }}
+                            />
+                            {search && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearch("")
                                         setPage(1)
                                     }}
-                                />
-                                {search && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSearch("")
-                                            setPage(1)
-                                        }}
-                                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                                    >
-                                        <X className="h-3.5 w-3.5" />
-                                    </button>
-                                )}
-                            </div>
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                </button>
+                            )}
                         </div>
                     )}
 
                     {/* Quick Status Toggles */}
-                    <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">Quick Status</Label>
-                        <div className="flex flex-wrap gap-2">
+                    <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Quick Status</Label>
+                        <div className="flex flex-wrap gap-1.5">
                             <button
                                 type="button"
                                 onClick={() => {
                                     setSoldOnly((v) => !v)
                                     setPage(1)
                                 }}
-                                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                     soldOnly
                                         ? "border-emerald-600 bg-emerald-600 text-white"
                                         : "bg-background hover:bg-muted text-foreground"
@@ -437,7 +434,7 @@ export default function CustomersPage() {
                                     setHasCheckin((v) => !v)
                                     setPage(1)
                                 }}
-                                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                     hasCheckin
                                         ? "border-primary bg-primary text-primary-foreground"
                                         : "bg-background hover:bg-muted text-foreground"
@@ -448,44 +445,20 @@ export default function CustomersPage() {
                         </div>
                     </div>
 
-                    {/* Lead Stage */}
-                    <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">Lead Stage</Label>
-                        <Select
-                            value={stageFilter}
-                            onValueChange={(v) => {
-                                setStageFilter(v)
-                                setPage(1)
-                            }}
-                        >
-                            <SelectTrigger className="h-9 text-xs">
-                                <SelectValue placeholder="All stages" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">All stages</SelectItem>
-                                {stages.map((st) => (
-                                    <SelectItem key={st.id} value={st.id}>
-                                        {st.display_name || st.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-
                     {/* Lead Created Date */}
-                    <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground flex items-center gap-1">
+                    <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground flex items-center gap-1">
                             <Calendar className="h-3 w-3" />
                             Lead Created
                         </Label>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-1">
                             {(
                                 [
-                                    { id: "all", label: "All Time" },
+                                    { id: "all", label: "All" },
                                     { id: "today", label: "Today" },
-                                    { id: "7d", label: "7 Days" },
-                                    { id: "30d", label: "30 Days" },
-                                    { id: "month", label: "This Month" },
+                                    { id: "7d", label: "7d" },
+                                    { id: "30d", label: "30d" },
+                                    { id: "month", label: "Month" },
                                     { id: "custom", label: "Custom" },
                                 ] as { id: DatePreset; label: string }[]
                             ).map((opt) => (
@@ -496,7 +469,7 @@ export default function CustomersPage() {
                                         setDatePreset(opt.id)
                                         setPage(1)
                                     }}
-                                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                                         datePreset === opt.id
                                             ? "border-primary bg-primary text-primary-foreground"
                                             : "bg-background hover:bg-muted text-muted-foreground"
@@ -515,7 +488,7 @@ export default function CustomersPage() {
                                         setCustomDateFrom(e.target.value)
                                         setPage(1)
                                     }}
-                                    className="h-8 text-xs"
+                                    className="h-7 text-xs"
                                 />
                                 <Input
                                     type="date"
@@ -524,39 +497,64 @@ export default function CustomersPage() {
                                         setCustomDateTo(e.target.value)
                                         setPage(1)
                                     }}
-                                    className="h-8 text-xs"
+                                    className="h-7 text-xs"
                                 />
                             </div>
                         )}
                     </div>
 
-                    {/* Partner Store */}
-                    <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">Partner Store</Label>
-                        <Select
-                            value={storeFilter}
-                            onValueChange={(v) => {
-                                setStoreFilter(v)
-                                setPage(1)
-                            }}
-                        >
-                            <SelectTrigger className="h-9 text-xs">
-                                <SelectValue placeholder="All partner stores" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">All partner stores</SelectItem>
-                                {stores.map((s) => (
-                                    <SelectItem key={s.id} value={s.id}>
-                                        {s.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                    {/* Lead Stage & Partner Store */}
+                    <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                            <Label className="text-[11px] text-muted-foreground">Lead Stage</Label>
+                            <Select
+                                value={stageFilter}
+                                onValueChange={(v) => {
+                                    setStageFilter(v)
+                                    setPage(1)
+                                }}
+                            >
+                                <SelectTrigger className="h-8 text-xs">
+                                    <SelectValue placeholder="All stages" />
+                                </SelectTrigger>
+                                <SelectContent className="z-[700]">
+                                    <SelectItem value="all">All stages</SelectItem>
+                                    {stages.map((st) => (
+                                        <SelectItem key={st.id} value={st.id}>
+                                            {st.display_name || st.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div className="space-y-1">
+                            <Label className="text-[11px] text-muted-foreground">Partner Store</Label>
+                            <Select
+                                value={storeFilter}
+                                onValueChange={(v) => {
+                                    setStoreFilter(v)
+                                    setPage(1)
+                                }}
+                            >
+                                <SelectTrigger className="h-8 text-xs">
+                                    <SelectValue placeholder="All stores" />
+                                </SelectTrigger>
+                                <SelectContent className="z-[700]">
+                                    <SelectItem value="all">All stores</SelectItem>
+                                    {stores.map((s) => (
+                                        <SelectItem key={s.id} value={s.id}>
+                                            {s.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
                     </div>
 
                     {/* Campaign */}
-                    <div className="space-y-1.5">
-                        <Label className="text-xs text-muted-foreground">Campaign</Label>
+                    <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Campaign</Label>
                         <Select
                             value={campaignFilter}
                             onValueChange={(v) => {
@@ -564,10 +562,10 @@ export default function CustomersPage() {
                                 setPage(1)
                             }}
                         >
-                            <SelectTrigger className="h-9 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue placeholder="All campaigns" />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent className="z-[700]">
                                 <SelectItem value="all">All campaigns</SelectItem>
                                 {campaigns.map((c) => (
                                     <SelectItem key={c.id} value={c.id}>
@@ -579,9 +577,9 @@ export default function CustomersPage() {
                     </div>
 
                     {/* Source & Assigned To */}
-                    <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-1.5">
-                            <Label className="text-xs text-muted-foreground">Lead Source</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                            <Label className="text-[11px] text-muted-foreground">Lead Source</Label>
                             <Select
                                 value={sourceFilter}
                                 onValueChange={(v) => {
@@ -589,10 +587,10 @@ export default function CustomersPage() {
                                     setPage(1)
                                 }}
                             >
-                                <SelectTrigger className="h-9 text-xs">
+                                <SelectTrigger className="h-8 text-xs">
                                     <SelectValue placeholder="All sources" />
                                 </SelectTrigger>
-                                <SelectContent>
+                                <SelectContent className="z-[700]">
                                     <SelectItem value="all">All sources</SelectItem>
                                     {LEAD_SOURCE_OPTIONS.map((opt) => (
                                         <SelectItem key={opt.value} value={opt.value}>
@@ -603,8 +601,8 @@ export default function CustomersPage() {
                             </Select>
                         </div>
 
-                        <div className="space-y-1.5">
-                            <Label className="text-xs text-muted-foreground">Assigned To</Label>
+                        <div className="space-y-1">
+                            <Label className="text-[11px] text-muted-foreground">Assigned To</Label>
                             <Select
                                 value={assignedFilter}
                                 onValueChange={(v) => {
@@ -612,10 +610,10 @@ export default function CustomersPage() {
                                     setPage(1)
                                 }}
                             >
-                                <SelectTrigger className="h-9 text-xs">
+                                <SelectTrigger className="h-8 text-xs">
                                     <SelectValue placeholder="Anyone" />
                                 </SelectTrigger>
-                                <SelectContent>
+                                <SelectContent className="z-[700]">
                                     <SelectItem value="all">Anyone</SelectItem>
                                     {teamMembers.map((m) => (
                                         <SelectItem key={m.id} value={m.id}>

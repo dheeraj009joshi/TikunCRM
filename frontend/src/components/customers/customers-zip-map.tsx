@@ -1748,7 +1748,7 @@ export function CustomersZipMap({
             </div>
 
             {/* Full-Size Interactive Map */}
-            <Card className="relative overflow-hidden p-0 border shadow-sm w-full">
+            <Card className="relative isolate z-0 overflow-hidden p-0 border shadow-sm w-full">
                 <div
                     ref={mapContainerRef}
                     className="h-[calc(100vh-172px)] min-h-[520px] w-full z-0"
