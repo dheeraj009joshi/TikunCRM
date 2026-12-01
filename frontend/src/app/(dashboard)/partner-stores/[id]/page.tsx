@@ -3,10 +3,12 @@
 import * as React from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
-import { ArrowLeft, RefreshCw } from "lucide-react"
+import { ArrowLeft, Power, PowerOff, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { useRole } from "@/hooks/use-role"
+import { useToast } from "@/hooks/use-toast"
 import {
     Table,
     TableBody,
@@ -36,9 +38,12 @@ function rangeWord(value?: string | null) {
 export default function PartnerStoreDashboardPage() {
     const params = useParams()
     const storeId = params.id as string
+    const { isManagerOrAbove } = useRole()
+    const { toast } = useToast()
     const [data, setData] = React.useState<PartnerStoreDashboard | null>(null)
     const [error, setError] = React.useState<string | null>(null)
     const [loading, setLoading] = React.useState(true)
+    const [toggling, setToggling] = React.useState(false)
 
     const load = React.useCallback(async () => {
         setLoading(true)
@@ -51,6 +56,32 @@ export default function PartnerStoreDashboardPage() {
             setLoading(false)
         }
     }, [storeId])
+
+    const handleToggleActive = async () => {
+        if (!data) return
+        const nextActive = !data.is_active
+        const msg = nextActive
+            ? `Reactivate "${data.name}"? It will appear in active store selectors again.`
+            : `Deactivate "${data.name}"? The store record and history will be kept and shown as Deactivated.`
+        if (!confirm(msg)) return
+        setToggling(true)
+        try {
+            await PartnerStoreService.update(data.id, { is_active: nextActive })
+            toast({
+                title: nextActive ? "Reactivated" : "Deactivated",
+                description: `${data.name} is now ${nextActive ? "active" : "deactivated"}`,
+            })
+            await load()
+        } catch {
+            toast({
+                title: "Error",
+                description: `Failed to ${nextActive ? "reactivate" : "deactivate"} store`,
+                variant: "destructive",
+            })
+        } finally {
+            setToggling(false)
+        }
+    }
 
     React.useEffect(() => {
         load()
@@ -89,9 +120,32 @@ export default function PartnerStoreDashboardPage() {
                         {location ? ` · ${location}` : ""}
                     </p>
                 </div>
-                <Button variant="outline" size="icon" onClick={load} disabled={loading}>
-                    <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-                </Button>
+                <div className="flex items-center gap-2">
+                    {isManagerOrAbove && (
+                        <Button
+                            variant={data.is_active ? "outline" : "default"}
+                            size="sm"
+                            onClick={handleToggleActive}
+                            disabled={toggling}
+                            className={data.is_active ? "text-destructive hover:text-destructive" : undefined}
+                        >
+                            {data.is_active ? (
+                                <>
+                                    <PowerOff className="mr-1.5 h-4 w-4" />
+                                    Deactivate
+                                </>
+                            ) : (
+                                <>
+                                    <Power className="mr-1.5 h-4 w-4" />
+                                    Reactivate
+                                </>
+                            )}
+                        </Button>
+                    )}
+                    <Button variant="outline" size="icon" onClick={load} disabled={loading}>
+                        <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+                    </Button>
+                </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -115,7 +169,12 @@ export default function PartnerStoreDashboardPage() {
                 <Card>
                     <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Status</CardTitle></CardHeader>
                     <CardContent>
-                        <Badge variant={data.is_active ? "default" : "secondary"}>{data.is_active ? "Active" : "Inactive"}</Badge>
+                        <Badge
+                            variant={data.is_active ? "default" : "outline"}
+                            className={data.is_active ? undefined : "border-destructive/40 text-destructive bg-destructive/5"}
+                        >
+                            {data.is_active ? "Active" : "Deactivated"}
+                        </Badge>
                     </CardContent>
                 </Card>
             </div>

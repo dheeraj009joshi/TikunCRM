@@ -9,7 +9,8 @@ import {
     Search,
     Phone,
     Pencil,
-    Trash2,
+    Power,
+    PowerOff,
     User,
     RefreshCw,
 } from "lucide-react"
@@ -51,7 +52,7 @@ import {
 } from "@/components/partner-stores/partner-store-editor"
 
 export default function PartnerStoresPage() {
-    const { isSuperAdmin, isManagerOrAbove } = useRole()
+    const { isManagerOrAbove } = useRole()
     const { toast } = useToast()
 
     const [stores, setStores] = useState<PartnerStore[]>([])
@@ -59,6 +60,7 @@ export default function PartnerStoresPage() {
     const [loading, setLoading] = useState(true)
     const [search, setSearch] = useState("")
     const [brandFilter, setBrandFilter] = useState<string>("all")
+    const [statusFilter, setStatusFilter] = useState<"all" | "active" | "deactivated">("all")
     const [showCreateModal, setShowCreateModal] = useState(false)
     const [editingStore, setEditingStore] = useState<PartnerStore | null>(null)
     const [draftId, setDraftId] = useState<string | null>(null)
@@ -67,7 +69,7 @@ export default function PartnerStoresPage() {
     const loadStores = useCallback(async () => {
         setLoading(true)
         try {
-            const params: Record<string, unknown> = {}
+            const params: Record<string, unknown> = { active_only: false }
             if (search) params.search = search
             if (brandFilter && brandFilter !== "all") params.brand = brandFilter
             const res = await PartnerStoreService.list(params as never)
@@ -148,16 +150,37 @@ export default function PartnerStoresPage() {
         }
     }
 
-    const handleDelete = async (store: PartnerStore) => {
-        if (!confirm(`Deactivate "${store.name}"? This can be undone.`)) return
+    const handleToggleActive = async (store: PartnerStore) => {
+        const nextActive = !store.is_active
+        const actionWord = nextActive ? "Reactivate" : "Deactivate"
+        const detailMsg = nextActive
+            ? `Reactivate "${store.name}"? It will appear in active store selectors again.`
+            : `Deactivate "${store.name}"? The store record and history will be kept and shown as Deactivated.`
+        if (!confirm(detailMsg)) return
         try {
-            await PartnerStoreService.delete(store.id)
-            toast({ title: "Deactivated", description: `${store.name} deactivated` })
+            await PartnerStoreService.update(store.id, { is_active: nextActive })
+            toast({
+                title: nextActive ? "Reactivated" : "Deactivated",
+                description: `${store.name} is now ${nextActive ? "active" : "deactivated"}`,
+            })
             loadStores()
         } catch {
-            toast({ title: "Error", description: "Failed to deactivate store", variant: "destructive" })
+            toast({
+                title: "Error",
+                description: `Failed to ${actionWord.toLowerCase()} store`,
+                variant: "destructive",
+            })
         }
     }
+
+    const visibleStores = React.useMemo(() => {
+        const filtered = stores.filter((s) => {
+            if (statusFilter === "active") return s.is_active
+            if (statusFilter === "deactivated") return !s.is_active
+            return true
+        })
+        return [...filtered].sort((a, b) => Number(b.is_active) - Number(a.is_active))
+    }, [stores, statusFilter])
 
     return (
         <div className="flex-1 space-y-4 p-4 md:p-6 pt-4">
@@ -199,6 +222,19 @@ export default function PartnerStoresPage() {
                                 ))}
                             </SelectContent>
                         </Select>
+                        <Select
+                            value={statusFilter}
+                            onValueChange={(v) => setStatusFilter(v as "all" | "active" | "deactivated")}
+                        >
+                            <SelectTrigger className="w-[160px]">
+                                <SelectValue placeholder="All Statuses" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Statuses</SelectItem>
+                                <SelectItem value="active">Active</SelectItem>
+                                <SelectItem value="deactivated">Deactivated</SelectItem>
+                            </SelectContent>
+                        </Select>
                         <Button variant="outline" size="icon" onClick={loadStores}>
                             <RefreshCw className="h-4 w-4" />
                         </Button>
@@ -209,12 +245,16 @@ export default function PartnerStoresPage() {
                         <div className="flex items-center justify-center py-12 text-muted-foreground">
                             <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Loading...
                         </div>
-                    ) : stores.length === 0 ? (
+                    ) : visibleStores.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-12 text-center">
                             <Store className="h-12 w-12 text-muted-foreground/50 mb-3" />
-                            <p className="text-lg font-medium">No partner stores yet</p>
+                            <p className="text-lg font-medium">
+                                {stores.length === 0 ? "No partner stores yet" : "No matching partner stores"}
+                            </p>
                             <p className="text-sm text-muted-foreground mt-1">
-                                Add your first partner store to start connecting approved customers.
+                                {stores.length === 0
+                                    ? "Add your first partner store to start connecting approved customers."
+                                    : "Try changing your search or status filter."}
                             </p>
                         </div>
                     ) : (
@@ -232,8 +272,8 @@ export default function PartnerStoresPage() {
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {stores.map((store) => (
-                                    <TableRow key={store.id}>
+                                {visibleStores.map((store) => (
+                                    <TableRow key={store.id} className={store.is_active ? undefined : "opacity-65"}>
                                         <TableCell className="font-medium">
                                             <Link href={`/partner-stores/${store.id}`} className="hover:underline">
                                                 {store.name}
@@ -282,8 +322,11 @@ export default function PartnerStoresPage() {
                                             </p>
                                         </TableCell>
                                         <TableCell>
-                                            <Badge variant={store.is_active ? "default" : "secondary"}>
-                                                {store.is_active ? "Active" : "Inactive"}
+                                            <Badge
+                                                variant={store.is_active ? "default" : "outline"}
+                                                className={store.is_active ? undefined : "border-destructive/40 text-destructive bg-destructive/5"}
+                                            >
+                                                {store.is_active ? "Active" : "Deactivated"}
                                             </Badge>
                                         </TableCell>
                                         {isManagerOrAbove && (
@@ -292,19 +335,23 @@ export default function PartnerStoresPage() {
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
+                                                        title="Edit store"
                                                         onClick={() => { setDraftId(null); setEditingStore(store); setShowCreateModal(true) }}
                                                     >
                                                         <Pencil className="h-4 w-4" />
                                                     </Button>
-                                                    {isSuperAdmin && (
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            onClick={() => handleDelete(store)}
-                                                        >
-                                                            <Trash2 className="h-4 w-4 text-destructive" />
-                                                        </Button>
-                                                    )}
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        title={store.is_active ? "Deactivate store" : "Reactivate store"}
+                                                        onClick={() => handleToggleActive(store)}
+                                                    >
+                                                        {store.is_active ? (
+                                                            <PowerOff className="h-4 w-4 text-destructive" />
+                                                        ) : (
+                                                            <Power className="h-4 w-4 text-emerald-600" />
+                                                        )}
+                                                    </Button>
                                                 </div>
                                             </TableCell>
                                         )}
