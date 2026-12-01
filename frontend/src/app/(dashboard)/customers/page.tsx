@@ -68,7 +68,7 @@ const CustomersZipMap = dynamic(
     {
         ssr: false,
         loading: () => (
-            <Card className="flex h-[520px] lg:h-[620px] items-center justify-center">
+            <Card className="flex flex-1 min-h-[360px] items-center justify-center">
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Loading map...
@@ -805,8 +805,14 @@ export default function CustomersPage() {
     )
 
     return (
-        <div className="space-y-3 min-w-0 max-w-full overflow-x-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div
+            className={
+                viewTab === "map"
+                    ? "flex flex-col gap-2 min-w-0 max-w-full overflow-hidden h-[calc(100dvh-10.25rem)] sm:h-[calc(100dvh-10.75rem)] md:h-[calc(100dvh-7.25rem)]"
+                    : "space-y-3 min-w-0 max-w-full overflow-x-hidden"
+            }
+        >
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0 shrink-0">
                 <div className="shrink-0">
                     <h1 className="text-xl font-bold tracking-tight leading-tight">Customers</h1>
                     {viewTab === "list" && (

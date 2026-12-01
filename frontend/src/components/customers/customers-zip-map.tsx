@@ -1143,9 +1143,9 @@ export function CustomersZipMap({
         sortBy === "customers" ? "Most cars" : sortBy === "ltv" ? "Highest LTV" : "ZIP code"
 
     return (
-        <div className="space-y-2.5 min-w-0">
+        <div className="flex flex-col flex-1 min-h-0 gap-2 min-w-0">
             {error && (
-                <Card className="border-destructive/40 bg-destructive/5">
+                <Card className="border-destructive/40 bg-destructive/5 shrink-0">
                     <CardContent className="py-2.5 text-sm text-destructive flex items-center gap-2">
                         <AlertCircle className="h-4 w-4 shrink-0" />
                         {error}
@@ -1154,7 +1154,7 @@ export function CustomersZipMap({
             )}
 
             {/* Compact Unified Toolbar: Hamburger Filters + Customers Dropdown + Map Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0 shrink-0">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     {filtersSlot}
 
@@ -1748,10 +1748,10 @@ export function CustomersZipMap({
             </div>
 
             {/* Full-Size Interactive Map */}
-            <Card className="relative isolate z-0 overflow-hidden p-0 border shadow-sm w-full">
+            <Card className="relative isolate z-0 overflow-hidden p-0 border shadow-sm w-full flex-1 min-h-0 flex flex-col">
                 <div
                     ref={mapContainerRef}
-                    className="h-[calc(100vh-172px)] min-h-[520px] w-full z-0"
+                    className="flex-1 min-h-0 w-full z-0"
                 />
 
                 {/* Top-Left Focused Customer Journey Banner */}
