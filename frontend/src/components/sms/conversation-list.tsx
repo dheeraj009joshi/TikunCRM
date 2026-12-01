@@ -105,6 +105,13 @@ export function ConversationList({
             last.body.trim().toLowerCase()
           );
 
+        const needsReply =
+          conversation.needs_reply !== undefined
+            ? conversation.needs_reply
+            : last.direction === "inbound" &&
+              last.category !== "keyword_opt_out" &&
+              !conversation.opted_out;
+
         return (
           <button
             key={conversation.lead_id}
@@ -159,7 +166,7 @@ export function ConversationList({
                 )}
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {last.direction === "inbound" && (
+                  {needsReply && (
                     <Badge
                       variant="outline"
                       className="h-5 px-1.5 text-[10px] font-semibold border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300"

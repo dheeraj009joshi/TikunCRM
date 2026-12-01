@@ -135,6 +135,8 @@ class ConversationListItem(BaseModel):
     lead_phone: Optional[str]
     last_message: dict
     unread_count: int
+    needs_reply: bool = False
+    opted_out: bool = False
 
 
 class ConversationTabCounts(BaseModel):
@@ -899,6 +901,10 @@ class CampaignPreviewResponse(BaseModel):
     blocked_links: List[str]
     audience: int
     is_mms: bool = False
+    encoding: str = "GSM-7"
+    unit_cost_usd: float = 0.0115
+    total_segments: int = 0
+    estimated_cost_usd: float = 0.0
 
 
 class CampaignResponse(BaseModel):
@@ -916,6 +922,8 @@ class CampaignResponse(BaseModel):
     delivered_count: int = 0
     undelivered_count: int = 0
     pending_count: int = 0
+    estimated_segments: int = 1
+    estimated_cost_usd: float = 0.0
     created_at: datetime
     completed_at: Optional[datetime]
     created_by_name: Optional[str] = None
@@ -927,15 +935,20 @@ class CampaignOverviewResponse(BaseModel):
     in_send_window: bool
     send_window: str
     timezone: str
+    sms_cost_per_segment_usd: float = 0.0115
+    mms_cost_per_message_usd: float = 0.025
 
 
 def _campaign_response(b: SMSBroadcast, names: dict, delivery: Optional[dict] = None) -> CampaignResponse:
     stats = delivery or {}
+    media_urls = list(b.media_urls or []) if isinstance(b.media_urls, list) else []
+    prev = broadcasts.preview(b.body, media_urls=media_urls)
+    cost = broadcasts.estimate_campaign_cost(prev["segments"], b.total_recipients, prev["is_mms"])
     return CampaignResponse(
         id=b.id,
         name=b.name,
         body=b.body,
-        media_urls=list(b.media_urls or []) if isinstance(b.media_urls, list) else [],
+        media_urls=media_urls,
         filters=dict(b.filters or {}) if isinstance(b.filters, dict) else {},
         status=b.status,
         scheduled_at=b.scheduled_at,
@@ -946,6 +959,8 @@ def _campaign_response(b: SMSBroadcast, names: dict, delivery: Optional[dict] = 
         delivered_count=int(stats.get("delivered", 0)),
         undelivered_count=int(stats.get("undelivered", 0)),
         pending_count=int(stats.get("pending", 0)),
+        estimated_segments=prev["segments"],
+        estimated_cost_usd=cost["estimated_cost_usd"],
         created_at=b.created_at,
         completed_at=b.completed_at,
         created_by_name=names.get(b.created_by),
@@ -983,6 +998,8 @@ async def campaign_overview(
         in_send_window=broadcasts.in_send_window(tz),
         send_window=f"{broadcasts.SEND_WINDOW_START_HOUR}:00 AM - {broadcasts.SEND_WINDOW_END_HOUR - 12}:00 PM",
         timezone=str(tz),
+        sms_cost_per_segment_usd=settings.sms_cost_per_segment_usd,
+        mms_cost_per_message_usd=settings.mms_cost_per_message_usd,
     )
 
 
@@ -1015,9 +1032,14 @@ async def preview_campaign(
 ):
     dealership_id = _company_id(current_user)
     filters_dict = request.filters.model_dump(exclude_none=True)
+    prev = broadcasts.preview(request.body, media_urls=request.media_urls)
+    audience = await broadcasts.audience_count(db, dealership_id, filters_dict)
+    cost = broadcasts.estimate_campaign_cost(prev["segments"], audience, prev["is_mms"])
     return CampaignPreviewResponse(
-        **broadcasts.preview(request.body, media_urls=request.media_urls),
-        audience=await broadcasts.audience_count(db, dealership_id, filters_dict),
+        **prev,
+        audience=audience,
+        total_segments=cost["total_segments"],
+        estimated_cost_usd=cost["estimated_cost_usd"],
     )
 
 

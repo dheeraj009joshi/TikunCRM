@@ -1328,28 +1328,32 @@ async def _delete_twilio_recording(account_sid: str, auth_token: str, recording_
         await asyncio.to_thread(_delete)
         logger.info("Deleted Twilio recording %s", recording_sid)
         return True
-    except Exception:
+    except Exception as exc:
+        if getattr(exc, "status", None) == 404:
+            logger.info("Twilio recording %s already deleted (404)", recording_sid)
+            return True
         logger.exception("Could not delete Twilio recording %s", recording_sid)
         return False
 
 
-async def move_twilio_recordings_to_azure(limit: int = 10) -> int:
+async def move_twilio_recordings_to_azure(limit: int = 25) -> int:
     """
     Copy recordings that still live on Twilio into the call-recordings container,
     then delete the Twilio copy. Also retries the delete when Azure already has the file.
     """
+    from app.db.database import create_app_engine
     from app.services.azure_storage_service import azure_storage_service
 
     if not azure_storage_service.is_configured:
         logger.warning("Azure storage is not configured, leaving recordings on Twilio")
         return 0
 
-    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    engine = create_app_engine(force_null_pool=True)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     moved = 0
     try:
         async with async_session() as db:
-            rows = (
+            pending = (
                 await db.execute(
                     select(CallLog)
                     .where(
@@ -1358,15 +1362,15 @@ async def move_twilio_recordings_to_azure(limit: int = 10) -> int:
                             CallLog.recording_url.ilike("%api.twilio.com%"),
                             CallLog.recording_url.ilike("%blob.core.windows.net%"),
                         ),
+                        or_(
+                            CallLog.meta_data["twilio_recording_deleted"].astext.is_(None),
+                            CallLog.meta_data["twilio_recording_deleted"].astext != "true",
+                        ),
                     )
                     .order_by(CallLog.created_at.desc())
-                    .limit(80)
+                    .limit(limit)
                 )
             ).scalars().all()
-            pending = [
-                call for call in rows
-                if not (call.meta_data or {}).get("twilio_recording_deleted")
-            ][:limit]
             for call_log in pending:
                 eff = await get_effective_twilio_config(db, call_log.dealership_id)
                 on_azure = "blob.core.windows.net" in (call_log.recording_url or "")
@@ -1418,16 +1422,14 @@ async def upload_recording_to_azure_background(
     Background task to download recording from Twilio and upload to Azure.
     Creates its own database session (runs outside request context).
     """
+    from app.db.database import create_app_engine
     from app.services.azure_storage_service import azure_storage_service
     from app.core.websocket_manager import ws_manager
     
     logger.info(f"Background recording upload started for call {call_sid}")
     
     # Create dedicated engine and session for background task
-    engine = create_async_engine(
-        settings.database_url,
-        poolclass=NullPool,
-    )
+    engine = create_app_engine(force_null_pool=True)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     
     try:

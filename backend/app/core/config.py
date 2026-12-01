@@ -185,6 +185,9 @@ class Settings(BaseSettings):
     sms_help_url: str = "carvamonos.com/contact"
     # Domains allowed in links inside promotional texts
     sms_allowed_link_domains: str = "carvamonos.com"
+    # Estimated Twilio US A2P 10DLC rates (incl. typical carrier fees) shown before sending campaigns
+    sms_cost_per_segment_usd: float = 0.0115
+    mms_cost_per_message_usd: float = 0.025
     
     # Twilio WhatsApp (same account; number is often different from SMS, e.g. sandbox)
     twilio_whatsapp_number: str = ""  # e.g. +14155238886 for sandbox

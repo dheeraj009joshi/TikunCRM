@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from app.models.customer import Customer
 from app.services import sms_consent_service as c
-from app.services.sms_broadcast_service import in_send_window
+from app.services.sms_broadcast_service import estimate_campaign_cost, in_send_window, preview
 from zoneinfo import ZoneInfo
 
 
@@ -103,3 +103,166 @@ def test_promo_send_window():
     ny = ZoneInfo("America/New_York")
     assert in_send_window(ny, datetime(2026, 11, 27, 14, 0, tzinfo=timezone.utc))
     assert not in_send_window(ny, datetime(2026, 11, 28, 2, 0, tzinfo=timezone.utc))
+
+
+def test_campaign_cost_estimation():
+    sms_cost = estimate_campaign_cost(segments=2, audience=100, is_mms=False)
+    assert sms_cost["total_segments"] == 200
+    assert sms_cost["estimated_cost_usd"] == round(200 * sms_cost["unit_cost_usd"], 4)
+
+    mms_cost = estimate_campaign_cost(segments=3, audience=100, is_mms=True)
+    assert mms_cost["total_segments"] == 100
+    assert mms_cost["estimated_cost_usd"] == round(100 * mms_cost["unit_cost_usd"], 4)
+
+    zero_cost = estimate_campaign_cost(segments=2, audience=0, is_mms=False)
+    assert zero_cost["total_segments"] == 0
+    assert zero_cost["estimated_cost_usd"] == 0.0
+
+
+def test_preview_includes_encoding_and_unit_cost():
+    gsm_prev = preview("Oferta de fin de semana en SUVs.")
+    assert gsm_prev["encoding"] == "GSM-7"
+    assert gsm_prev["is_mms"] is False
+    assert gsm_prev["unit_cost_usd"] > 0
+
+    uni_prev = preview("Oferta especial 🚗")
+    assert uni_prev["encoding"] == "Unicode"
+    assert uni_prev["is_mms"] is False
+
+    mms_prev = preview("Oferta especial", media_urls=["https://example.com/car.jpg"])
+    assert mms_prev["encoding"] == "MMS"
+    assert mms_prev["is_mms"] is True
+    assert mms_prev["segments"] == 1
+
+
+def test_opt_out_marks_active_lead_as_lost_and_skips_converted(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from app.services.sms_conversation_service import SMSConversationService
+    from app.services.lead_stage_service import LeadStageService
+    from app.services import follow_up_schedule_service
+    from app.services.activity import ActivityService
+
+    lost_stage = SimpleNamespace(id=uuid4(), name="lost", display_name="Lost", is_terminal=True)
+    contacted_stage = SimpleNamespace(id=uuid4(), name="contacted", display_name="Contacted", is_terminal=False)
+    converted_stage = SimpleNamespace(id=uuid4(), name="converted", display_name="Converted", is_terminal=True)
+
+    db = AsyncMock()
+    svc = SMSConversationService(db)
+
+    get_stage_mock = AsyncMock(return_value=lost_stage)
+    cancel_fu_mock = AsyncMock(return_value=2)
+    log_status_mock = AsyncMock()
+
+    monkeypatch.setattr(LeadStageService, "get_stage_by_name", get_stage_mock)
+    monkeypatch.setattr(follow_up_schedule_service, "cancel_pending_follow_ups_for_lead", cancel_fu_mock)
+    monkeypatch.setattr(ActivityService, "log_lead_status_change", log_status_mock)
+
+    active_lead = SimpleNamespace(
+        id=uuid4(),
+        dealership_id=uuid4(),
+        stage_id=contacted_stage.id,
+        stage=contacted_stage,
+        is_active=True,
+        outcome=None,
+        closed_at=None,
+        last_activity_at=None,
+    )
+    changed = asyncio.run(svc._mark_lead_lost_on_opt_out(active_lead, "STOP"))
+    assert changed is True
+    assert active_lead.stage_id == lost_stage.id
+    assert active_lead.is_active is False
+    assert active_lead.outcome == "lost"
+    assert active_lead.closed_at is not None
+    cancel_fu_mock.assert_awaited_once_with(db, active_lead.id)
+    log_status_mock.assert_awaited_once()
+
+    # Already converted lead must NOT be overwritten to lost
+    converted_lead = SimpleNamespace(
+        id=uuid4(),
+        dealership_id=uuid4(),
+        stage_id=converted_stage.id,
+        stage=converted_stage,
+        is_active=False,
+        outcome="converted",
+        closed_at=datetime.now(timezone.utc),
+        last_activity_at=None,
+    )
+    changed_converted = asyncio.run(svc._mark_lead_lost_on_opt_out(converted_lead, "STOP"))
+    assert changed_converted is False
+    assert converted_lead.outcome == "converted"
+    assert converted_lead.stage_id == converted_stage.id
+
+
+def test_pending_reply_excludes_stop_and_opted_out():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from app.models.sms_log import MessageDirection, SMSStatus
+    from app.services.sms_conversation_service import SMSConversationService
+
+    now = datetime.now(timezone.utc)
+    rows = [
+        # Normal inbound -> needs_reply True
+        (
+            SimpleNamespace(
+                id=uuid4(), lead_id=uuid4(), customer_id=uuid4(),
+                body="Interested in the Civic", direction=MessageDirection.INBOUND,
+                created_at=now, status=SMSStatus.RECEIVED, category=None,
+                media_urls=[], meta_data={},
+            ),
+            "Ana", "Lopez", "+14045550101", False, 1,
+        ),
+        # Inbound STOP -> needs_reply False
+        (
+            SimpleNamespace(
+                id=uuid4(), lead_id=uuid4(), customer_id=uuid4(),
+                body="STOP", direction=MessageDirection.INBOUND,
+                created_at=now, status=SMSStatus.RECEIVED, category="keyword_opt_out",
+                media_urls=[], meta_data={},
+            ),
+            "Luis", "Perez", "+14045550102", True, 1,
+        ),
+        # Legacy STOP without category/flag -> needs_reply False
+        (
+            SimpleNamespace(
+                id=uuid4(), lead_id=uuid4(), customer_id=uuid4(),
+                body="stop", direction=MessageDirection.INBOUND,
+                created_at=now, status=SMSStatus.RECEIVED, category=None,
+                media_urls=[], meta_data={},
+            ),
+            "Maria", "Diaz", "+14045550103", False, 1,
+        ),
+        # Outbound -> needs_reply False
+        (
+            SimpleNamespace(
+                id=uuid4(), lead_id=uuid4(), customer_id=uuid4(),
+                body="Hello!", direction=MessageDirection.OUTBOUND,
+                created_at=now, status=SMSStatus.DELIVERED, category="conversation",
+                media_urls=[], meta_data={},
+            ),
+            "Carlos", "Ruiz", "+14045550104", False, 0,
+        ),
+    ]
+
+    result_mock = MagicMock()
+    result_mock.all.return_value = rows
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=result_mock)
+
+    svc = SMSConversationService(db)
+    conversations = asyncio.run(svc.get_conversations_list(view="all"))
+
+    assert [conv["needs_reply"] for conv in conversations] == [True, False, False, False]
+    assert [conv["opted_out"] for conv in conversations] == [False, True, False, False]
+
+    # Verify SQL filter for pending_reply excludes keyword_opt_out and opted-out customers
+    cond_sql = str(svc._pending_reply_condition().compile(compile_kwargs={"literal_binds": True}))
+    assert "keyword_opt_out" in cond_sql
+    assert "sms_opted_out" in cond_sql
+    assert "STOP" in cond_sql

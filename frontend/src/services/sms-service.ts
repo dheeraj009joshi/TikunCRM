@@ -85,6 +85,8 @@ export interface SMSCampaign {
   delivered_count?: number;
   undelivered_count?: number;
   pending_count?: number;
+  estimated_segments?: number;
+  estimated_cost_usd?: number;
   created_at: string;
   completed_at: string | null;
   created_by_name: string | null;
@@ -105,6 +107,8 @@ export interface SMSCampaignOverview {
   in_send_window: boolean;
   send_window: string;
   timezone: string;
+  sms_cost_per_segment_usd?: number;
+  mms_cost_per_message_usd?: number;
 }
 
 export interface SMSCampaignPreview {
@@ -115,6 +119,10 @@ export interface SMSCampaignPreview {
   blocked_links: string[];
   audience: number;
   is_mms: boolean;
+  encoding?: string;
+  unit_cost_usd?: number;
+  total_segments?: number;
+  estimated_cost_usd?: number;
 }
 
 export interface SendSMSRequest {
@@ -196,6 +204,8 @@ export interface ConversationListItem {
     media_content_types?: string[];
   };
   unread_count: number;
+  needs_reply?: boolean;
+  opted_out?: boolean;
 }
 
 export type SMSListView = "all" | "unread" | "pending_reply" | "automatic" | "campaigns";

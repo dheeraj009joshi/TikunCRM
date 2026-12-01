@@ -37,6 +37,8 @@ _OPT_OUT = _TWILIO_OPT_OUT | {"PARAR", "ALTO", "CANCELAR", "DETENER", "BAJA", "D
 _OPT_IN = _TWILIO_OPT_IN | {"COMENZAR", "INICIAR", "ALTA", "REANUDAR"}
 _HELP = _TWILIO_HELP | {"AYUDA"}
 
+OPT_OUT_KEYWORDS = frozenset(_OPT_OUT)
+
 _OPT_OUT_TYPE_MAP = {"STOP": KEYWORD_OPT_OUT, "START": KEYWORD_OPT_IN, "HELP": KEYWORD_HELP}
 
 _URL_RE = re.compile(
@@ -347,13 +349,19 @@ def personalize(
     return re.sub(r"\s{2,}", " ", body).replace(" ,", ",").strip()
 
 
+_GSM7_CHARS = frozenset(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà^{}\\[~]|€"
+)
+
+
+def is_gsm7(body: str) -> bool:
+    """Return True if every character in body fits in standard GSM-7 encoding."""
+    return all(c in _GSM7_CHARS for c in body)
+
+
 def segment_count(body: str) -> int:
     """SMS segments: GSM-7 fits 160/153 chars, anything else (accents, emoji) 70/67."""
-    gsm = set(
-        "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡"
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà^{}\\[~]|€"
-    )
-    is_gsm = all(c in gsm for c in body)
-    single, multi = (160, 153) if is_gsm else (70, 67)
+    single, multi = (160, 153) if is_gsm7(body) else (70, 67)
     n = len(body)
     return 1 if n <= single else -(-n // multi)

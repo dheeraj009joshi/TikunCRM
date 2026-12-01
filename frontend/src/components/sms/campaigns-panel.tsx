@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  DollarSign,
   Eye,
   FileText,
   Film,
@@ -152,6 +153,21 @@ function mediaKind(url: string): "video" | "pdf" | "image" {
   return "image";
 }
 
+function formatUsd(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
+  if (amount < 0.01) return "<$0.01";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+function formatUnitRate(rate: number): string {
+  return `$${Number(rate.toFixed(4))}`;
+}
+
 function summarizeFilters(f: SMSCampaignFilters | undefined, options: SMSCampaignFilterOptions | null): string[] {
   if (!f) return [];
   const tags: string[] = [];
@@ -227,6 +243,9 @@ export function CampaignsPanel() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [draftToLaunch, setDraftToLaunch] = useState<SMSCampaign | null>(null);
+  const [draftLaunchPreview, setDraftLaunchPreview] = useState<SMSCampaignPreview | null>(null);
+  const [draftLaunchPreviewLoading, setDraftLaunchPreviewLoading] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"all" | "drafts" | "sent">("all");
 
   const load = useCallback(async () => {
@@ -526,6 +545,24 @@ export function CampaignsPanel() {
     }
   };
 
+  const openDraftLaunchConfirm = async (c: SMSCampaign) => {
+    setDraftToLaunch(c);
+    setDraftLaunchPreview(null);
+    setDraftLaunchPreviewLoading(true);
+    try {
+      const res = await smsService.previewCampaign({
+        body: c.body,
+        media_urls: c.media_urls || [],
+        filters: c.filters || {},
+      });
+      setDraftLaunchPreview(res);
+    } catch {
+      setDraftLaunchPreview(null);
+    } finally {
+      setDraftLaunchPreviewLoading(false);
+    }
+  };
+
   const handleLaunchDraft = async (id: string) => {
     setLaunchingId(id);
     try {
@@ -538,6 +575,8 @@ export function CampaignsPanel() {
       toast({ title: "Could not launch", description: errorDetail(err), variant: "destructive" });
     } finally {
       setLaunchingId(null);
+      setDraftToLaunch(null);
+      setDraftLaunchPreview(null);
     }
   };
 
@@ -580,6 +619,20 @@ export function CampaignsPanel() {
   const matchedCount = audiencePreview?.total ?? overview?.audience ?? 0;
   const sampleLeads = audiencePreview?.sample_leads ?? [];
   const blockedLinks = msgPreview?.blocked_links ?? [];
+  const isMms = mediaUrls.length > 0;
+  const segmentsPerMsg = isMms ? 1 : (msgPreview?.segments ?? 1);
+  const unitCostUsd =
+    msgPreview?.unit_cost_usd ??
+    (isMms
+      ? (overview?.mms_cost_per_message_usd ?? 0.025)
+      : (overview?.sms_cost_per_segment_usd ?? 0.0115));
+  const totalBillableUnits = matchedCount * segmentsPerMsg;
+  const estimatedCostUsd =
+    msgPreview &&
+    msgPreview.audience === matchedCount &&
+    typeof msgPreview.estimated_cost_usd === "number"
+      ? msgPreview.estimated_cost_usd
+      : totalBillableUnits * unitCostUsd;
   const canLaunch =
     !!overview?.promo_enabled && !!body.trim() && blockedLinks.length === 0 && matchedCount > 0;
   const canSaveDraft = !!body.trim() && blockedLinks.length === 0;
@@ -1351,21 +1404,40 @@ export function CampaignsPanel() {
               </div>
 
               {/* Footer Summary & Primary Actions (always visible) */}
-              <div className="p-4 border-t bg-background space-y-3 shrink-0">
-                <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-4 border-t bg-background space-y-2.5 shrink-0">
+                <div className="grid grid-cols-3 gap-2 text-xs">
                   <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-                    <p className="text-[11px] text-muted-foreground">Recipients</p>
-                    <p className="font-semibold text-sm">{matchedCount.toLocaleString()}</p>
+                    <p className="text-[10px] text-muted-foreground">Recipients</p>
+                    <p className="font-semibold text-sm tabular-nums">{matchedCount.toLocaleString()}</p>
                   </div>
                   <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-                    <p className="text-[11px] text-muted-foreground">
-                      Est. {mediaUrls.length > 0 ? "MMS" : "SMS segments"}
+                    <p className="text-[10px] text-muted-foreground">
+                      {isMms ? "Est. MMS" : "Est. segments"}
                     </p>
-                    <p className="font-semibold text-sm">
-                      {((msgPreview?.segments ?? 1) * matchedCount).toLocaleString()}
+                    <p className="font-semibold text-sm tabular-nums">
+                      {totalBillableUnits.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="rounded-md bg-primary/10 border border-primary/20 px-2.5 py-1.5">
+                    <p className="text-[10px] text-primary font-medium flex items-center gap-0.5">
+                      <DollarSign className="h-3 w-3 shrink-0" />
+                      Est. Cost
+                    </p>
+                    <p className="font-semibold text-sm text-primary tabular-nums">
+                      {msgPreviewLoading || audienceLoading ? "…" : `~${formatUsd(estimatedCostUsd)}`}
                     </p>
                   </div>
                 </div>
+                <p className="text-[10px] text-muted-foreground flex items-center justify-between gap-2 px-0.5">
+                  <span>
+                    ~{formatUnitRate(unitCostUsd)}/{isMms ? "MMS" : "seg"} incl. carrier fees
+                  </span>
+                  {!isMms && msgPreview?.encoding === "Unicode" && (
+                    <span className="text-amber-600 dark:text-amber-400 font-medium">
+                      Unicode (70/67 chars)
+                    </span>
+                  )}
+                </p>
 
                 <Button
                   className="w-full"
@@ -1374,6 +1446,7 @@ export function CampaignsPanel() {
                 >
                   <Send className="h-4 w-4 mr-2" />
                   {scheduleEnabled && scheduledAt ? "Schedule" : "Send"} to {matchedCount.toLocaleString()}
+                  {matchedCount > 0 && body.trim() ? ` (~${formatUsd(estimatedCostUsd)})` : ""}
                 </Button>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -1526,7 +1599,7 @@ export function CampaignsPanel() {
                               <Button
                                 variant="default"
                                 size="sm"
-                                onClick={() => void handleLaunchDraft(c.id)}
+                                onClick={() => void openDraftLaunchConfirm(c)}
                                 disabled={!overview?.promo_enabled || launchingId === c.id}
                               >
                                 {launchingId === c.id ? (
@@ -1602,9 +1675,17 @@ export function CampaignsPanel() {
                           </div>
                         </div>
                       ) : (
-                        <p className="text-xs text-muted-foreground">
-                          ~{c.total_recipients.toLocaleString()} matching customers when saved
-                        </p>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span>~{c.total_recipients.toLocaleString()} matching customers when saved</span>
+                          {typeof c.estimated_cost_usd === "number" && (
+                            <span className="font-medium text-foreground">
+                              Est. ~{formatUsd(c.estimated_cost_usd)}
+                              {(c.media_urls?.length || 0) > 0
+                                ? " (MMS)"
+                                : ` (${c.estimated_segments ?? 1} seg/msg)`}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -1684,7 +1765,7 @@ export function CampaignsPanel() {
               {scheduleEnabled && scheduledAt ? "Schedule" : "Send"} campaign to {matchedCount.toLocaleString()} customers?
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-2.5 text-sm">
+              <div className="space-y-3 text-sm">
                 {name && <p className="font-medium text-foreground">{name}</p>}
                 {activeFilterTags.length > 0 && (
                   <div className="flex flex-wrap gap-1">
@@ -1695,7 +1776,31 @@ export function CampaignsPanel() {
                     ))}
                   </div>
                 )}
-                <p>Each customer will receive this {mediaUrls.length > 0 ? "MMS" : "SMS"}:</p>
+
+                {/* Estimated Cost Breakdown */}
+                <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-muted-foreground">Estimated Campaign Cost</span>
+                    <span className="text-base font-bold text-primary tabular-nums">
+                      ~{formatUsd(estimatedCostUsd)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>
+                      {isMms
+                        ? `${matchedCount.toLocaleString()} MMS messages`
+                        : `${matchedCount.toLocaleString()} recipients × ${segmentsPerMsg} ${segmentsPerMsg === 1 ? "segment" : "segments"} = ${totalBillableUnits.toLocaleString()} segs`}
+                    </span>
+                    <span className="tabular-nums">
+                      ~{formatUnitRate(unitCostUsd)}/{isMms ? "MMS" : "seg"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground/80 pt-0.5">
+                    Includes estimated US A2P 10DLC carrier fees. Final Twilio billing may vary slightly by carrier and personalized text length.
+                  </p>
+                </div>
+
+                <p>Each customer will receive this {isMms ? "MMS" : "SMS"}:</p>
                 <p className="rounded-md bg-muted p-2.5 text-foreground whitespace-pre-wrap text-xs">
                   {msgPreview?.sample}
                 </p>
@@ -1714,6 +1819,95 @@ export function CampaignsPanel() {
               {scheduleEnabled && scheduledAt ? "Schedule Campaign" : "Send Campaign"}
             </AlertDialogAction>
           </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Draft Launch Confirmation Dialog */}
+      <AlertDialog
+        open={!!draftToLaunch}
+        onOpenChange={(open) => {
+          if (!open && !launchingId) {
+            setDraftToLaunch(null);
+            setDraftLaunchPreview(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          {draftToLaunch && (() => {
+            const draftIsMms = (draftToLaunch.media_urls?.length || 0) > 0;
+            const draftAudience = draftLaunchPreview?.audience ?? draftToLaunch.total_recipients;
+            const draftSegs = draftIsMms
+              ? 1
+              : (draftLaunchPreview?.segments ?? draftToLaunch.estimated_segments ?? 1);
+            const draftUnitCost =
+              draftLaunchPreview?.unit_cost_usd ??
+              (draftIsMms
+                ? (overview?.mms_cost_per_message_usd ?? 0.025)
+                : (overview?.sms_cost_per_segment_usd ?? 0.0115));
+            const draftTotalUnits = draftAudience * draftSegs;
+            const draftEstCost =
+              typeof draftLaunchPreview?.estimated_cost_usd === "number"
+                ? draftLaunchPreview.estimated_cost_usd
+                : draftTotalUnits * draftUnitCost;
+            return (
+              <>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    Send draft to {draftLaunchPreviewLoading ? "…" : draftAudience.toLocaleString()} customers?
+                  </AlertDialogTitle>
+                  <AlertDialogDescription asChild>
+                    <div className="space-y-3 text-sm">
+                      {draftToLaunch.name && (
+                        <p className="font-medium text-foreground">{draftToLaunch.name}</p>
+                      )}
+                      <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            Estimated Campaign Cost
+                          </span>
+                          <span className="text-base font-bold text-primary tabular-nums">
+                            {draftLaunchPreviewLoading ? (
+                              <Loader2 className="h-4 w-4 animate-spin inline" />
+                            ) : (
+                              `~${formatUsd(draftEstCost)}`
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <span>
+                            {draftIsMms
+                              ? `${draftAudience.toLocaleString()} MMS messages`
+                              : `${draftAudience.toLocaleString()} recipients × ${draftSegs} ${draftSegs === 1 ? "segment" : "segments"} = ${draftTotalUnits.toLocaleString()} segs`}
+                          </span>
+                          <span className="tabular-nums">
+                            ~{formatUnitRate(draftUnitCost)}/{draftIsMms ? "MMS" : "seg"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground/80 pt-0.5">
+                          Includes estimated US A2P 10DLC carrier fees. Final Twilio billing may vary slightly.
+                        </p>
+                      </div>
+                      <p className="rounded-md bg-muted p-2.5 text-foreground whitespace-pre-wrap text-xs">
+                        {draftLaunchPreview?.sample || draftToLaunch.body}
+                      </p>
+                    </div>
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={!!launchingId}>Back</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() => void handleLaunchDraft(draftToLaunch.id)}
+                    disabled={!!launchingId || draftLaunchPreviewLoading || draftAudience === 0}
+                  >
+                    {launchingId === draftToLaunch.id && (
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    )}
+                    Send Campaign
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </>
+            );
+          })()}
         </AlertDialogContent>
       </AlertDialog>
     </div>

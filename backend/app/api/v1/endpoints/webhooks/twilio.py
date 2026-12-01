@@ -329,7 +329,22 @@ async def handle_incoming_sms(
         lead_name = f"{lead.first_name} {lead.last_name or ''}".strip() if lead else "Unknown"
 
         if keyword == "opt_out":
-            title, text = "Customer opted out of texts", f"{lead_name} replied {body.strip()}. Texts to them are now blocked."
+            if lead and lead.outcome == "lost":
+                title = "Customer opted out of texts"
+                text = f"{lead_name} replied {body.strip()}. Texts to them are now blocked and the lead was marked as Lost."
+                try:
+                    from app.services.notification_service import emit_lead_updated, emit_stats_refresh
+                    await emit_lead_updated(
+                        str(lead.id),
+                        str(lead.dealership_id) if lead.dealership_id else None,
+                        "stage_changed",
+                        {"stage_id": str(lead.stage_id), "stage_name": lead.stage.display_name if lead.stage else "Lost"},
+                    )
+                    await emit_stats_refresh(str(lead.dealership_id) if lead.dealership_id else None, db=db)
+                except Exception as e:
+                    logger.warning("Failed to emit lead:updated on SMS opt-out: %s", e)
+            else:
+                title, text = "Customer opted out of texts", f"{lead_name} replied {body.strip()}. Texts to them are now blocked."
         elif keyword == "opt_in":
             title, text = "Customer opted back in to texts", f"{lead_name} replied {body.strip()} and can be texted again."
         else:

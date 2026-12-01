@@ -397,7 +397,52 @@ class SMSConversationService:
                 }.get(keyword, f"SMS received from {from_number}"),
             )
 
+            if keyword == sms_consent.KEYWORD_OPT_OUT:
+                await self._mark_lead_lost_on_opt_out(lead, body)
+
         return sms_log, keyword, reply
+
+    async def _mark_lead_lost_on_opt_out(self, lead: Lead, body: str) -> bool:
+        """Mark an active (non-terminal) lead as Lost when the customer replies STOP."""
+        if lead.outcome == "converted" or (lead.stage and lead.stage.is_terminal):
+            return False
+
+        from app.services.lead_stage_service import LeadStageService
+        from app.services.follow_up_schedule_service import cancel_pending_follow_ups_for_lead
+        from app.services.activity import ActivityService
+
+        lost_stage = await LeadStageService.get_stage_by_name(self.db, "lost", lead.dealership_id)
+        if not lost_stage:
+            logger.warning("Could not find 'lost' stage to close lead %s after SMS opt-out", lead.id)
+            return False
+
+        old_stage_name = lead.stage.display_name if lead.stage else "?"
+        now_ts = utc_now()
+        lead.stage_id = lost_stage.id
+        lead.stage = lost_stage
+        lead.is_active = False
+        lead.outcome = "lost"
+        lead.closed_at = now_ts
+        lead.last_activity_at = now_ts
+        await self.db.flush()
+
+        try:
+            await cancel_pending_follow_ups_for_lead(self.db, lead.id)
+        except Exception as e:
+            logger.warning("Failed to cancel follow-ups for lead %s on SMS opt-out: %s", lead.id, e)
+
+        await ActivityService.log_lead_status_change(
+            self.db,
+            user_id=None,
+            lead_id=lead.id,
+            dealership_id=lead.dealership_id,
+            old_status=old_stage_name,
+            new_status=lost_stage.display_name,
+            performer_name="System (SMS Opt-Out)",
+            notes=f"Customer replied {(body or '').strip()}",
+        )
+        await self.db.flush()
+        return True
     
     async def update_delivery_status(
         self,
@@ -553,13 +598,27 @@ class SMSConversationService:
         query = self._apply_lead_scope(query, user_id, dealership_id, dealership_ids)
         return (await self.db.execute(query)).scalar() or 0
 
+    def _pending_reply_condition(self, log=SMSLog, customer=Customer):
+        """Inbound message that genuinely awaits a reply (excludes STOP / opted-out customers)."""
+        return and_(
+            log.direction == MessageDirection.INBOUND,
+            or_(
+                log.category.is_(None),
+                log.category != f"keyword_{sms_consent.KEYWORD_OPT_OUT}",
+            ),
+            customer.sms_opted_out.is_(False),
+            func.upper(func.trim(func.coalesce(log.body, ""))).notin_(
+                sms_consent.OPT_OUT_KEYWORDS
+            ),
+        )
+
     async def _count_pending_reply(
         self,
         user_id: Optional[UUID] = None,
         dealership_id: Optional[UUID] = None,
         dealership_ids: Optional[List[UUID]] = None,
     ) -> int:
-        """Count leads whose latest SMS message is inbound (awaiting a reply)."""
+        """Count leads whose latest SMS message is inbound and awaits a reply (excludes STOP/opted-out)."""
         subq = (
             select(
                 SMSLog.lead_id,
@@ -580,7 +639,8 @@ class SMSConversationService:
                 ),
             )
             .join(Lead, SMSLog.lead_id == Lead.id)
-            .where(SMSLog.direction == MessageDirection.INBOUND)
+            .join(Customer, Lead.customer_id == Customer.id)
+            .where(self._pending_reply_condition())
         )
         query = self._apply_lead_scope(query, user_id, dealership_id, dealership_ids)
         return (await self.db.execute(query)).scalar() or 0
@@ -685,6 +745,7 @@ class SMSConversationService:
                 Customer.first_name,
                 Customer.last_name,
                 Customer.phone,
+                Customer.sms_opted_out,
                 func.coalesce(unread_subq.c.unread_count, 0).label("unread_count"),
             )
             .join(subq, and_(
@@ -706,7 +767,7 @@ class SMSConversationService:
         if unread_only:
             query = query.where(unread_subq.c.unread_count > 0)
         if view == "pending_reply":
-            query = query.where(SMSLog.direction == MessageDirection.INBOUND)
+            query = query.where(self._pending_reply_condition())
 
         query = query.order_by(SMSLog.created_at.desc()).offset(offset).limit(limit)
         result = await self.db.execute(query)
@@ -714,10 +775,19 @@ class SMSConversationService:
 
         conversations = []
         for row in rows:
-            sms, first_name, last_name, phone, unread_count = row
+            sms, first_name, last_name, phone, sms_opted_out, unread_count = row
             media_urls = list(sms.media_urls or []) if isinstance(sms.media_urls, list) else []
             media_content_types = list((sms.meta_data or {}).get("media_content_types") or [])
             fallback_body = _classify_media_label(media_urls, media_content_types) if media_urls else ""
+            is_opt_out_msg = (
+                sms.category == f"keyword_{sms_consent.KEYWORD_OPT_OUT}"
+                or sms_consent.classify_keyword(sms.body or "")[0] == sms_consent.KEYWORD_OPT_OUT
+            )
+            needs_reply = (
+                sms.direction == MessageDirection.INBOUND
+                and not bool(sms_opted_out)
+                and not is_opt_out_msg
+            )
             conversations.append({
                 "lead_id": str(sms.lead_id),
                 "customer_id": str(sms.customer_id) if sms.customer_id else None,
@@ -733,7 +803,9 @@ class SMSConversationService:
                     "media_urls": media_urls,
                     "media_content_types": media_content_types,
                 },
-                "unread_count": unread_count
+                "unread_count": unread_count,
+                "needs_reply": needs_reply,
+                "opted_out": bool(sms_opted_out),
             })
 
         return conversations

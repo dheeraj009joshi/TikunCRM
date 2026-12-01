@@ -93,7 +93,7 @@ class ActivityService:
     async def log_lead_status_change(
         db: AsyncSession,
         *,
-        user_id: UUID,
+        user_id: Optional[UUID],
         lead_id: UUID,
         dealership_id: Optional[UUID],
         old_status: str,

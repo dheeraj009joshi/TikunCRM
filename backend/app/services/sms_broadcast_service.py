@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import String, and_, cast, exists, func, not_, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.permissions import UserRole
 from app.core.timezone import utc_now
 from app.models.campaign_mapping import CampaignMapping
@@ -367,6 +368,23 @@ def build_body(raw_body: str) -> str:
     return sms_consent.prepare_promotional_body(raw_body)
 
 
+def estimate_campaign_cost(
+    segments: int,
+    audience: int,
+    is_mms: bool = False,
+) -> Dict[str, Any]:
+    """Estimate Twilio US A2P 10DLC outbound cost (including typical carrier fees)."""
+    count = max(0, int(audience))
+    segs = 1 if is_mms else max(1, int(segments))
+    unit_cost = settings.mms_cost_per_message_usd if is_mms else settings.sms_cost_per_segment_usd
+    total_segments = count if is_mms else segs * count
+    return {
+        "unit_cost_usd": unit_cost,
+        "total_segments": total_segments,
+        "estimated_cost_usd": round(total_segments * unit_cost, 4),
+    }
+
+
 def preview(
     raw_body: str,
     sample_first_name: str = "María",
@@ -385,13 +403,18 @@ def preview(
         dealership_address="123 Main St, Atlanta, GA",
     )
     has_media = bool(media_urls)
+    segments = 1 if has_media else sms_consent.segment_count(sample)
+    encoding = "MMS" if has_media else ("GSM-7" if sms_consent.is_gsm7(sample) else "Unicode")
+    unit_cost = settings.mms_cost_per_message_usd if has_media else settings.sms_cost_per_segment_usd
     return {
         "final_body": body,
         "sample": sample,
-        "segments": 1 if has_media else sms_consent.segment_count(sample),
+        "segments": segments,
         "characters": len(sample),
         "blocked_links": sms_consent.disallowed_link_hosts(body),
         "is_mms": has_media,
+        "encoding": encoding,
+        "unit_cost_usd": unit_cost,
     }
 
 
