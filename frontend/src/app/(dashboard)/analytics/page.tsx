@@ -68,7 +68,11 @@ import {
     type LeadsBySourceResponse,
     type ActivitiesOverTimeResponse,
 } from "@/services/reports-service"
-import { BarChart, DonutChart, AreaChart } from "@tremor/react"
+import {
+    AnalyticsBarChart,
+    AnalyticsAreaChart,
+    AnalyticsDonutChart,
+} from "@/components/analytics/analytics-charts"
 import { PartnerStoreService, type PartnerStore } from "@/services/partner-store-service"
 import { TeamService } from "@/services/team-service"
 import { LeadStageService, type LeadStage } from "@/services/lead-stage-service"
@@ -98,23 +102,35 @@ function SummaryCard({
     value,
     icon: Icon,
     description,
+    tone = "default",
 }: {
     title: string
     value: number | string
     icon: React.ComponentType<{ className?: string }>
     description?: string
+    tone?: "default" | "blue" | "amber" | "emerald"
 }) {
+    const iconTone =
+        tone === "blue"
+            ? "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+            : tone === "amber"
+                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                : tone === "emerald"
+                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "bg-muted text-muted-foreground"
     return (
-        <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">{title}</CardTitle>
-                <Icon className="h-4 w-4 text-muted-foreground" />
+        <Card className="border-border/70 shadow-sm hover:shadow transition-shadow">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1.5 pt-4 px-4">
+                <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{title}</CardTitle>
+                <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${iconTone}`}>
+                    <Icon className="h-3.5 w-3.5" />
+                </span>
             </CardHeader>
-            <CardContent>
-                <div className="text-2xl font-bold">
+            <CardContent className="px-4 pb-4">
+                <div className="text-2xl font-bold tracking-tight tabular-nums">
                     {typeof value === "number" ? value.toLocaleString() : value}
                 </div>
-                {description && <p className="text-xs text-muted-foreground">{description}</p>}
+                {description && <p className="text-xs text-muted-foreground mt-0.5 truncate" title={description}>{description}</p>}
             </CardContent>
         </Card>
     )
@@ -655,11 +671,10 @@ function AnalyticsPageContent() {
                 </div>
             </div>
 
-            {/* Shared Date Range Bar — stays consistent across Overview, Leads Analysis, and Store Comparison */}
-            <Card>
-                <CardContent className="pt-4 pb-4 space-y-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-medium text-muted-foreground mr-1">Months (multi-select):</span>
+            {/* Unified Compact Date Control Bar — shared across all tabs */}
+            <Card className="border-border/70 shadow-sm">
+                <CardContent className="py-3 px-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
                         {recentMonths.map((mo) => {
                             const active = selectedMonths.includes(mo.key)
                             return (
@@ -668,7 +683,7 @@ function AnalyticsPageContent() {
                                     type="button"
                                     size="sm"
                                     variant={active ? "default" : "outline"}
-                                    className="h-7 px-2.5 text-xs"
+                                    className="h-7 px-2.5 text-xs rounded-full"
                                     onClick={() => handleToggleMonth(mo.key)}
                                 >
                                     {mo.label}
@@ -678,17 +693,17 @@ function AnalyticsPageContent() {
                         <div className="h-4 w-px bg-border mx-1 hidden sm:block" />
                         {(
                             [
-                                ["last_30", "Last 30d"],
-                                ["last_60", "Last 60d"],
-                                ["last_90", "Last 90d"],
+                                ["last_30", "30d"],
+                                ["last_60", "60d"],
+                                ["last_90", "90d"],
                             ] as const
                         ).map(([modeKey, lbl]) => (
                             <Button
                                 key={modeKey}
                                 type="button"
                                 size="sm"
-                                variant={dateMode === modeKey ? "default" : "ghost"}
-                                className="h-7 px-2.5 text-xs"
+                                variant={dateMode === modeKey ? "secondary" : "ghost"}
+                                className="h-7 px-2 text-xs rounded-full"
                                 onClick={() => handleDateModeChange(modeKey)}
                             >
                                 {lbl}
@@ -696,70 +711,35 @@ function AnalyticsPageContent() {
                         ))}
                     </div>
 
-                    <div className="flex flex-wrap items-end gap-3">
-                        <div className="flex flex-col gap-1">
-                            <label className="text-xs text-muted-foreground">Date Mode</label>
-                            <Select value={dateMode} onValueChange={(v) => handleDateModeChange(v as DateMode)}>
-                                <SelectTrigger className="w-[155px] h-9">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="mtd">This month (MTD)</SelectItem>
-                                    <SelectItem value="last_month">Last month</SelectItem>
-                                    <SelectItem value="months">Selected months</SelectItem>
-                                    <SelectItem value="last_30">Last 30 days</SelectItem>
-                                    <SelectItem value="last_60">Last 60 days</SelectItem>
-                                    <SelectItem value="last_90">Last 90 days</SelectItem>
-                                    <SelectItem value="range">Custom range</SelectItem>
-                                    <SelectItem value="single">Single date</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        {dateMode === "single" ? (
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">Date</label>
-                                <input
-                                    type="date"
-                                    value={singleDate}
-                                    onChange={(e) => setSingleDate(e.target.value)}
-                                    className="h-9 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
-                                />
-                            </div>
-                        ) : (
-                            <>
-                                <div className="flex flex-col gap-1">
-                                    <label className="text-xs text-muted-foreground">From</label>
-                                    <input
-                                        type="date"
-                                        value={dateFrom}
-                                        onChange={(e) => {
-                                            const nextFrom = e.target.value
-                                            setDateFrom(nextFrom)
-                                            if (nextFrom) {
-                                                // Auto-set To to the last day of that month for quick month-by-month review
-                                                setDateTo(lastDayOfSameMonth(nextFrom))
-                                            }
-                                            setDateMode("range")
-                                            setSelectedMonths([])
-                                        }}
-                                        className="h-9 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
-                                    />
-                                </div>
-                                <div className="flex flex-col gap-1">
-                                    <label className="text-xs text-muted-foreground">To</label>
-                                    <input
-                                        type="date"
-                                        value={dateTo}
-                                        onChange={(e) => {
-                                            setDateTo(e.target.value)
-                                            setDateMode("range")
-                                            setSelectedMonths([])
-                                        }}
-                                        className="h-9 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
-                                    />
-                                </div>
-                            </>
-                        )}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <input
+                            type="date"
+                            value={dateFrom}
+                            aria-label="From date"
+                            onChange={(e) => {
+                                const nextFrom = e.target.value
+                                setDateFrom(nextFrom)
+                                if (nextFrom) {
+                                    // Auto-set To to the last day of that month for quick month-by-month review
+                                    setDateTo(lastDayOfSameMonth(nextFrom))
+                                }
+                                setDateMode("range")
+                                setSelectedMonths([])
+                            }}
+                            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+                        />
+                        <span className="text-xs text-muted-foreground">to</span>
+                        <input
+                            type="date"
+                            value={dateTo}
+                            aria-label="To date"
+                            onChange={(e) => {
+                                setDateTo(e.target.value)
+                                setDateMode("range")
+                                setSelectedMonths([])
+                            }}
+                            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+                        />
                     </div>
                 </CardContent>
             </Card>
@@ -970,11 +950,12 @@ function AnalyticsPageContent() {
                                     </Badge>
                                 )}
                             </div>
-                            <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+                            <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
                                 <SummaryCard
                                     title="Appointments Set"
                                     value={analysis.summary.total_appointments}
                                     icon={Calendar}
+                                    tone="blue"
                                     description={
                                         (analysis.summary.appointments_from_past_leads_in_period ?? 0) > 0
                                             ? `${analysis.summary.appointments_from_past_leads_in_period} from prior months' leads`
@@ -985,6 +966,7 @@ function AnalyticsPageContent() {
                                     title="Check-ins"
                                     value={analysis.summary.total_check_ins_in_period}
                                     icon={LogIn}
+                                    tone="amber"
                                     description={
                                         (analysis.summary.check_ins_from_past_leads_in_period ?? 0) > 0
                                             ? `${analysis.summary.check_ins_from_past_leads_in_period} from prior months' leads`
@@ -998,12 +980,14 @@ function AnalyticsPageContent() {
                                         analysis.summary.total_appointments
                                     )}
                                     icon={LogIn}
+                                    tone="amber"
                                     description="Check-ins ÷ Appointments Set"
                                 />
                                 <SummaryCard
                                     title="Converted (Sold)"
                                     value={analysis.summary.converted_leads}
                                     icon={CheckCircle}
+                                    tone="emerald"
                                     description="Sold in selected period"
                                 />
                                 <SummaryCard
@@ -1013,15 +997,23 @@ function AnalyticsPageContent() {
                                         analysis.summary.total_check_ins_in_period
                                     )}
                                     icon={CheckCircle}
+                                    tone="emerald"
                                     description="Converted ÷ Check-ins"
                                 />
                             </div>
                         </div>
 
                         {/* Secondary Activity Strip */}
-                        <div className="grid gap-4 grid-cols-2 md:grid-cols-2 max-w-md">
-                            <SummaryCard title="Notes Added" value={analysis.summary.total_notes} icon={FileText} />
-                            <SummaryCard title="Follow-ups" value={analysis.summary.total_follow_ups} icon={ClipboardList} />
+                        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border/60 bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5">
+                                <FileText className="h-3.5 w-3.5" />
+                                Notes added: <strong className="text-foreground tabular-nums">{analysis.summary.total_notes.toLocaleString()}</strong>
+                            </span>
+                            <span className="text-border">|</span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <ClipboardList className="h-3.5 w-3.5" />
+                                Follow-ups: <strong className="text-foreground tabular-nums">{analysis.summary.total_follow_ups.toLocaleString()}</strong>
+                            </span>
                         </div>
 
                         {/* Monthly Performance Over Time Chart + Day-of-Week Heat Grid */}
@@ -1038,7 +1030,7 @@ function AnalyticsPageContent() {
                                 </CardHeader>
                                 <CardContent>
                                     {analysis.monthly_trend && analysis.monthly_trend.length > 0 ? (
-                                        <BarChart
+                                        <AnalyticsBarChart
                                             data={analysis.monthly_trend.map((m) => ({
                                                 Month: m.label,
                                                 Leads: m.leads,
@@ -1049,7 +1041,7 @@ function AnalyticsPageContent() {
                                             index="Month"
                                             categories={["Leads", "Appts Set", "Check-ins", "Converted"]}
                                             colors={["slate", "blue", "amber", "emerald"]}
-                                            className="h-64"
+                                            height={260}
                                             valueFormatter={(v) => v.toLocaleString()}
                                         />
                                     ) : (
@@ -1129,19 +1121,23 @@ function AnalyticsPageContent() {
                     </div>
 
                     <div className="grid gap-4 md:grid-cols-2">
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-base">Leads over time</CardTitle>
-                                <p className="text-xs text-muted-foreground">Created vs converted by day</p>
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Leads Over Time</CardTitle>
+                                <p className="text-xs text-muted-foreground">Created vs. converted by day</p>
                             </CardHeader>
                             <CardContent>
                                 {leadsOverTime && leadsOverTime.series.length > 0 ? (
-                                    <AreaChart
-                                        data={leadsOverTime.series}
+                                    <AnalyticsAreaChart
+                                        data={leadsOverTime.series.map((d) => ({
+                                            date: d.date,
+                                            Created: d.leads_created,
+                                            Converted: d.leads_converted,
+                                        }))}
                                         index="date"
-                                        categories={["leads_created", "leads_converted"]}
+                                        categories={["Created", "Converted"]}
                                         colors={["blue", "emerald"]}
-                                        className="h-64"
+                                        height={250}
                                         valueFormatter={(v) => v.toLocaleString()}
                                     />
                                 ) : (
@@ -1149,19 +1145,21 @@ function AnalyticsPageContent() {
                                 )}
                             </CardContent>
                         </Card>
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-base">Leads by stage</CardTitle>
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Leads by Stage</CardTitle>
+                                <p className="text-xs text-muted-foreground">Current pipeline distribution</p>
                             </CardHeader>
                             <CardContent>
                                 {leadsByStage && leadsByStage.items.length > 0 ? (
-                                    <DonutChart
-                                        data={leadsByStage.items}
-                                        category="count"
-                                        index="stage_name"
-                                        colors={["blue", "emerald", "amber", "violet", "rose", "cyan"]}
-                                        className="h-64"
-                                        valueFormatter={(v) => v.toLocaleString()}
+                                    <AnalyticsDonutChart
+                                        data={leadsByStage.items.map((item) => ({
+                                            name: item.stage_name,
+                                            value: item.count,
+                                        }))}
+                                        colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
+                                        height={230}
+                                        centerLabel="Leads"
                                     />
                                 ) : (
                                     <p className="text-sm text-muted-foreground py-8 text-center">No data for selected filters</p>
@@ -1171,38 +1169,43 @@ function AnalyticsPageContent() {
                     </div>
 
                     <div className="grid gap-4 md:grid-cols-2">
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-base">Leads by source</CardTitle>
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Leads by Source</CardTitle>
+                                <p className="text-xs text-muted-foreground">Inbound channel mix</p>
                             </CardHeader>
                             <CardContent>
                                 {leadsBySource && leadsBySource.items.length > 0 ? (
-                                    <DonutChart
-                                        data={leadsBySource.items}
-                                        category="count"
-                                        index="source"
+                                    <AnalyticsDonutChart
+                                        data={leadsBySource.items.map((item) => ({
+                                            name: item.source.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+                                            value: item.count,
+                                        }))}
                                         colors={["emerald", "blue", "amber", "violet", "rose", "teal"]}
-                                        className="h-64"
-                                        valueFormatter={(v) => v.toLocaleString()}
+                                        height={230}
+                                        centerLabel="Sources"
                                     />
                                 ) : (
                                     <p className="text-sm text-muted-foreground py-8 text-center">No data for selected filters</p>
                                 )}
                             </CardContent>
                         </Card>
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-base">Notes over time</CardTitle>
-                                <p className="text-xs text-muted-foreground">Notes added by day</p>
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Notes Over Time</CardTitle>
+                                <p className="text-xs text-muted-foreground">Daily team notes activity</p>
                             </CardHeader>
                             <CardContent>
                                 {activitiesOverTime && activitiesOverTime.series.length > 0 ? (
-                                    <BarChart
-                                        data={activitiesOverTime.series}
+                                    <AnalyticsBarChart
+                                        data={activitiesOverTime.series.map((d) => ({
+                                            date: d.date,
+                                            Notes: d.notes,
+                                        }))}
                                         index="date"
-                                        categories={["notes"]}
+                                        categories={["Notes"]}
                                         colors={["emerald"]}
-                                        className="h-64"
+                                        height={250}
                                         valueFormatter={(v) => v.toLocaleString()}
                                     />
                                 ) : (
@@ -1222,9 +1225,9 @@ function AnalyticsPageContent() {
                         </CardHeader>
                         <CardContent>
                             {analysis.salespeople.length > 0 ? (
-                                <BarChart
+                                <AnalyticsBarChart
                                     data={analysis.salespeople.map((r) => ({
-                                        name: r.user_name.length > 12 ? r.user_name.slice(0, 12) + "…" : r.user_name,
+                                        name: r.user_name.length > 14 ? r.user_name.slice(0, 14) + "…" : r.user_name,
                                         Leads: r.leads_assigned,
                                         Notes: r.notes_added,
                                         "Check-ins": r.check_ins_in_period,
@@ -1232,7 +1235,7 @@ function AnalyticsPageContent() {
                                     index="name"
                                     categories={["Leads", "Notes", "Check-ins"]}
                                     colors={["blue", "emerald", "amber"]}
-                                    className="h-72"
+                                    height={280}
                                     valueFormatter={(v) => v.toLocaleString()}
                                 />
                             ) : null}

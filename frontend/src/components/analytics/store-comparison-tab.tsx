@@ -17,7 +17,11 @@ import {
     Percent,
     TrendingUp,
 } from "lucide-react"
-import { BarChart } from "@tremor/react"
+import {
+    AnalyticsBarChart,
+    AnalyticsDonutChart,
+    AnalyticsComposedChart,
+} from "@/components/analytics/analytics-charts"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -358,64 +362,68 @@ export function StoreComparisonTab({
                 </CardHeader>
                 <CardContent className="space-y-3">
                     <div className="flex flex-wrap items-end gap-3">
-                        <div className="flex flex-col gap-1">
-                            <label className="text-xs text-muted-foreground">Date</label>
-                            <Select
-                                value={dateMode}
-                                onValueChange={(v) => handleDateModeChange(v as DateMode)}
-                            >
-                                <SelectTrigger className="w-[160px]">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="mtd">This month (MTD)</SelectItem>
-                                    <SelectItem value="last_month">Last month</SelectItem>
-                                    <SelectItem value="range">Date range</SelectItem>
-                                    <SelectItem value="single">Single date</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        {dateMode === "single" ? (
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">Date</label>
-                                <input
-                                    type="date"
-                                    value={singleDate}
-                                    onChange={(e) => setSingleDate(e.target.value)}
-                                    className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                />
-                            </div>
-                        ) : (
+                        {!(sharedDateFrom && sharedDateTo) && (
                             <>
                                 <div className="flex flex-col gap-1">
-                                    <label className="text-xs text-muted-foreground">From</label>
-                                    <input
-                                        type="date"
-                                        value={dateFrom}
-                                        onChange={(e) => {
-                                            setDateFrom(e.target.value)
-                                            if (dateMode === "mtd" || dateMode === "last_month") {
-                                                setDateMode("range")
-                                            }
-                                        }}
-                                        className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                    />
+                                    <label className="text-xs text-muted-foreground">Date</label>
+                                    <Select
+                                        value={dateMode}
+                                        onValueChange={(v) => handleDateModeChange(v as DateMode)}
+                                    >
+                                        <SelectTrigger className="w-[160px]">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="mtd">This month (MTD)</SelectItem>
+                                            <SelectItem value="last_month">Last month</SelectItem>
+                                            <SelectItem value="range">Date range</SelectItem>
+                                            <SelectItem value="single">Single date</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
-                                <div className="flex flex-col gap-1">
-                                    <label className="text-xs text-muted-foreground">To</label>
-                                    <input
-                                        type="date"
-                                        value={dateTo}
-                                        onChange={(e) => {
-                                            setDateTo(e.target.value)
-                                            if (dateMode === "mtd" || dateMode === "last_month") {
-                                                setDateMode("range")
-                                            }
-                                        }}
-                                        className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                    />
-                                </div>
+
+                                {dateMode === "single" ? (
+                                    <div className="flex flex-col gap-1">
+                                        <label className="text-xs text-muted-foreground">Date</label>
+                                        <input
+                                            type="date"
+                                            value={singleDate}
+                                            onChange={(e) => setSingleDate(e.target.value)}
+                                            className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                        />
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className="flex flex-col gap-1">
+                                            <label className="text-xs text-muted-foreground">From</label>
+                                            <input
+                                                type="date"
+                                                value={dateFrom}
+                                                onChange={(e) => {
+                                                    setDateFrom(e.target.value)
+                                                    if (dateMode === "mtd" || dateMode === "last_month") {
+                                                        setDateMode("range")
+                                                    }
+                                                }}
+                                                className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                            />
+                                        </div>
+                                        <div className="flex flex-col gap-1">
+                                            <label className="text-xs text-muted-foreground">To</label>
+                                            <input
+                                                type="date"
+                                                value={dateTo}
+                                                onChange={(e) => {
+                                                    setDateTo(e.target.value)
+                                                    if (dateMode === "mtd" || dateMode === "last_month") {
+                                                        setDateMode("range")
+                                                    }
+                                                }}
+                                                className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                            />
+                                        </div>
+                                    </>
+                                )}
                             </>
                         )}
 
@@ -615,7 +623,7 @@ export function StoreComparisonTab({
 
                     {/* Side-by-side comparison charts */}
                     <div className="grid gap-4 lg:grid-cols-2">
-                        <Card>
+                        <Card className="border-border/70 shadow-sm">
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base">Funnel Volume by Store</CardTitle>
                                 <p className="text-xs text-muted-foreground">
@@ -623,35 +631,98 @@ export function StoreComparisonTab({
                                 </p>
                             </CardHeader>
                             <CardContent>
-                                <BarChart
-                                    className="h-72 mt-2"
+                                <AnalyticsBarChart
                                     data={volumeChartData}
                                     index="Store"
                                     categories={["Leads", "Appts Set", "Check-ins", "Sold"]}
-                                    colors={["blue", "amber", "violet", "emerald"]}
-                                    yAxisWidth={44}
-                                    showAnimation
+                                    colors={["slate", "blue", "amber", "emerald"]}
+                                    height={280}
                                 />
                             </CardContent>
                         </Card>
 
-                        <Card>
+                        <Card className="border-border/70 shadow-sm">
                             <CardHeader className="pb-2">
-                                <CardTitle className="text-base">Conversion &amp; Close Rates by Store</CardTitle>
+                                <CardTitle className="text-base">Funnel Efficiency Rates by Store</CardTitle>
                                 <p className="text-xs text-muted-foreground">
-                                    Lead-to-sold conversion % vs. showroom check-in close %.
+                                    Compare Appt Set %, Check-in %, and Show-to-Close % across stores.
                                 </p>
                             </CardHeader>
                             <CardContent>
-                                <BarChart
-                                    className="h-72 mt-2"
-                                    data={rateChartData}
+                                <AnalyticsBarChart
+                                    data={comparedStores.map((s) => ({
+                                        Store: s.name,
+                                        "Appt Set %": s.appt_set_rate ?? 0,
+                                        "Check-in %": s.check_in_rate ?? 0,
+                                        "Show-to-Close %": s.show_to_close_rate ?? 0,
+                                    }))}
                                     index="Store"
-                                    categories={["Conversion %", "Show-to-Close %"]}
-                                    colors={["emerald", "cyan"]}
+                                    categories={["Appt Set %", "Check-in %", "Show-to-Close %"]}
+                                    colors={["blue", "amber", "emerald"]}
                                     valueFormatter={(v) => `${v}%`}
-                                    yAxisWidth={48}
-                                    showAnimation
+                                    height={280}
+                                />
+                            </CardContent>
+                        </Card>
+                    </div>
+
+                    {/* Executive Store Share & Close-Rate Overlay Charts */}
+                    <div className="grid gap-4 lg:grid-cols-3">
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Sales Share by Store</CardTitle>
+                                <p className="text-xs text-muted-foreground">Percentage of total cars sold</p>
+                            </CardHeader>
+                            <CardContent>
+                                <AnalyticsDonutChart
+                                    data={comparedStores.map((s) => ({
+                                        name: s.name,
+                                        value: s.converted_leads,
+                                    }))}
+                                    colors={["emerald", "blue", "amber", "violet", "rose", "cyan"]}
+                                    height={210}
+                                    centerLabel="Sold"
+                                />
+                            </CardContent>
+                        </Card>
+
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Showroom Check-ins Share</CardTitle>
+                                <p className="text-xs text-muted-foreground">Traffic distribution across partner stores</p>
+                            </CardHeader>
+                            <CardContent>
+                                <AnalyticsDonutChart
+                                    data={comparedStores.map((s) => ({
+                                        name: s.name,
+                                        value: s.check_ins,
+                                    }))}
+                                    colors={["blue", "amber", "emerald", "violet", "cyan", "rose"]}
+                                    height={210}
+                                    centerLabel="Check-ins"
+                                />
+                            </CardContent>
+                        </Card>
+
+                        <Card className="border-border/70 shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-base">Check-ins vs. Close Rate</CardTitle>
+                                <p className="text-xs text-muted-foreground">Volume bars with Show-to-Close % trend line</p>
+                            </CardHeader>
+                            <CardContent>
+                                <AnalyticsComposedChart
+                                    data={comparedStores.map((s) => ({
+                                        Store: s.name,
+                                        "Check-ins": s.check_ins,
+                                        Sold: s.converted_leads,
+                                        "Close %": s.show_to_close_rate ?? 0,
+                                    }))}
+                                    index="Store"
+                                    barCategories={["Check-ins", "Sold"]}
+                                    lineCategory="Close %"
+                                    barColors={["blue", "emerald"]}
+                                    lineColor="amber"
+                                    height={230}
                                 />
                             </CardContent>
                         </Card>

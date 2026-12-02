@@ -82,6 +82,7 @@ import {
     type CohortDrillLead,
 } from "@/services/reports-service"
 import { ActivityService, ACTIVITY_TYPE_INFO, type Activity } from "@/services/activity-service"
+import { AnalyticsBarChart, AnalyticsDonutChart } from "@/components/analytics/analytics-charts"
 import type { PartnerStore } from "@/services/partner-store-service"
 import type { LeadStage } from "@/services/lead-stage-service"
 
@@ -1009,61 +1010,65 @@ export function LeadsAnalysisTab({
                     </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                    <div className="flex flex-wrap items-end gap-3">
-                        <div className="flex flex-col gap-1">
-                            <label className="text-xs text-muted-foreground">Period</label>
-                            <Select value={dateMode} onValueChange={(v) => handleDateModeChange(v as CohortDateMode)}>
-                                <SelectTrigger className="w-[155px] h-9">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="today">Today</SelectItem>
-                                    <SelectItem value="yesterday">Yesterday</SelectItem>
-                                    <SelectItem value="last_7">Last 7 days</SelectItem>
-                                    <SelectItem value="mtd">This month (MTD)</SelectItem>
-                                    <SelectItem value="last_month">Last month</SelectItem>
-                                    <SelectItem value="range">Custom range</SelectItem>
-                                    <SelectItem value="single">Single date</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        {dateMode === "single" ? (
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">Date</label>
-                                <input
-                                    type="date"
-                                    value={singleDate}
-                                    onChange={(e) => setSingleDate(e.target.value)}
-                                    className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                                />
-                            </div>
-                        ) : (
+                    <div className="flex flex-wrap items-center gap-3">
+                        {!(sharedDateFrom && sharedDateTo) && (
                             <>
                                 <div className="flex flex-col gap-1">
-                                    <label className="text-xs text-muted-foreground">From</label>
-                                    <input
-                                        type="date"
-                                        value={dateFrom}
-                                        onChange={(e) => {
-                                            setDateFrom(e.target.value)
-                                            if (dateMode !== "range") setDateMode("range")
-                                        }}
-                                        className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                                    />
+                                    <label className="text-xs text-muted-foreground">Period</label>
+                                    <Select value={dateMode} onValueChange={(v) => handleDateModeChange(v as CohortDateMode)}>
+                                        <SelectTrigger className="w-[155px] h-9">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="today">Today</SelectItem>
+                                            <SelectItem value="yesterday">Yesterday</SelectItem>
+                                            <SelectItem value="last_7">Last 7 days</SelectItem>
+                                            <SelectItem value="mtd">This month (MTD)</SelectItem>
+                                            <SelectItem value="last_month">Last month</SelectItem>
+                                            <SelectItem value="range">Custom range</SelectItem>
+                                            <SelectItem value="single">Single date</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
-                                <div className="flex flex-col gap-1">
-                                    <label className="text-xs text-muted-foreground">To</label>
-                                    <input
-                                        type="date"
-                                        value={dateTo}
-                                        onChange={(e) => {
-                                            setDateTo(e.target.value)
-                                            if (dateMode !== "range") setDateMode("range")
-                                        }}
-                                        className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                                    />
-                                </div>
+
+                                {dateMode === "single" ? (
+                                    <div className="flex flex-col gap-1">
+                                        <label className="text-xs text-muted-foreground">Date</label>
+                                        <input
+                                            type="date"
+                                            value={singleDate}
+                                            onChange={(e) => setSingleDate(e.target.value)}
+                                            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                                        />
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className="flex flex-col gap-1">
+                                            <label className="text-xs text-muted-foreground">From</label>
+                                            <input
+                                                type="date"
+                                                value={dateFrom}
+                                                onChange={(e) => {
+                                                    setDateFrom(e.target.value)
+                                                    if (dateMode !== "range") setDateMode("range")
+                                                }}
+                                                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                                            />
+                                        </div>
+                                        <div className="flex flex-col gap-1">
+                                            <label className="text-xs text-muted-foreground">To</label>
+                                            <input
+                                                type="date"
+                                                value={dateTo}
+                                                onChange={(e) => {
+                                                    setDateTo(e.target.value)
+                                                    if (dateMode !== "range") setDateMode("range")
+                                                }}
+                                                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                                            />
+                                        </div>
+                                    </>
+                                )}
                             </>
                         )}
 
@@ -1367,6 +1372,101 @@ export function LeadsAnalysisTab({
                                 ))}
                             </CardContent>
                         </Card>
+
+                        {/* Visual Cohort Charts — Campaigns, Brand Mix, Stages & Appointment Outcomes */}
+                        <div className="grid gap-4 lg:grid-cols-2">
+                            <Card className="border-border/70 shadow-sm">
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base">Top Campaigns Performance</CardTitle>
+                                    <CardDescription>
+                                        Customers, appointments set, showed up, and sold for top campaigns
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    {data.campaigns.length > 0 ? (
+                                        <AnalyticsBarChart
+                                            data={data.campaigns.slice(0, 7).map((c) => ({
+                                                Campaign: c.campaign_name.length > 18 ? `${c.campaign_name.slice(0, 17)}…` : c.campaign_name,
+                                                Customers: c.leads,
+                                                "Appt Set": c.appt_set,
+                                                Showed: c.showed_up,
+                                                Sold: c.converted,
+                                            }))}
+                                            index="Campaign"
+                                            categories={["Customers", "Appt Set", "Showed", "Sold"]}
+                                            colors={["slate", "blue", "amber", "emerald"]}
+                                            height={260}
+                                        />
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground py-8 text-center">No campaign data in this period</p>
+                                    )}
+                                </CardContent>
+                            </Card>
+
+                            <Card className="border-border/70 shadow-sm">
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base">Customers by Brand / Category</CardTitle>
+                                    <CardDescription>Share of incoming customers across campaign brands</CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    {data.campaigns.length > 0 ? (
+                                        <AnalyticsDonutChart
+                                            data={Object.entries(
+                                                data.campaigns.reduce<Record<string, number>>((acc, c) => {
+                                                    const b = c.brand_category || "General"
+                                                    acc[b] = (acc[b] || 0) + c.leads
+                                                    return acc
+                                                }, {})
+                                            )
+                                                .sort((a, b) => b[1] - a[1])
+                                                .map(([name, value]) => ({ name, value }))}
+                                            colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
+                                            height={230}
+                                            centerLabel="Customers"
+                                        />
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground py-8 text-center">No brand data in this period</p>
+                                    )}
+                                </CardContent>
+                            </Card>
+
+                            <Card className="border-border/70 shadow-sm">
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base">Pipeline Stage Distribution</CardTitle>
+                                    <CardDescription>Where this cohort&apos;s customers sit right now</CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    <AnalyticsDonutChart
+                                        data={data.stages.map((st) => ({
+                                            name: st.display_name,
+                                            value: st.count,
+                                            color: st.color || undefined,
+                                        }))}
+                                        colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
+                                        height={220}
+                                        centerLabel="Stages"
+                                    />
+                                </CardContent>
+                            </Card>
+
+                            <Card className="border-border/70 shadow-sm">
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base">Appointment Outcomes</CardTitle>
+                                    <CardDescription>Show-up, no-show, cancelled, and rescheduled mix</CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    <AnalyticsDonutChart
+                                        data={data.appointments.by_status.map((st) => ({
+                                            name: st.label,
+                                            value: st.count,
+                                        }))}
+                                        colors={["emerald", "blue", "rose", "amber", "violet", "slate"]}
+                                        height={220}
+                                        centerLabel="Appts"
+                                    />
+                                </CardContent>
+                            </Card>
+                        </div>
                     </div>
 
                     {/* Section 2: Team & BDC Productivity Matrix */}

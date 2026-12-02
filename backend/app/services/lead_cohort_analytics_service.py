@@ -31,6 +31,7 @@ from app.models.appointment import Appointment, AppointmentStatus
 from app.models.call_log import CallDirection, CallLog, CallStatus
 from app.models.campaign_mapping import CampaignMapping
 from app.models.campaign_mapping_version import CampaignMappingVersion
+from app.models.customer import Customer
 from app.models.customer_stip_document import CustomerStipDocument
 from app.models.follow_up import FollowUp
 from app.models.lead import Lead, LeadSource
