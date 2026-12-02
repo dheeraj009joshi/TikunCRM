@@ -171,6 +171,9 @@ class DealershipSummary(BaseModel):
     appointments_contacted_saturday: int
     # Showroom check-ins in period
     total_check_ins_in_period: int
+    # Pipeline / past-month lead attribution in period (lead.created_at < date_from)
+    appointments_from_past_leads_in_period: int = 0
+    check_ins_from_past_leads_in_period: int = 0
 
 
 class SalespersonAnalysisRow(BaseModel):
@@ -224,12 +227,32 @@ class PartnerStoreCheckInRow(BaseModel):
     check_in_count: int
 
 
+class DayOfWeekHeatRow(BaseModel):
+    """Day-of-week activity counts in the selected period (0=Mon .. 6=Sun)."""
+    day_index: int
+    day_label: str
+    appointments_set: int = 0
+    check_ins: int = 0
+
+
+class MonthlyTrendRow(BaseModel):
+    """Monthly performance rollup for charts."""
+    month: str  # YYYY-MM
+    label: str  # e.g. "Nov 2026"
+    leads: int = 0
+    appointments_set: int = 0
+    check_ins: int = 0
+    converted: int = 0
+
+
 class DealershipAnalysisResponse(BaseModel):
     summary: DealershipSummary
     salespeople: List[SalespersonAnalysisRow]
     check_ins: List[CheckInRow] = []  # Check-ins in period (for dedicated table)
     sold_by_partner_store: List[PartnerStoreSoldRow] = []
     check_ins_by_partner_store: List[PartnerStoreCheckInRow] = []
+    day_of_week_heatmap: List[DayOfWeekHeatRow] = []
+    monthly_trend: List[MonthlyTrendRow] = []
 
 
 class LeadsOverTimeItem(BaseModel):
@@ -1222,6 +1245,8 @@ async def get_dealership_analysis(
 
     # Check-ins in period (showroom visits with checked_in_at in date range)
     total_check_ins_in_period = 0
+    appointments_from_past_leads_in_period = 0
+    check_ins_from_past_leads_in_period = 0
     if lead_ids and activity_date_from is not None and activity_date_to is not None and not no_matching_leads:
         check_in_filters = [
             ShowroomVisit.dealership_id == resolved_dealership_id,
@@ -1233,6 +1258,35 @@ async def get_dealership_analysis(
             select(func.count()).select_from(ShowroomVisit).where(and_(*check_in_filters))
         )
         total_check_ins_in_period = check_in_result.scalar() or 0
+
+        # Appointments set in period whose lead was created BEFORE the period (long pipeline lifecycle)
+        past_appt_res = await db.execute(
+            select(func.count())
+            .select_from(Appointment)
+            .join(Lead, Lead.id == Appointment.lead_id)
+            .where(
+                and_(
+                    appt_filters_base,
+                    Appointment.status.in_(APPOINTMENT_SET_STATUSES),
+                    Lead.created_at < activity_date_from,
+                )
+            )
+        )
+        appointments_from_past_leads_in_period = past_appt_res.scalar() or 0
+
+        # Check-ins in period whose lead was created BEFORE the period
+        past_ci_res = await db.execute(
+            select(func.count())
+            .select_from(ShowroomVisit)
+            .join(Lead, Lead.id == ShowroomVisit.lead_id)
+            .where(
+                and_(
+                    *check_in_filters,
+                    Lead.created_at < activity_date_from,
+                )
+            )
+        )
+        check_ins_from_past_leads_in_period = past_ci_res.scalar() or 0
 
     summary = DealershipSummary(
         total_leads=total_leads,
@@ -1249,6 +1303,8 @@ async def get_dealership_analysis(
         outbound_calls_friday=outbound_calls_friday,
         appointments_contacted_saturday=appointments_contacted_saturday,
         total_check_ins_in_period=total_check_ins_in_period,
+        appointments_from_past_leads_in_period=appointments_from_past_leads_in_period,
+        check_ins_from_past_leads_in_period=check_ins_from_past_leads_in_period,
     )
 
     # --- Latest note content per salesperson: one row per assigned_to via subquery (avoids loading all rows) ---
@@ -1526,22 +1582,28 @@ async def get_dealership_analysis(
                 if row[0]:
                     sp_data[row[0]]["appointments_contacted_saturday"] = row[1] or 0
 
-        # Check-ins in period (showroom visits for leads assigned to each salesperson)
+        # Check-ins in period (attribute to assigned_to, falling back to appointment setter or checked_in_by)
         if lead_ids and activity_date_from is not None and activity_date_to is not None:
+            check_in_owner = func.coalesce(
+                Lead.assigned_to,
+                Appointment.scheduled_by,
+                ShowroomVisit.checked_in_by,
+            )
             check_in_sp_q = (
-                select(Lead.assigned_to, func.count())
+                select(check_in_owner.label("owner_id"), func.count())
                 .select_from(ShowroomVisit)
                 .join(Lead, Lead.id == ShowroomVisit.lead_id)
+                .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
                 .where(
                     and_(
-                        Lead.assigned_to.in_(sp_ids),
+                        check_in_owner.in_(sp_ids),
                         ShowroomVisit.dealership_id == resolved_dealership_id,
                         ShowroomVisit.lead_id.in_(lead_ids),
                         ShowroomVisit.checked_in_at >= activity_date_from,
                         ShowroomVisit.checked_in_at <= activity_date_to,
                     )
                 )
-                .group_by(Lead.assigned_to)
+                .group_by(check_in_owner)
             )
             check_in_sp_result = await db.execute(check_in_sp_q)
             for row in check_in_sp_result.all():
@@ -1737,12 +1799,179 @@ async def get_dealership_analysis(
             )
         ]
 
+    # Day-of-week heat grid (Mon..Sun in America/New_York) for appointments set & check-ins
+    _DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    dow_appts = {i: 0 for i in range(7)}
+    dow_checkins = {i: 0 for i in range(7)}
+    if activity_date_from is not None and activity_date_to is not None and not no_matching_leads:
+        # PostgreSQL extract('isodow', ...) returns 1=Mon .. 7=Sun
+        local_appt_ts = func.timezone("America/New_York", Appointment.created_at)
+        dow_appt_res = await db.execute(
+            select(extract("isodow", local_appt_ts).label("d"), func.count())
+            .select_from(Appointment)
+            .where(and_(appt_filters_base, Appointment.status.in_(APPOINTMENT_SET_STATUSES)))
+            .group_by("d")
+        )
+        for d_val, cnt in dow_appt_res.all():
+            if d_val is not None:
+                dow_appts[int(d_val) - 1] = cnt or 0
+
+        if lead_ids:
+            local_ci_ts = func.timezone("America/New_York", ShowroomVisit.checked_in_at)
+            dow_ci_res = await db.execute(
+                select(extract("isodow", local_ci_ts).label("d"), func.count())
+                .select_from(ShowroomVisit)
+                .where(
+                    and_(
+                        ShowroomVisit.dealership_id == resolved_dealership_id,
+                        ShowroomVisit.lead_id.in_(lead_ids),
+                        ShowroomVisit.checked_in_at >= activity_date_from,
+                        ShowroomVisit.checked_in_at <= activity_date_to,
+                    )
+                )
+                .group_by("d")
+            )
+            for d_val, cnt in dow_ci_res.all():
+                if d_val is not None:
+                    dow_checkins[int(d_val) - 1] = cnt or 0
+
+    day_of_week_heatmap = [
+        DayOfWeekHeatRow(
+            day_index=i,
+            day_label=_DAY_LABELS[i],
+            appointments_set=dow_appts[i],
+            check_ins=dow_checkins[i],
+        )
+        for i in range(7)
+    ]
+
+    # Monthly performance trend (last 6 months ending at activity_date_to or now)
+    from zoneinfo import ZoneInfo
+    ny_tz = ZoneInfo("America/New_York")
+    anchor_dt = (activity_date_to or utc_now()).astimezone(ny_tz)
+    trend_months: list[tuple[str, str, datetime, datetime]] = []
+    for offset in range(5, -1, -1):
+        m_idx = (anchor_dt.year * 12 + (anchor_dt.month - 1)) - offset
+        y_m, mo_m = divmod(m_idx, 12)
+        mo_m += 1
+        m_start_ny = datetime(y_m, mo_m, 1, 0, 0, 0, tzinfo=ny_tz)
+        if mo_m == 12:
+            m_next_ny = datetime(y_m + 1, 1, 1, 0, 0, 0, tzinfo=ny_tz)
+        else:
+            m_next_ny = datetime(y_m, mo_m + 1, 1, 0, 0, 0, tzinfo=ny_tz)
+        trend_months.append((
+            f"{y_m:04d}-{mo_m:02d}",
+            m_start_ny.strftime("%b %Y"),
+            m_start_ny.astimezone(ZoneInfo("UTC")),
+            m_next_ny.astimezone(ZoneInfo("UTC")),
+        ))
+
+    trend_start_utc = trend_months[0][2]
+    trend_end_utc = trend_months[-1][3]
+    leads_by_m: dict[str, int] = {}
+    appts_by_m: dict[str, int] = {}
+    cis_by_m: dict[str, int] = {}
+    conv_by_m: dict[str, int] = {}
+
+    if not no_matching_leads:
+        m_lead_ts = func.to_char(func.timezone("America/New_York", Lead.created_at), "YYYY-MM")
+        m_lead_filters = [
+            Lead.dealership_id == resolved_dealership_id,
+            Lead.created_at >= trend_start_utc,
+            Lead.created_at < trend_end_utc,
+        ]
+        if partner_store_id:
+            m_lead_filters.append(
+                or_(
+                    Lead.partner_store_id == partner_store_id,
+                    Lead.sold_partner_store_id == partner_store_id,
+                )
+            )
+        for mk, cnt in (await db.execute(select(m_lead_ts, func.count()).where(and_(*m_lead_filters)).group_by(m_lead_ts))).all():
+            if mk:
+                leads_by_m[mk] = cnt or 0
+
+        m_appt_ts = func.to_char(func.timezone("America/New_York", Appointment.created_at), "YYYY-MM")
+        m_appt_filters = [
+            Appointment.dealership_id == resolved_dealership_id,
+            Appointment.created_at >= trend_start_utc,
+            Appointment.created_at < trend_end_utc,
+            Appointment.status.in_(APPOINTMENT_SET_STATUSES),
+        ]
+        if partner_store_id:
+            m_appt_filters.append(Appointment.partner_store_id == partner_store_id)
+        for mk, cnt in (await db.execute(select(m_appt_ts, func.count()).where(and_(*m_appt_filters)).group_by(m_appt_ts))).all():
+            if mk:
+                appts_by_m[mk] = cnt or 0
+
+        m_ci_ts = func.to_char(func.timezone("America/New_York", ShowroomVisit.checked_in_at), "YYYY-MM")
+        m_ci_q = (
+            select(m_ci_ts, func.count())
+            .select_from(ShowroomVisit)
+            .join(Lead, Lead.id == ShowroomVisit.lead_id)
+            .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
+            .where(
+                and_(
+                    ShowroomVisit.dealership_id == resolved_dealership_id,
+                    ShowroomVisit.checked_in_at >= trend_start_utc,
+                    ShowroomVisit.checked_in_at < trend_end_utc,
+                    *(
+                        [
+                            or_(
+                                Lead.sold_partner_store_id == partner_store_id,
+                                Appointment.partner_store_id == partner_store_id,
+                                Lead.partner_store_id == partner_store_id,
+                            )
+                        ]
+                        if partner_store_id
+                        else []
+                    ),
+                )
+            )
+            .group_by(m_ci_ts)
+        )
+        for mk, cnt in (await db.execute(m_ci_q)).all():
+            if mk:
+                cis_by_m[mk] = cnt or 0
+
+        m_conv_ts = func.to_char(func.timezone("America/New_York", Lead.converted_at), "YYYY-MM")
+        m_conv_filters = [
+            Lead.dealership_id == resolved_dealership_id,
+            Lead.converted_at.isnot(None),
+            Lead.converted_at >= trend_start_utc,
+            Lead.converted_at < trend_end_utc,
+        ]
+        if partner_store_id:
+            m_conv_filters.append(
+                or_(
+                    Lead.sold_partner_store_id == partner_store_id,
+                    and_(Lead.sold_partner_store_id.is_(None), Lead.partner_store_id == partner_store_id),
+                )
+            )
+        for mk, cnt in (await db.execute(select(m_conv_ts, func.count()).where(and_(*m_conv_filters)).group_by(m_conv_ts))).all():
+            if mk:
+                conv_by_m[mk] = cnt or 0
+
+    monthly_trend = [
+        MonthlyTrendRow(
+            month=mk,
+            label=lbl,
+            leads=leads_by_m.get(mk, 0),
+            appointments_set=appts_by_m.get(mk, 0),
+            check_ins=cis_by_m.get(mk, 0),
+            converted=conv_by_m.get(mk, 0),
+        )
+        for mk, lbl, _, _ in trend_months
+    ]
+
     return DealershipAnalysisResponse(
         summary=summary,
         salespeople=salespeople_rows,
         check_ins=check_ins_list,
         sold_by_partner_store=sold_by_store,
         check_ins_by_partner_store=check_ins_by_store,
+        day_of_week_heatmap=day_of_week_heatmap,
+        monthly_trend=monthly_trend,
     )
 
 
@@ -2191,6 +2420,32 @@ async def get_daily_activities(
             )
         )
     
+    # Also attribute showroom check-ins in period to the user who scheduled the appointment
+    # (so managers / BDC setters see their check-ins even when leads are unassigned)
+    setter_checkins_q = (
+        select(
+            func.coalesce(Appointment.scheduled_by, ShowroomVisit.checked_in_by).label("setter_id"),
+            func.count(ShowroomVisit.id),
+        )
+        .select_from(ShowroomVisit)
+        .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
+        .where(
+            and_(
+                ShowroomVisit.dealership_id == resolved_dealership_id,
+                ShowroomVisit.checked_in_at >= date_from_dt,
+                ShowroomVisit.checked_in_at <= date_to_dt,
+                func.coalesce(Appointment.scheduled_by, ShowroomVisit.checked_in_by).in_(sp_ids),
+            )
+        )
+        .group_by("setter_id")
+    )
+    for setter_id, ci_cnt in (await db.execute(setter_checkins_q)).all():
+        if setter_id in user_stats:
+            user_stats[setter_id]["appointments_completed"] = max(
+                user_stats[setter_id]["appointments_completed"],
+                ci_cnt or 0,
+            )
+
     # Build salesperson summaries
     salesperson_summaries = []
     total_activities = 0
@@ -2765,3 +3020,387 @@ async def get_leads_cohort_drill(
         include_returning=include_returning,
         drill_metric=metric,
     )
+
+
+class StoreComparisonRow(BaseModel):
+    """Side-by-side performance metrics for one partner store."""
+    partner_store_id: str
+    name: str
+    brand: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    is_active: bool = True
+    monthly_leads_min: Optional[int] = None
+    monthly_leads_max: Optional[int] = None
+    total_leads: int = 0
+    active_leads: int = 0
+    leads_sent: int = 0
+    appointments_set: int = 0
+    appointments_confirmed: int = 0
+    check_ins: int = 0
+    converted_leads: int = 0
+    notes_count: int = 0
+    follow_ups_count: int = 0
+    conversion_rate: Optional[float] = None
+    appt_set_rate: Optional[float] = None
+    check_in_rate: Optional[float] = None
+    show_to_close_rate: Optional[float] = None
+
+
+class StoreComparisonTotals(BaseModel):
+    total_leads: int = 0
+    active_leads: int = 0
+    leads_sent: int = 0
+    appointments_set: int = 0
+    appointments_confirmed: int = 0
+    check_ins: int = 0
+    converted_leads: int = 0
+    notes_count: int = 0
+    follow_ups_count: int = 0
+    conversion_rate: Optional[float] = None
+    appt_set_rate: Optional[float] = None
+    check_in_rate: Optional[float] = None
+    show_to_close_rate: Optional[float] = None
+
+
+class StoreComparisonResponse(BaseModel):
+    stores: List[StoreComparisonRow]
+    totals: StoreComparisonTotals
+
+
+def _pct(num: int, den: int) -> Optional[float]:
+    if den <= 0:
+        return None
+    return round((num / den) * 100.0, 1)
+
+
+@router.get("/store-comparison", response_model=StoreComparisonResponse)
+async def get_store_comparison(
+    date_from: Optional[str] = Query(None, description="ISO date for range start"),
+    date_to: Optional[str] = Query(None, description="ISO date for range end"),
+    dealership_id: Optional[UUID] = Query(None, description="Dealership to scope (super_admin only)"),
+    assigned_to: Optional[UUID] = Query(None, description="Filter by salesperson"),
+    bdc_agent_id: Optional[UUID] = Query(None, description="Filter by BDC agent"),
+    source: Optional[str] = Query(None, description="Filter by lead source"),
+    include_inactive: bool = Query(False, description="Include deactivated partner stores"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin_or_owner),
+) -> Any:
+    """Compare leads, appointments, check-ins, sales, and conversion rates across partner stores."""
+    from app.models.lead_delivery import LeadDelivery, RELEASED_STATUSES
+
+    resolved_dealership_id, lead_filters, has_lead_specific_filters = await _resolve_dealership_and_lead_filters(
+        db, current_user, dealership_id, assigned_to, source, None, bdc_agent_id, None
+    )
+    if not resolved_dealership_id:
+        resolved_dealership_id = await resolve_user_dealership_id(db, current_user)
+        if resolved_dealership_id:
+            lead_filters = [Lead.dealership_id == resolved_dealership_id, *lead_filters]
+    if not resolved_dealership_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dealership context required.",
+        )
+
+    dt_from: Optional[datetime] = None
+    dt_to: Optional[datetime] = None
+    if date_from:
+        try:
+            dt_from = datetime.fromisoformat(date_from.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            dt_to = datetime.fromisoformat(date_to.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+
+    stores_q = select(PartnerStore)
+    if not include_inactive:
+        stores_q = stores_q.where(PartnerStore.is_active.is_(True))
+    stores_q = stores_q.order_by(PartnerStore.is_active.desc(), PartnerStore.name.asc())
+    stores = list((await db.execute(stores_q)).scalars().all())
+
+    if not stores:
+        return StoreComparisonResponse(stores=[], totals=StoreComparisonTotals())
+
+    store_ids = [s.id for s in stores]
+    lead_base_filters = list(lead_filters) if lead_filters else [Lead.dealership_id == resolved_dealership_id]
+
+    # 1. Total & Active leads in period per store
+    lead_store_col = func.coalesce(Lead.partner_store_id, Lead.sold_partner_store_id)
+    lead_period_conds = list(lead_base_filters)
+    lead_period_conds.append(lead_store_col.in_(store_ids))
+    if dt_from is not None:
+        lead_period_conds.append(Lead.created_at >= dt_from)
+    if dt_to is not None:
+        lead_period_conds.append(Lead.created_at <= dt_to)
+
+    leads_rows = (
+        await db.execute(
+            select(
+                lead_store_col.label("store_id"),
+                func.count(Lead.id).label("total_leads"),
+                func.count(Lead.id).filter(Lead.is_active.is_(True)).label("active_leads"),
+            )
+            .where(and_(*lead_period_conds))
+            .group_by(lead_store_col)
+        )
+    ).all()
+    leads_map = {r.store_id: (int(r.total_leads or 0), int(r.active_leads or 0)) for r in leads_rows}
+
+    # 2. Leads sent (open LeadDelivery rows delivered in period) per store
+    deliv_conds = [
+        LeadDelivery.partner_store_id.in_(store_ids),
+        LeadDelivery.status.notin_(list(RELEASED_STATUSES)),
+        *lead_base_filters,
+    ]
+    if dt_from is not None:
+        deliv_conds.append(LeadDelivery.delivered_at >= dt_from)
+    if dt_to is not None:
+        deliv_conds.append(LeadDelivery.delivered_at <= dt_to)
+
+    deliv_rows = (
+        await db.execute(
+            select(
+                LeadDelivery.partner_store_id.label("store_id"),
+                func.count(func.distinct(LeadDelivery.lead_id)).label("sent_count"),
+            )
+            .select_from(LeadDelivery)
+            .join(Lead, Lead.id == LeadDelivery.lead_id)
+            .where(and_(*deliv_conds))
+            .group_by(LeadDelivery.partner_store_id)
+        )
+    ).all()
+    sent_map = {r.store_id: int(r.sent_count or 0) for r in deliv_rows}
+
+    # 3. Sold / Converted leads in period per store (same definition as /analysis)
+    converted_conds = list(lead_base_filters)
+    converted_conds.append(Lead.outcome == "converted")
+    if dt_from is not None or dt_to is not None:
+        _append_sold_date_filters_to_lead_query(converted_conds, dt_from, dt_to)
+    converted_from_leads_q = select(Lead.id.label("lead_id")).where(and_(*converted_conds))
+
+    visit_sold_ts = func.coalesce(ShowroomVisit.checked_out_at, ShowroomVisit.checked_in_at)
+    sold_visit_conds = [
+        ShowroomVisit.dealership_id == resolved_dealership_id,
+        ShowroomVisit.outcome == ShowroomOutcome.SOLD,
+        or_(Lead.converted_at.is_(None), Lead.outcome != "converted"),
+        *lead_base_filters,
+    ]
+    if dt_from is not None:
+        sold_visit_conds.append(visit_sold_ts >= dt_from)
+    if dt_to is not None:
+        sold_visit_conds.append(visit_sold_ts <= dt_to)
+    converted_from_visits_q = (
+        select(ShowroomVisit.lead_id.label("lead_id"))
+        .select_from(ShowroomVisit)
+        .join(Lead, Lead.id == ShowroomVisit.lead_id)
+        .where(and_(*sold_visit_conds))
+    )
+    sold_subq = converted_from_leads_q.union(converted_from_visits_q).subquery("store_cmp_sold")
+    sold_store_col = func.coalesce(Lead.sold_partner_store_id, Lead.partner_store_id)
+    sold_rows = (
+        await db.execute(
+            select(
+                sold_store_col.label("store_id"),
+                func.count(Lead.id).label("sold_count"),
+            )
+            .select_from(Lead)
+            .join(sold_subq, sold_subq.c.lead_id == Lead.id)
+            .where(sold_store_col.in_(store_ids))
+            .group_by(sold_store_col)
+        )
+    ).all()
+    sold_map = {r.store_id: int(r.sold_count or 0) for r in sold_rows}
+
+    # 4. Appointments set & confirmed in period per store
+    appt_store_col = func.coalesce(Appointment.partner_store_id, Lead.partner_store_id)
+    appt_conds = [
+        Appointment.dealership_id == resolved_dealership_id,
+        Appointment.status != AppointmentStatus.CANCELLED,
+        appt_store_col.in_(store_ids),
+        *lead_base_filters,
+    ]
+    if dt_from is not None:
+        appt_conds.append(Appointment.created_at >= dt_from)
+    if dt_to is not None:
+        appt_conds.append(Appointment.created_at <= dt_to)
+    appt_rows = (
+        await db.execute(
+            select(
+                appt_store_col.label("store_id"),
+                func.count(Appointment.id).label("appt_set"),
+                func.count(Appointment.id)
+                .filter(
+                    Appointment.status.in_(
+                        [
+                            AppointmentStatus.CONFIRMED,
+                            AppointmentStatus.ARRIVED,
+                            AppointmentStatus.COMPLETED,
+                        ]
+                    )
+                )
+                .label("appt_confirmed"),
+            )
+            .select_from(Appointment)
+            .join(Lead, Lead.id == Appointment.lead_id)
+            .where(and_(*appt_conds))
+            .group_by(appt_store_col)
+        )
+    ).all()
+    appt_map = {r.store_id: (int(r.appt_set or 0), int(r.appt_confirmed or 0)) for r in appt_rows}
+
+    # 5. Showroom check-ins in period per store (same store resolution as /analysis)
+    visit_conds = [
+        ShowroomVisit.dealership_id == resolved_dealership_id,
+        *lead_base_filters,
+    ]
+    if dt_from is not None:
+        visit_conds.append(ShowroomVisit.checked_in_at >= dt_from)
+    if dt_to is not None:
+        visit_conds.append(ShowroomVisit.checked_in_at <= dt_to)
+    visit_rows = (
+        await db.execute(
+            select(
+                ShowroomVisit.outcome,
+                Lead.sold_partner_store_id,
+                Appointment.partner_store_id.label("appt_store_id"),
+                Lead.partner_store_id,
+            )
+            .select_from(ShowroomVisit)
+            .join(Lead, Lead.id == ShowroomVisit.lead_id)
+            .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
+            .where(and_(*visit_conds))
+        )
+    ).all()
+    checkin_map: dict[UUID, int] = {}
+    store_id_set = set(store_ids)
+    for r in visit_rows:
+        if r.outcome == ShowroomOutcome.SOLD:
+            sid = r.sold_partner_store_id or r.appt_store_id or r.partner_store_id
+        else:
+            sid = r.appt_store_id or r.partner_store_id or r.sold_partner_store_id
+        if sid in store_id_set:
+            checkin_map[sid] = checkin_map.get(sid, 0) + 1
+
+    # 6. Notes & Follow-ups in period per store
+    notes_conds = [
+        Activity.dealership_id == resolved_dealership_id,
+        Activity.type == ActivityType.NOTE_ADDED,
+        lead_store_col.in_(store_ids),
+        *lead_base_filters,
+    ]
+    if dt_from is not None:
+        notes_conds.append(Activity.created_at >= dt_from)
+    if dt_to is not None:
+        notes_conds.append(Activity.created_at <= dt_to)
+    notes_rows = (
+        await db.execute(
+            select(
+                lead_store_col.label("store_id"),
+                func.count(Activity.id).label("cnt"),
+            )
+            .select_from(Activity)
+            .join(Lead, Lead.id == Activity.lead_id)
+            .where(and_(*notes_conds))
+            .group_by(lead_store_col)
+        )
+    ).all()
+    notes_map = {r.store_id: int(r.cnt or 0) for r in notes_rows}
+
+    fu_conds = [
+        lead_store_col.in_(store_ids),
+        *lead_base_filters,
+    ]
+    if dt_from is not None:
+        fu_conds.append(FollowUp.created_at >= dt_from)
+    if dt_to is not None:
+        fu_conds.append(FollowUp.created_at <= dt_to)
+    fu_rows = (
+        await db.execute(
+            select(
+                lead_store_col.label("store_id"),
+                func.count(FollowUp.id).label("cnt"),
+            )
+            .select_from(FollowUp)
+            .join(Lead, Lead.id == FollowUp.lead_id)
+            .where(and_(*fu_conds))
+            .group_by(lead_store_col)
+        )
+    ).all()
+    fu_map = {r.store_id: int(r.cnt or 0) for r in fu_rows}
+
+    rows: List[StoreComparisonRow] = []
+    tot_leads = tot_active = tot_sent = tot_appts = tot_appts_conf = 0
+    tot_checkins = tot_sold = tot_notes = tot_fu = 0
+
+    for store in stores:
+        total_l, active_l = leads_map.get(store.id, (0, 0))
+        sent_l = sent_map.get(store.id, 0)
+        appt_set, appt_conf = appt_map.get(store.id, (0, 0))
+        check_ins = checkin_map.get(store.id, 0)
+        sold = sold_map.get(store.id, 0)
+        notes = notes_map.get(store.id, 0)
+        fu = fu_map.get(store.id, 0)
+
+        # Use total_leads (or leads_sent when higher) as funnel denominator if needed;
+        # keep consistent with Overview (denominator = total_leads when > 0, else leads_sent).
+        denom = total_l if total_l > 0 else sent_l
+
+        rows.append(
+            StoreComparisonRow(
+                partner_store_id=str(store.id),
+                name=store.name,
+                brand=store.brand,
+                city=store.city,
+                state=store.state,
+                is_active=bool(store.is_active),
+                monthly_leads_min=store.monthly_leads_min,
+                monthly_leads_max=store.monthly_leads_max,
+                total_leads=total_l,
+                active_leads=active_l,
+                leads_sent=sent_l,
+                appointments_set=appt_set,
+                appointments_confirmed=appt_conf,
+                check_ins=check_ins,
+                converted_leads=sold,
+                notes_count=notes,
+                follow_ups_count=fu,
+                conversion_rate=_pct(sold, denom),
+                appt_set_rate=_pct(appt_set, denom),
+                check_in_rate=_pct(check_ins, denom),
+                show_to_close_rate=_pct(sold, check_ins),
+            )
+        )
+
+        tot_leads += total_l
+        tot_active += active_l
+        tot_sent += sent_l
+        tot_appts += appt_set
+        tot_appts_conf += appt_conf
+        tot_checkins += check_ins
+        tot_sold += sold
+        tot_notes += notes
+        tot_fu += fu
+
+    rows.sort(key=lambda r: (-int(r.is_active), -r.converted_leads, -r.check_ins, -r.total_leads, r.name.lower()))
+
+    tot_denom = tot_leads if tot_leads > 0 else tot_sent
+    totals = StoreComparisonTotals(
+        total_leads=tot_leads,
+        active_leads=tot_active,
+        leads_sent=tot_sent,
+        appointments_set=tot_appts,
+        appointments_confirmed=tot_appts_conf,
+        check_ins=tot_checkins,
+        converted_leads=tot_sold,
+        notes_count=tot_notes,
+        follow_ups_count=tot_fu,
+        conversion_rate=_pct(tot_sold, tot_denom),
+        appt_set_rate=_pct(tot_appts, tot_denom),
+        check_in_rate=_pct(tot_checkins, tot_denom),
+        show_to_close_rate=_pct(tot_sold, tot_checkins),
+    )
+
+    return StoreComparisonResponse(stores=rows, totals=totals)

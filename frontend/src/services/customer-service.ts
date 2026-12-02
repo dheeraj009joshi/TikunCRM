@@ -85,6 +85,9 @@ export interface CustomerMapItem {
     is_converted?: boolean;
     dealership_store_id?: string | null;
     dealership_store_name?: string | null;
+    source?: string | null;
+    campaign_name?: string | null;
+    lost_reason?: string | null;
 }
 
 export interface CustomerZipCluster {
@@ -136,6 +139,7 @@ export interface CustomerLeadFilterParams {
     assigned_to?: string;
     date_from?: string;
     date_to?: string;
+    lost_reason?: string;
 }
 
 export const CustomerService = {

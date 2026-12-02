@@ -1384,6 +1384,17 @@ export function CustomersZipMap({
                                                             </div>
                                                         )}
 
+                                                        {(customer.campaign_name || customer.source) && (
+                                                            <p className="text-[11px] text-muted-foreground truncate" title={customer.campaign_name || customer.source || undefined}>
+                                                                📣 {customer.campaign_name || customer.source}
+                                                            </p>
+                                                        )}
+                                                        {customer.lost_reason && (
+                                                            <p className="text-[11px] text-rose-600 dark:text-rose-400 truncate" title={customer.lost_reason}>
+                                                                Lost: {customer.lost_reason}
+                                                            </p>
+                                                        )}
+
                                                         {customer.phone && (
                                                             <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
                                                                 <Phone className="h-3 w-3 shrink-0" />

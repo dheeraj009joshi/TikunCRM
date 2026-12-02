@@ -177,6 +177,9 @@ class CustomerMapItem(BaseModel):
     is_converted: bool = False
     dealership_store_id: Optional[UUID] = None
     dealership_store_name: Optional[str] = None
+    source: Optional[str] = None
+    campaign_name: Optional[str] = None
+    lost_reason: Optional[str] = None
 
     class Config:
         from_attributes = True

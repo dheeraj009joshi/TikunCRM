@@ -144,7 +144,11 @@ class CustomerService:
         assigned_to: Optional[UUID] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
+        lost_reason: Optional[str] = None,
     ):
+        from app.models.appointment import Appointment
+        from app.models.activity import Activity, ActivityType
+
         lead_conds = [Lead.customer_id == Customer.id]
         has_any = False
 
@@ -158,7 +162,26 @@ class CustomerService:
             )
             has_any = True
         if has_checkin:
-            lead_conds.append(exists(select(1).where(ShowroomVisit.lead_id == Lead.id)))
+            # Match showroom visits in the selected date range (and partner store if filtered)
+            visit_conds = [ShowroomVisit.lead_id == Lead.id]
+            if date_from is not None:
+                visit_conds.append(ShowroomVisit.checked_in_at >= date_from)
+            if date_to is not None:
+                visit_conds.append(ShowroomVisit.checked_in_at <= date_to)
+            if partner_store_id is not None:
+                visit_conds.append(
+                    or_(
+                        Lead.partner_store_id == partner_store_id,
+                        Lead.sold_partner_store_id == partner_store_id,
+                        exists(
+                            select(1).where(
+                                Appointment.id == ShowroomVisit.appointment_id,
+                                Appointment.partner_store_id == partner_store_id,
+                            )
+                        ),
+                    )
+                )
+            lead_conds.append(exists(select(1).where(*visit_conds)))
             has_any = True
         if source and source.strip():
             lead_conds.append(func.lower(cast(Lead.source, String)) == source.strip().lower())
@@ -181,6 +204,12 @@ class CustomerService:
                 or_(
                     Lead.partner_store_id == partner_store_id,
                     Lead.sold_partner_store_id == partner_store_id,
+                    exists(
+                        select(1).where(
+                            Appointment.lead_id == Lead.id,
+                            Appointment.partner_store_id == partner_store_id,
+                        )
+                    ),
                 )
             )
             has_any = True
@@ -192,12 +221,49 @@ class CustomerService:
                 )
             )
             has_any = True
-        if date_from is not None:
-            lead_conds.append(Lead.created_at >= date_from)
-            has_any = True
-        if date_to is not None:
-            lead_conds.append(Lead.created_at <= date_to)
-            has_any = True
+        if lost_reason and lost_reason.strip():
+            # Match stored meta_data lost_reason or status-change / note activity text
+            reason_terms = [t.strip() for t in lost_reason.strip().split("|") if t.strip()]
+            reason_clauses = []
+            for term in reason_terms:
+                like_pat = f"%{term}%"
+                reason_clauses.append(
+                    Lead.meta_data["lost_reason"].astext.ilike(like_pat)
+                )
+                reason_clauses.append(
+                    exists(
+                        select(1).where(
+                            Activity.lead_id == Lead.id,
+                            Activity.type.in_([ActivityType.STATUS_CHANGED, ActivityType.NOTE_ADDED]),
+                            or_(
+                                Activity.description.ilike(like_pat),
+                                Activity.meta_data["notes"].astext.ilike(like_pat),
+                            ),
+                        )
+                    )
+                )
+            if reason_clauses:
+                lead_conds.append(or_(*reason_clauses))
+                has_any = True
+        # Apply date_from/date_to to the relevant event timestamp:
+        # - has_checkin: already applied to ShowroomVisit.checked_in_at above
+        # - sold_only: apply to Lead.converted_at (fallback Lead.created_at)
+        # - default: apply to Lead.created_at
+        if not has_checkin:
+            if sold_only:
+                if date_from is not None:
+                    lead_conds.append(func.coalesce(Lead.converted_at, Lead.created_at) >= date_from)
+                    has_any = True
+                if date_to is not None:
+                    lead_conds.append(func.coalesce(Lead.converted_at, Lead.created_at) <= date_to)
+                    has_any = True
+            else:
+                if date_from is not None:
+                    lead_conds.append(Lead.created_at >= date_from)
+                    has_any = True
+                if date_to is not None:
+                    lead_conds.append(Lead.created_at <= date_to)
+                    has_any = True
 
         if not has_any:
             return None
@@ -219,6 +285,7 @@ class CustomerService:
         assigned_to: Optional[UUID] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
+        lost_reason: Optional[str] = None,
     ) -> Tuple[List[Customer], int]:
         conditions = []
         if search and search.strip():
@@ -240,6 +307,7 @@ class CustomerService:
             assigned_to=assigned_to,
             date_from=date_from,
             date_to=date_to,
+            lost_reason=lost_reason,
         )
         if lead_filter is not None:
             conditions.append(lead_filter)
@@ -274,6 +342,7 @@ class CustomerService:
         assigned_to: Optional[UUID] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
+        lost_reason: Optional[str] = None,
     ) -> List[Customer]:
         """Return matching customers for ZIP-code map clustering."""
         q = select(Customer).order_by(Customer.created_at.desc())
@@ -289,6 +358,7 @@ class CustomerService:
             assigned_to=assigned_to,
             date_from=date_from,
             date_to=date_to,
+            lost_reason=lost_reason,
         )
         if lead_filter is not None:
             q = q.where(lead_filter)

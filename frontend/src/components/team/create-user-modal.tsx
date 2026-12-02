@@ -150,7 +150,7 @@ export function CreateUserModal({ isOpen, onClose, onSuccess }: CreateUserModalP
                             <Input
                                 id="email"
                                 type="email"
-                                placeholder="john@carvaminos.com"
+                                placeholder="john@carvamonos.com"
                                 className="pl-9"
                                 value={formData.email}
                                 onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}

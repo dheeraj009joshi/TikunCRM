@@ -259,7 +259,7 @@ export default function TeamPage() {
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight">Team Management</h1>
                     <p className="text-muted-foreground">
-                        Manage Carvaminos managers and BDC agents.
+                        Manage Carvamonos managers and BDC agents.
                     </p>
                 </div>
                 <div className="flex gap-2">

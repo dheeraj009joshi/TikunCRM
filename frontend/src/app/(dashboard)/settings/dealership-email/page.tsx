@@ -342,8 +342,8 @@ export default function DealershipEmailConfigPage() {
                         <div className="text-sm text-blue-700">
                             <p className="font-medium mb-1">How it works:</p>
                             <ul className="list-disc list-inside space-y-1 text-blue-600">
-                                <li>Configure your Hostinger email settings once for Carvaminos</li>
-                                <li>Each user sets their own email in their profile (e.g., john@carvaminos.com)</li>
+                                <li>Configure your Hostinger email settings once for Carvamonos</li>
+                                <li>Each user sets their own email in their profile (e.g., john@carvamonos.com)</li>
                                 <li>Emails are sent via your SMTP server with the user&apos;s email in Reply-To</li>
                                 <li>Replies are automatically fetched via IMAP and routed to the correct salesperson</li>
                             </ul>
@@ -485,7 +485,7 @@ export default function DealershipEmailConfigPage() {
                         <Label htmlFor="from_name">Display Name (Optional)</Label>
                         <Input
                             id="from_name"
-                            placeholder="Carvaminos"
+                            placeholder="Carvamonos"
                             value={formData.from_name || ""}
                             onChange={(e) => handleInputChange("from_name", e.target.value)}
                         />

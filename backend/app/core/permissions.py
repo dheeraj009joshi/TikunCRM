@@ -1,7 +1,7 @@
 """
 Role-Based Access Control (RBAC) System
 
-Single-company Carvaminos model:
+Single-company Carvamonos model:
   - SUPER_ADMIN: Full system access (settings, users, partner stores, integrations)
   - DEALERSHIP_ADMIN: Manager — all leads, team management, reports
   - BDC: Lead workers

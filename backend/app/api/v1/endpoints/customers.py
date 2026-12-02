@@ -68,6 +68,7 @@ async def list_customers(
     assigned_to: Optional[UUID] = Query(None),
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
+    lost_reason: Optional[str] = Query(None),
 ) -> Any:
     """List / search customers with optional lead-based filters."""
     items, total = await CustomerService.list_customers(
@@ -85,6 +86,7 @@ async def list_customers(
         assigned_to=assigned_to,
         date_from=date_from,
         date_to=date_to,
+        lost_reason=lost_reason,
     )
     return {
         "items": items,
@@ -109,6 +111,7 @@ async def get_customers_map(
     assigned_to: Optional[UUID] = Query(None),
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
+    lost_reason: Optional[str] = Query(None),
 ) -> Any:
     """Return customers clustered by 5-digit US ZIP code with lat/lng coordinates."""
     customers = await CustomerService.list_customers_for_map(
@@ -123,6 +126,7 @@ async def get_customers_map(
         assigned_to=assigned_to,
         date_from=date_from,
         date_to=date_to,
+        lost_reason=lost_reason,
     )
     total_customers = len(customers)
 
@@ -147,6 +151,7 @@ async def get_customers_map(
     lead_info_by_customer: dict[UUID, dict[str, Any]] = {}
     if mapped_customer_ids:
         from sqlalchemy.orm import selectinload
+        from app.models.activity import Activity, ActivityType
 
         lead_rows = (
             await db.execute(
@@ -156,10 +161,40 @@ async def get_customers_map(
                     selectinload(Lead.stage),
                     selectinload(Lead.partner_store),
                     selectinload(Lead.sold_partner_store),
+                    selectinload(Lead.campaign_mapping),
                 )
                 .order_by(Lead.created_at.desc())
             )
         ).scalars().all()
+
+        # Batch-load latest "Lost Reason:" activity notes for lost leads without meta_data.lost_reason
+        lost_lead_ids_needing_reason = [
+            ld.id for ld in lead_rows
+            if ((ld.outcome == "lost") or (ld.stage and ld.stage.name == "lost"))
+            and not ((ld.meta_data or {}).get("lost_reason"))
+        ]
+        lost_reason_by_lead: dict[UUID, str] = {}
+        if lost_lead_ids_needing_reason:
+            act_rows = (
+                await db.execute(
+                    select(Activity.lead_id, Activity.description, Activity.meta_data)
+                    .where(
+                        Activity.lead_id.in_(lost_lead_ids_needing_reason),
+                        Activity.type == ActivityType.STATUS_CHANGED,
+                    )
+                    .order_by(Activity.created_at.desc())
+                )
+            ).all()
+            for a_lid, a_desc, a_meta in act_rows:
+                if a_lid in lost_reason_by_lead:
+                    continue
+                raw_note = (a_meta or {}).get("notes") if isinstance(a_meta, dict) else None
+                cand = (raw_note or a_desc or "").strip()
+                if "lost reason:" in cand.lower():
+                    idx = cand.lower().find("lost reason:")
+                    cand = cand[idx + len("lost reason:"):].strip()
+                if cand:
+                    lost_reason_by_lead[a_lid] = cand[:180]
 
         for ld in lead_rows:
             cid = ld.customer_id
@@ -171,6 +206,15 @@ async def get_customers_map(
                 if existing["is_converted"] or not is_conv:
                     continue
             store_obj = (ld.sold_partner_store or ld.partner_store) if is_conv else ld.partner_store
+            camp_name = None
+            if ld.campaign_mapping and ld.campaign_mapping.display_name:
+                camp_name = ld.campaign_mapping.display_name
+            elif ld.source_campaign_raw:
+                camp_name = ld.source_campaign_raw
+            l_reason = (ld.meta_data or {}).get("lost_reason") if isinstance(ld.meta_data, dict) else None
+            if not l_reason:
+                l_reason = lost_reason_by_lead.get(ld.id)
+            src_val = ld.source.value if hasattr(ld.source, "value") else (str(ld.source) if ld.source else None)
             lead_info_by_customer[cid] = {
                 "latest_lead_id": ld.id,
                 "status_label": (ld.stage.display_name or ld.stage.name) if ld.stage else ("Converted" if is_conv else None),
@@ -179,6 +223,9 @@ async def get_customers_map(
                 "is_converted": is_conv,
                 "dealership_store_id": store_obj.id if store_obj else None,
                 "dealership_store_name": store_obj.name if store_obj else None,
+                "source": src_val,
+                "campaign_name": camp_name,
+                "lost_reason": l_reason,
             }
 
     clusters: list[CustomerZipCluster] = []
@@ -209,6 +256,9 @@ async def get_customers_map(
                 item.is_converted = info["is_converted"]
                 item.dealership_store_id = info["dealership_store_id"]
                 item.dealership_store_name = info["dealership_store_name"]
+                item.source = info["source"]
+                item.campaign_name = info["campaign_name"]
+                item.lost_reason = info["lost_reason"]
             items.append(item)
         mapped_customers += len(items)
         clusters.append(

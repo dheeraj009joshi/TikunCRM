@@ -123,7 +123,7 @@ export default function CompanySettingsPage() {
                 <div className="flex-1">
                     <h1 className="text-2xl font-bold">Company Settings</h1>
                     <p className="text-muted-foreground">
-                        Timezone and phone/messaging setup for Carvaminos
+                        Timezone and phone/messaging setup for Carvamonos
                     </p>
                 </div>
             </div>

@@ -211,7 +211,7 @@ async def create_user(
         to_name,
         user_in.password,
         added_by_name,
-        "Carvaminos",
+        "Carvamonos",
     )
 
     return user

@@ -16,7 +16,7 @@ type BdcDealershipContextValue = {
     isLoading: boolean
 }
 
-const COMPANY_NAME = "Carvaminos"
+const COMPANY_NAME = "Carvamonos"
 
 const BdcDealershipContext = React.createContext<BdcDealershipContextValue | null>(null)
 

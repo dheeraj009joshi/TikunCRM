@@ -14,7 +14,7 @@ from app.core.timezone import utc_now
 
 
 class PartnerStore(Base):
-    """A partner dealership where Carvaminos connects approved buyers."""
+    """A partner dealership where Carvamonos connects approved buyers."""
 
     __tablename__ = "partner_stores"
 

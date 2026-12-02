@@ -1284,7 +1284,7 @@ async def create_lead(
     elif current_user.role in [UserRole.DEALERSHIP_ADMIN, UserRole.DEALERSHIP_OWNER]:
         dealership_id = await resolve_user_dealership_id(db, current_user)
     elif current_user.role == UserRole.BDC:
-        # Single-org: default manual leads to Carvaminos when the client omits dealership_id
+        # Single-org: default manual leads to Carvamonos when the client omits dealership_id
         if not dealership_id:
             dealership_id = await resolve_user_dealership_id(db, current_user)
         if not dealership_id:
@@ -2373,6 +2373,13 @@ async def update_lead_stage(
         elif new_stage.name == "lost":
             lead.closed_at = now_ts
             lead.outcome = "lost"
+            if stage_in.notes and stage_in.notes.strip():
+                clean_reason = stage_in.notes.strip()
+                if clean_reason.lower().startswith("lost reason:"):
+                    clean_reason = clean_reason[len("lost reason:"):].strip()
+                meta = dict(lead.meta_data or {})
+                meta["lost_reason"] = clean_reason
+                lead.meta_data = meta
         else:
             lead.closed_at = now_ts
             lead.outcome = new_stage.name

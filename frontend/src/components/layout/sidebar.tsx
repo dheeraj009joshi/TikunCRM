@@ -97,7 +97,7 @@ const allSidebarItems: SidebarItem[] = [
         href: "/appointments" 
     },
     { 
-        name: "Carvaminos", 
+        name: "Carvamonos", 
         icon: Store, 
         href: "/showroom",
         roles: ["super_admin", "dealership_admin"],

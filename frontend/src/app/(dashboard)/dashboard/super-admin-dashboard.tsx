@@ -143,7 +143,7 @@ export function SuperAdminDashboard() {
             <div className="flex items-end justify-between">
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight">System Overview</h1>
-                    <p className="text-muted-foreground">Monitor performance across Carvaminos.</p>
+                    <p className="text-muted-foreground">Monitor performance across Carvamonos.</p>
                 </div>
                 <div className="flex gap-2">
                     <Link href="/leads/unassigned">

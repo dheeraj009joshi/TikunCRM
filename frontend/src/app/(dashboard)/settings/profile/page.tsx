@@ -233,7 +233,7 @@ export default function ProfileSettingsPage() {
                             <Input
                                 id="dealership_email"
                                 type="email"
-                                placeholder="yourname@carvaminos.com"
+                                placeholder="yourname@carvamonos.com"
                                 value={formData.dealership_email}
                                 onChange={(e) => handleInputChange("dealership_email", e.target.value)}
                             />

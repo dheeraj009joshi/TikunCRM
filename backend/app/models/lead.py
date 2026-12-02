@@ -425,12 +425,12 @@ _org_dealership_id: Optional[uuid.UUID] = None
 
 @event.listens_for(Lead, "before_insert")
 def _default_org_dealership(mapper, connection, target: Lead) -> None:
-    """Carvaminos is the only company, so a lead never stays without one."""
+    """Carvamonos is the only company, so a lead never stays without one."""
     global _org_dealership_id
     if target.dealership_id is not None:
         return
     if _org_dealership_id is None:
         _org_dealership_id = connection.execute(
-            text("SELECT id FROM dealerships WHERE slug = 'carvaminos' AND is_active LIMIT 1")
+            text("SELECT id FROM dealerships WHERE slug IN ('carvamonos', 'carvaminos') AND is_active LIMIT 1")
         ).scalar()
     target.dealership_id = _org_dealership_id

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { format, isToday, isYesterday } from "date-fns";
 import { Loader2, ArrowLeft, Ban, ShieldCheck, ShieldAlert, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -69,6 +69,8 @@ function ConsentBadge({ consent }: { consent: SMSConsentStatus }) {
   return null;
 }
 
+const THREAD_PAGE_SIZE = 30;
+
 export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMessageSent }: ConversationThreadProps) {
   const { toast } = useToast();
   const callLeadCtx = useCallLeadOptional();
@@ -89,6 +91,10 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
   const [consent, setConsent] = useState<SMSConsentStatus | null>(null);
   const [loadedContact, setLoadedContact] = useState<{ name: string; phone: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlderRef = useRef(false);
+  const prependScrollRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmOptOut, setConfirmOptOut] = useState(false);
   const [optingOut, setOptingOut] = useState(false);
@@ -100,9 +106,28 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
   const loadConversation = useCallback(async (opts?: { silent?: boolean }) => {
     try {
       if (!opts?.silent) setLoading(true);
-      const conversation = await smsService.getConversation(leadId);
-      setMessages(conversation.messages);
-      setCalls(conversation.calls || []);
+      const conversation = await smsService.getConversation(leadId, { limit: THREAD_PAGE_SIZE });
+      if (opts?.silent) {
+        // Merge fresh latest messages/calls with any older history already loaded
+        setMessages((prev) => {
+          const byId = new Map(prev.map((m) => [m.id, m]));
+          for (const m of conversation.messages) byId.set(m.id, m);
+          return Array.from(byId.values()).sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+        });
+        setCalls((prev) => {
+          const byId = new Map(prev.map((c) => [c.id, c]));
+          for (const c of conversation.calls || []) byId.set(c.id, c);
+          return Array.from(byId.values()).sort(
+            (a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime()
+          );
+        });
+      } else {
+        setMessages(conversation.messages);
+        setCalls(conversation.calls || []);
+        setHasMore(Boolean(conversation.has_more));
+      }
       setConsent(conversation.consent ?? null);
       setLoadedContact({ name: conversation.lead_name, phone: conversation.lead_phone });
       setError(null);
@@ -117,6 +142,63 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
       if (!opts?.silent) setLoading(false);
     }
   }, [leadId]);
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!hasMore || loadingOlderRef.current) return;
+    // Use the earliest timestamp currently rendered across messages & calls
+    const earliestMsg = messages[0]?.created_at;
+    const earliestCall = calls[0]?.started_at;
+    let oldestTs: string | undefined;
+    if (earliestMsg && earliestCall) {
+      oldestTs = new Date(earliestMsg).getTime() <= new Date(earliestCall).getTime() ? earliestMsg : earliestCall;
+    } else {
+      oldestTs = earliestMsg || earliestCall;
+    }
+    if (!oldestTs) return;
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const el = scrollContainerRef.current;
+      const snapshot = el ? { prevScrollHeight: el.scrollHeight, prevScrollTop: el.scrollTop } : null;
+      const older = await smsService.getConversation(leadId, {
+        limit: THREAD_PAGE_SIZE,
+        before: oldestTs,
+      });
+      if (older.messages.length === 0 && (older.calls?.length ?? 0) === 0) {
+        setHasMore(false);
+        return;
+      }
+      if (snapshot) {
+        prependScrollRef.current = snapshot;
+        isNearBottomRef.current = false;
+      }
+      setMessages((prev) => {
+        const byId = new Map(prev.map((m) => [m.id, m]));
+        for (const m of older.messages) {
+          if (!byId.has(m.id)) byId.set(m.id, m);
+        }
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+      });
+      setCalls((prev) => {
+        const byId = new Map(prev.map((c) => [c.id, c]));
+        for (const c of older.calls || []) {
+          if (!byId.has(c.id)) byId.set(c.id, c);
+        }
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime()
+        );
+      });
+      setHasMore(Boolean(older.has_more));
+    } catch (err) {
+      console.error("Failed to load older messages:", err);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [hasMore, leadId, messages, calls]);
 
   useEffect(() => {
     void loadConversation();
@@ -367,9 +449,19 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
     isNearBottomRef.current = true;
   }, [leadId]);
 
+  // Preserve exact scroll position when older messages are prepended (WhatsApp-style)
+  useLayoutEffect(() => {
+    const snap = prependScrollRef.current;
+    const el = scrollContainerRef.current;
+    if (!snap || !el) return;
+    const delta = el.scrollHeight - snap.prevScrollHeight;
+    el.scrollTop = snap.prevScrollTop + delta;
+    prependScrollRef.current = null;
+  }, [timelineItems.length]);
+
   // Snap to the bottommost message/call on initial load and when new items arrive while near bottom
   useEffect(() => {
-    if (loading) return;
+    if (loading || prependScrollRef.current) return;
     if (!initialScrollDoneRef.current) {
       initialScrollDoneRef.current = true;
       requestAnimationFrame(() => scrollToBottom(false));
@@ -592,10 +684,32 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
           const el = scrollContainerRef.current;
           if (!el) return;
           isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          if (initialScrollDoneRef.current && el.scrollTop < 80 && hasMore && !loadingOlderRef.current) {
+            void loadOlderMessages();
+          }
         }}
         className="flex-1 overflow-y-auto p-4"
       >
         <div ref={timelineContentRef} className="space-y-4">
+        {hasMore && (
+          <div className="flex justify-center pt-1 pb-2">
+            {loadingOlder ? (
+              <div className="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Loading older messages...</span>
+              </div>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 rounded-full text-xs text-muted-foreground"
+                onClick={() => void loadOlderMessages()}
+              >
+                Load older messages
+              </Button>
+            )}
+          </div>
+        )}
         {timelineItems.length === 0 ? (
           <div className="text-center text-muted-foreground py-8">
             No messages yet. Send a message to start the conversation.

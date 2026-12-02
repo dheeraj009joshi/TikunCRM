@@ -143,6 +143,7 @@ export default function CustomersPage() {
     const [campaignFilter, setCampaignFilter] = React.useState<string>("all")
     const [storeFilter, setStoreFilter] = React.useState<string>("all")
     const [assignedFilter, setAssignedFilter] = React.useState<string>("all")
+    const [lostReasonFilter, setLostReasonFilter] = React.useState<string>("all")
     const [datePreset, setDatePreset] = React.useState<DatePreset>("all")
     const [customDateFrom, setCustomDateFrom] = React.useState("")
     const [customDateTo, setCustomDateTo] = React.useState("")
@@ -208,6 +209,7 @@ export default function CustomersPage() {
             campaign_mapping_id: campaignFilter !== "all" ? campaignFilter : undefined,
             partner_store_id: storeFilter !== "all" ? storeFilter : undefined,
             assigned_to: assignedFilter !== "all" ? assignedFilter : undefined,
+            lost_reason: lostReasonFilter !== "all" ? lostReasonFilter : undefined,
             date_from: dateBounds.date_from,
             date_to: dateBounds.date_to,
         }
@@ -220,6 +222,7 @@ export default function CustomersPage() {
         campaignFilter,
         storeFilter,
         assignedFilter,
+        lostReasonFilter,
         datePreset,
         customDateFrom,
         customDateTo,
@@ -234,6 +237,7 @@ export default function CustomersPage() {
         if (campaignFilter !== "all") n++
         if (storeFilter !== "all") n++
         if (assignedFilter !== "all") n++
+        if (lostReasonFilter !== "all") n++
         if (datePreset !== "all") n++
         return n
     }, [
@@ -244,6 +248,7 @@ export default function CustomersPage() {
         campaignFilter,
         storeFilter,
         assignedFilter,
+        lostReasonFilter,
         datePreset,
     ])
 
@@ -255,6 +260,7 @@ export default function CustomersPage() {
         setCampaignFilter("all")
         setStoreFilter("all")
         setAssignedFilter("all")
+        setLostReasonFilter("all")
         setDatePreset("all")
         setCustomDateFrom("")
         setCustomDateTo("")
@@ -623,6 +629,30 @@ export default function CustomersPage() {
                                 </SelectContent>
                             </Select>
                         </div>
+                    </div>
+
+                    {/* Lost Reason Filter */}
+                    <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Lost Reason</Label>
+                        <Select
+                            value={lostReasonFilter}
+                            onValueChange={(v) => {
+                                setLostReasonFilter(v)
+                                setPage(1)
+                            }}
+                        >
+                            <SelectTrigger className="h-8 text-xs">
+                                <SelectValue placeholder="Any reason" />
+                            </SelectTrigger>
+                            <SelectContent className="z-[700]">
+                                <SelectItem value="all">Any reason</SelectItem>
+                                <SelectItem value="bought|another store|elsewhere|compro|compró">Bought elsewhere</SelectItem>
+                                <SelectItem value="not interested|no interest|no interesado">Not interested</SelectItem>
+                                <SelectItem value="no response|no answer|unreachable|bad number">No response / Unreachable</SelectItem>
+                                <SelectItem value="credit|denied|not approved|license|no qualify">Credit / Approval / License</SelectItem>
+                                <SelectItem value="down payment|price|too expensive|budget">Down payment / Price</SelectItem>
+                            </SelectContent>
+                        </Select>
                     </div>
                 </div>
             </PopoverContent>

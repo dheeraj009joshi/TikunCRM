@@ -360,7 +360,7 @@ export default function BdcExportReportPage() {
 
     const loadPreview = React.useCallback(async () => {
         if (!hasDealershipScope(allDealerships, dealershipId)) {
-            setError("Your account is not linked to Carvaminos yet. Contact a Super Admin.")
+            setError("Your account is not linked to Carvamonos yet. Contact a Super Admin.")
             return
         }
         setLoading(true)
@@ -379,7 +379,7 @@ export default function BdcExportReportPage() {
 
     const handleExport = async (format: "zip" | "xlsx" | "pdf") => {
         if (!hasDealershipScope(allDealerships, dealershipId)) {
-            setError("Your account is not linked to Carvaminos yet. Contact a Super Admin.")
+            setError("Your account is not linked to Carvamonos yet. Contact a Super Admin.")
             return
         }
         setExporting(true)

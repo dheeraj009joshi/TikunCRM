@@ -126,6 +126,7 @@ class ConversationResponse(BaseModel):
     messages: List[SMSMessageResponse]
     calls: List[SMSCallLogResponse] = Field(default_factory=list)
     consent: Optional[SMSConsentStatus] = None
+    has_more: bool = False
 
 
 class ConversationListItem(BaseModel):
@@ -159,6 +160,7 @@ class ConversationsListResponse(BaseModel):
     """List of conversations"""
     items: List[ConversationListItem]
     total_unread: int
+    has_more: bool = False
     counts: ConversationTabCounts = Field(default_factory=ConversationTabCounts)
     delivery: CampaignDeliveryCounts = Field(default_factory=CampaignDeliveryCounts)
 
@@ -318,8 +320,9 @@ async def search_leads_for_sms(
 async def list_conversations(
     unread_only: bool = Query(False),
     view: str = Query("all"),
-    limit: int = Query(50, ge=1, le=500),
+    limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    include_counts: bool = Query(True),
     current_user: User = Depends(deps.get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -341,21 +344,30 @@ async def list_conversations(
         dealership_ids = await get_accessible_dealership_ids(db, current_user)
 
     scope = dict(user_id=user_id, dealership_id=dealership_id, dealership_ids=dealership_ids)
+    # Fetch limit + 1 to detect whether more pages exist without an extra COUNT query
     conversations = await service.get_conversations_list(
         unread_only=unread_only,
         view=view,
-        limit=limit,
+        limit=limit + 1,
         offset=offset,
         **scope,
     )
+    has_more = len(conversations) > limit
+    conversations = conversations[:limit]
 
-    total_unread = await service.get_unread_count(**scope)
-    counts = await service.conversation_tab_counts(**scope)
-    delivery = await service.promotional_delivery_counts(**scope)
+    if include_counts:
+        total_unread = await service.get_unread_count(**scope)
+        counts = await service.conversation_tab_counts(**scope)
+        delivery = await service.promotional_delivery_counts(**scope)
+    else:
+        total_unread = 0
+        counts = {}
+        delivery = {}
 
     return ConversationsListResponse(
         items=[ConversationListItem(**c) for c in conversations],
         total_unread=total_unread,
+        has_more=has_more,
         counts=ConversationTabCounts(**counts),
         delivery=CampaignDeliveryCounts(**delivery),
     )
@@ -391,11 +403,16 @@ async def get_conversation(
     
     service = get_sms_conversation_service(db)
     
+    # Fetch limit + 1 to detect whether older messages exist
     messages = await service.get_conversation(
         lead_id=lead_id,
-        limit=limit,
+        limit=limit + 1,
         before=before
     )
+    has_more_messages = len(messages) > limit
+    if has_more_messages:
+        # get_conversation returns chronological (oldest-first), so drop the extra oldest item
+        messages = messages[-limit:]
 
     # Fetch call logs for this customer/lead so inbound & outbound calls appear in the thread
     call_query = select(CallLog)
@@ -407,28 +424,33 @@ async def get_conversation(
         call_query = call_query.where(CallLog.lead_id == lead.id)
     if before:
         call_query = call_query.where(CallLog.started_at < before)
-    call_query = call_query.order_by(CallLog.started_at.desc()).limit(limit)
+    call_query = call_query.order_by(CallLog.started_at.desc()).limit(limit + 1)
     call_rows = list(reversed((await db.execute(call_query)).scalars().all()))
-    
-    # Mark messages & any unread SMS notifications for this lead as read
-    newly_read = await service.mark_conversation_as_read(lead_id)
-    from sqlalchemy import update as sql_update
-    from app.models.notification import Notification, NotificationType
-    from app.core.timezone import utc_now
-    await db.execute(
-        sql_update(Notification)
-        .where(
-            Notification.user_id == current_user.id,
-            Notification.type == NotificationType.SMS_RECEIVED,
-            Notification.is_read.is_(False),
-            Notification.link == f"/sms?lead={lead_id}",
-        )
-        .values(is_read=True, read_at=utc_now())
-    )
-    await db.commit()
+    has_more_calls = len(call_rows) > limit
+    if has_more_calls:
+        call_rows = call_rows[-limit:]
+    has_more = has_more_messages or has_more_calls
 
-    if newly_read:
-        await _broadcast_sms_read(lead)
+    # Only mark as read on initial / latest load (skip when paginating older history)
+    if before is None:
+        newly_read = await service.mark_conversation_as_read(lead_id)
+        from sqlalchemy import update as sql_update
+        from app.models.notification import Notification, NotificationType
+        from app.core.timezone import utc_now
+        await db.execute(
+            sql_update(Notification)
+            .where(
+                Notification.user_id == current_user.id,
+                Notification.type == NotificationType.SMS_RECEIVED,
+                Notification.is_read.is_(False),
+                Notification.link == f"/sms?lead={lead_id}",
+            )
+            .values(is_read=True, read_at=utc_now())
+        )
+        await db.commit()
+
+        if newly_read:
+            await _broadcast_sms_read(lead)
 
     sender_ids = {msg.user_id for msg in messages if msg.user_id}
     sender_names: Dict[UUID, str] = {}
@@ -446,6 +468,7 @@ async def get_conversation(
         lead_name=f"{lead.first_name} {lead.last_name or ''}".strip(),
         lead_phone=lead.phone,
         consent=_consent_status(lead.customer),
+        has_more=has_more,
         messages=[
             SMSMessageResponse(
                 id=msg.id,

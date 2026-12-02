@@ -587,7 +587,10 @@ function SalespersonActivityCard({
                     <CardContent className="pt-0">
                         {summary.call_duration_total > 0 && (
                             <p className="text-sm text-muted-foreground mb-3">
-                                Total call time: {formatDuration(summary.call_duration_total)}
+                                Total call time: <strong className="text-foreground">{formatDuration(summary.call_duration_total)}</strong>
+                                {summary.calls_count > 0 && (
+                                    <> · Avg per logged call: <strong className="text-foreground">{formatDuration(Math.round(summary.call_duration_total / summary.calls_count))}</strong></>
+                                )}
                             </p>
                         )}
                         {totalActivities === 0 ? (
@@ -699,6 +702,7 @@ export default function TeamActivityPage() {
     const [customDateTo, setCustomDateTo] = React.useState<Date | undefined>(undefined)
     const [selectedUserId, setSelectedUserId] = React.useState<string>("all")
     const [selectedActivityTypes, setSelectedActivityTypes] = React.useState<string[]>([])
+    const [hideInactive, setHideInactive] = React.useState<boolean>(true)
     const selectedDealershipId = orgDealershipId || user?.dealership_id || ""
     
     // Dropdown data
@@ -1124,26 +1128,51 @@ export default function TeamActivityPage() {
             )}
             
             {/* Salesperson Cards */}
-            {!isLoading && !error && data && (
+            {!isLoading && !error && data && (() => {
+                const isActiveMember = (sp: SalespersonDailySummary) =>
+                    sp.activities.length > 0 ||
+                    sp.notes_count > 0 ||
+                    sp.calls_count > 0 ||
+                    sp.appointments_scheduled > 0 ||
+                    sp.appointments_completed > 0 ||
+                    sp.follow_ups_completed > 0
+                const visibleSalespersons = hideInactive
+                    ? data.salespersons.filter(isActiveMember)
+                    : data.salespersons
+                const hiddenInactiveCount = data.salespersons.length - data.salespersons.filter(isActiveMember).length
+                return (
                 <div className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-lg font-semibold flex items-center gap-2">
                             <Users className="h-5 w-5" />
-                            Team Members ({data.salespersons.length})
+                            Team Members ({visibleSalespersons.length})
                         </h2>
+                        {hiddenInactiveCount > 0 && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 text-xs"
+                                onClick={() => setHideInactive((v) => !v)}
+                            >
+                                {hideInactive
+                                    ? `Show inactive (${hiddenInactiveCount})`
+                                    : `Hide inactive (${hiddenInactiveCount})`}
+                            </Button>
+                        )}
                     </div>
                     
-                    {data.salespersons.length === 0 ? (
+                    {visibleSalespersons.length === 0 ? (
                         <Card>
                             <CardContent className="py-8">
                                 <p className="text-center text-muted-foreground">
-                                    No team members found.
+                                    No active team members in this period.
                                 </p>
                             </CardContent>
                         </Card>
                     ) : (
                         <div className="space-y-4">
-                            {data.salespersons.map((sp, index) => (
+                            {visibleSalespersons.map((sp, index) => (
                                 <SalespersonActivityCard
                                     key={sp.user_id}
                                     summary={sp}
@@ -1159,7 +1188,8 @@ export default function TeamActivityPage() {
                         </div>
                     )}
                 </div>
-            )}
+                )
+            })()}
         </div>
     )
 }

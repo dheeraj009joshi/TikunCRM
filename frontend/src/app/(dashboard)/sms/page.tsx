@@ -39,6 +39,8 @@ const EMPTY_BY_VIEW: Record<SMSListView, string> = {
   campaigns: "No campaign texts yet",
 };
 
+const CONVERSATIONS_PAGE_SIZE = 25;
+
 export default function SMSPage() {
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
@@ -52,6 +54,11 @@ export default function SMSPage() {
   const [counts, setCounts] = useState<SMSListCounts>({ all: 0, unread: 0, pending_reply: 0, automatic: 0, campaigns: 0 });
   const [delivery, setDelivery] = useState<SMSDeliveryCounts>({ delivered: 0, sent: 0, undelivered: 0, failed: 0 });
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const loadingMoreRef = useRef(false);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [leadHits, setLeadHits] = useState<SMSLeadSearchItem[]>([]);
@@ -84,9 +91,25 @@ export default function SMSPage() {
       if (!opts?.silent) setLoading(true);
       const response = await smsService.listConversations({
         view: listView,
-        limit: listView === "campaigns" ? 500 : 100,
+        limit: CONVERSATIONS_PAGE_SIZE,
+        offset: 0,
+        include_counts: true,
       });
-      setConversations(response.items);
+      if (opts?.silent) {
+        // Preserve already-paginated conversations beyond page 1 while refreshing the top page
+        setConversations((prev) => {
+          if (prev.length <= CONVERSATIONS_PAGE_SIZE) {
+            return response.items;
+          }
+          const freshIds = new Set(response.items.map((c) => c.lead_id));
+          const tail = prev.filter((c) => !freshIds.has(c.lead_id));
+          return [...response.items, ...tail];
+        });
+      } else {
+        setConversations(response.items);
+        setHasMore(Boolean(response.has_more));
+        if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+      }
       setTotalUnread(response.total_unread);
       if (response.counts) setCounts(response.counts);
       if (response.delivery) setDelivery(response.delivery);
@@ -97,9 +120,52 @@ export default function SMSPage() {
     }
   }, [config?.sms_enabled, listView]);
 
+  const loadMoreConversations = useCallback(async () => {
+    if (!config?.sms_enabled || !hasMore || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const response = await smsService.listConversations({
+        view: listView,
+        limit: CONVERSATIONS_PAGE_SIZE,
+        offset: conversations.length,
+        include_counts: false,
+      });
+      setConversations((prev) => {
+        const seen = new Set(prev.map((c) => c.lead_id));
+        const next = response.items.filter((c) => !seen.has(c.lead_id));
+        return [...prev, ...next];
+      });
+      setHasMore(Boolean(response.has_more));
+    } catch (err) {
+      console.error("Failed to load more SMS conversations:", err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [config?.sms_enabled, hasMore, listView, conversations.length]);
+
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
+
+  // WhatsApp-style infinite scroll for the conversation sidebar
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    const root = listScrollRef.current;
+    if (!sentinel || !root || !hasMore || loading) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void loadMoreConversations();
+        }
+      },
+      { root, rootMargin: "160px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadMoreConversations]);
 
   const reloadListTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadList = useCallback(() => {
@@ -314,7 +380,7 @@ export default function SMSPage() {
             </p>
           )}
         </div>
-        <div className="flex-1 overflow-y-auto min-h-0">
+        <div ref={listScrollRef} className="flex-1 overflow-y-auto min-h-0">
           {loading ? (
             <div className="flex justify-center py-12">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -364,14 +430,35 @@ export default function SMSPage() {
                 </p>
               ) : (
                 (filtered.length > 0 || !searching) && (
-                  <ConversationList
-                    conversations={filtered}
-                    selectedLeadId={selectedLeadId || undefined}
-                    onSelect={handleSelect}
-                    typingByLead={typingByLead}
-                    emptyMessage={EMPTY_BY_VIEW[listView]}
-                    showDelivery={listView === "campaigns" || listView === "automatic"}
-                  />
+                  <>
+                    <ConversationList
+                      conversations={filtered}
+                      selectedLeadId={selectedLeadId || undefined}
+                      onSelect={handleSelect}
+                      typingByLead={typingByLead}
+                      emptyMessage={EMPTY_BY_VIEW[listView]}
+                      showDelivery={listView === "campaigns" || listView === "automatic"}
+                    />
+                    {hasMore && !searching && (
+                      <div ref={loadMoreSentinelRef} className="py-3 flex justify-center">
+                        {loadingMore ? (
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>Loading more chats...</span>
+                          </div>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-xs text-muted-foreground"
+                            onClick={() => void loadMoreConversations()}
+                          >
+                            Load more chats
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )
               )}
             </>

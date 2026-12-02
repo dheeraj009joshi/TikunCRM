@@ -3,7 +3,7 @@
 import { useAuthStore } from "@/stores/auth-store"
 
 /**
- * Effective Carvaminos org dealership id for settings, team filters, and lead actions.
+ * Effective Carvamonos org dealership id for settings, team filters, and lead actions.
  * Falls back from org_dealership_id (from /me) to user.dealership_id.
  */
 export function useOrgDealershipId(): string | null {

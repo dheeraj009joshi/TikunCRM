@@ -96,12 +96,12 @@ export function AssignToDealershipModal({
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         <Building2 className="h-5 w-5 text-primary" />
-                        Move to Carvaminos
+                        Move to Carvamonos
                     </DialogTitle>
                     <DialogDescription>
                         {selectedLeads.length === 1 
-                            ? `Move "${selectedLeads[0].customer?.first_name || ""} ${selectedLeads[0].customer?.last_name || ""}" out of the unassigned pool into Carvaminos so the team can work it.`
-                            : `Move ${selectedLeads.length} selected leads out of the unassigned pool into Carvaminos so the team can work them.`
+                            ? `Move "${selectedLeads[0].customer?.first_name || ""} ${selectedLeads[0].customer?.last_name || ""}" out of the unassigned pool into Carvamonos so the team can work it.`
+                            : `Move ${selectedLeads.length} selected leads out of the unassigned pool into Carvamonos so the team can work them.`
                         }
                     </DialogDescription>
                 </DialogHeader>

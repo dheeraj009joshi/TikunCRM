@@ -1,5 +1,5 @@
 """
-Company settings endpoints (the single Carvaminos record in the dealerships table).
+Company settings endpoints (the single Carvamonos record in the dealerships table).
 """
 from typing import Any, Optional
 from uuid import UUID

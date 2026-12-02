@@ -25,6 +25,7 @@ import {
     RefreshCw,
     Download,
     ChevronDown,
+    ChevronRight,
     Filter,
     X,
     Megaphone,
@@ -764,6 +765,8 @@ export interface LeadsAnalysisTabProps {
     bdcAgents: Array<{ id: string; first_name: string; last_name: string }>
     partnerStores: PartnerStore[]
     stages: LeadStage[]
+    sharedDateFrom?: string
+    sharedDateTo?: string
 }
 
 export function LeadsAnalysisTab({
@@ -772,15 +775,28 @@ export function LeadsAnalysisTab({
     bdcAgents,
     partnerStores,
     stages,
+    sharedDateFrom,
+    sharedDateTo,
 }: LeadsAnalysisTabProps) {
     const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata"
     const { dealershipTimezone } = useDealershipTimezone(orgDealershipId)
-    const [dateMode, setDateMode] = React.useState<CohortDateMode>("mtd")
-    const [dateFrom, setDateFrom] = React.useState<string>(() => getPresetDates("mtd").dateFrom)
-    const [dateTo, setDateTo] = React.useState<string>(() => getPresetDates("mtd").dateTo)
-    const [singleDate, setSingleDate] = React.useState<string>(() => getPresetDates("mtd").singleDate)
+    const [dateMode, setDateMode] = React.useState<CohortDateMode>(sharedDateFrom && sharedDateTo ? "range" : "mtd")
+    const [dateFrom, setDateFrom] = React.useState<string>(() => sharedDateFrom || getPresetDates("mtd").dateFrom)
+    const [dateTo, setDateTo] = React.useState<string>(() => sharedDateTo || getPresetDates("mtd").dateTo)
+    const [singleDate, setSingleDate] = React.useState<string>(() => sharedDateTo || getPresetDates("mtd").singleDate)
+
+    React.useEffect(() => {
+        if (sharedDateFrom && sharedDateTo) {
+            setDateMode("range")
+            setDateFrom(sharedDateFrom)
+            setDateTo(sharedDateTo)
+            setSingleDate(sharedDateTo)
+        }
+    }, [sharedDateFrom, sharedDateTo])
 
     const [campaigns, setCampaigns] = React.useState<string[]>([])
+    const [selectedBrand, setSelectedBrand] = React.useState<string | null>(null)
+    const [expandedCampaigns, setExpandedCampaigns] = React.useState<Set<string>>(new Set())
     const [partnerStoreIds, setPartnerStoreIds] = React.useState<string[]>([])
     const [bdcAgentIds, setBdcAgentIds] = React.useState<string[]>([])
     const [assignedToIds, setAssignedToIds] = React.useState<string[]>([])
@@ -902,7 +918,9 @@ export function LeadsAnalysisTab({
 
     const sortedCampaigns = React.useMemo(() => {
         if (!data) return []
-        const list = [...data.campaigns]
+        const list = selectedBrand
+            ? data.campaigns.filter((c) => (c.brand_category || "General") === selectedBrand)
+            : [...data.campaigns]
         list.sort((a, b) => {
             const va = a[campaignSort]
             const vb = b[campaignSort]
@@ -914,7 +932,22 @@ export function LeadsAnalysisTab({
             return campaignSortAsc ? na - nb : nb - na
         })
         return list
-    }, [data, campaignSort, campaignSortAsc])
+    }, [data, selectedBrand, campaignSort, campaignSortAsc])
+
+    const toggleExpandCampaign = (name: string) => {
+        setExpandedCampaigns((prev) => {
+            const next = new Set(prev)
+            if (next.has(name)) next.delete(name)
+            else next.add(name)
+            return next
+        })
+    }
+
+    const availableBrands = React.useMemo(() => {
+        if (!data) return []
+        if (data.available_brands && data.available_brands.length > 0) return data.available_brands
+        return Array.from(new Set(data.campaigns.map((c) => c.brand_category || "General"))).sort()
+    }, [data])
 
     const toggleCampaignSort = (col: keyof CampaignMatrixRow) => {
         if (campaignSort === col) {
@@ -1198,13 +1231,13 @@ export function LeadsAnalysisTab({
 
                         <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
                             <KpiTile
-                                title="Total Leads"
+                                title="Customers"
                                 value={data.summary.total_leads}
                                 pct={data.summary.total_leads > 0 ? 100 : 0}
                                 sub={`${data.summary.active_leads} active · ${data.summary.lost_leads} lost (${formatPct(data.summary.lost_pct)})`}
                                 icon={Users}
                                 accent="primary"
-                                onClick={() => openDrill("total", "Total Leads")}
+                                onClick={() => openDrill("total", "Customers")}
                             />
                             <KpiTile
                                 title="Worked / Contacted"
@@ -1573,7 +1606,7 @@ export function LeadsAnalysisTab({
                                         Campaign Performance Matrix
                                     </CardTitle>
                                     <CardDescription>
-                                        Active campaigns that brought leads in this period. Click a row to add or remove that campaign.
+                                        Active campaigns that brought customers in this period. Expand any row for message, stores sold, and customers; click a row to filter.
                                     </CardDescription>
                                 </div>
                                 {campaigns.length > 0 && (
@@ -1585,6 +1618,51 @@ export function LeadsAnalysisTab({
                                     </Badge>
                                 )}
                             </div>
+                            {availableBrands.length > 1 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-2">
+                                    <span className="text-xs text-muted-foreground mr-1">Brand / Category:</span>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant={selectedBrand === null ? "default" : "outline"}
+                                        className="h-6 px-2.5 text-xs"
+                                        onClick={() => {
+                                            setSelectedBrand(null)
+                                            setCampaigns([])
+                                        }}
+                                    >
+                                        All
+                                    </Button>
+                                    {availableBrands.map((brand) => {
+                                        const active = selectedBrand === brand
+                                        return (
+                                            <Button
+                                                key={brand}
+                                                type="button"
+                                                size="sm"
+                                                variant={active ? "default" : "outline"}
+                                                className="h-6 px-2.5 text-xs"
+                                                onClick={() => {
+                                                    if (active) {
+                                                        setSelectedBrand(null)
+                                                        setCampaigns([])
+                                                    } else {
+                                                        setSelectedBrand(brand)
+                                                        const brandCampaigns = (data?.campaigns || [])
+                                                            .filter((c) => (c.brand_category || "General") === brand)
+                                                            .map((c) => c.campaign_name)
+                                                        if (brandCampaigns.length > 0) {
+                                                            setCampaigns(brandCampaigns)
+                                                        }
+                                                    }
+                                                }}
+                                            >
+                                                {brand}
+                                            </Button>
+                                        )
+                                    })}
+                                </div>
+                            )}
                         </CardHeader>
                         <CardContent>
                             <div className="overflow-x-auto">
@@ -1636,17 +1714,41 @@ export function LeadsAnalysisTab({
                                         {sortedCampaigns.length === 0 ? (
                                             <TableEmpty title="No leads in this period" description="Try expanding the date range or clearing filters." />
                                         ) : (
-                                            sortedCampaigns.map((row) => (
+                                            sortedCampaigns.map((row) => {
+                                                const isExpanded = expandedCampaigns.has(row.campaign_name)
+                                                return (
+                                                <React.Fragment key={row.campaign_name}>
                                                 <TableRow
-                                                    key={row.campaign_name}
                                                     className={cn(
                                                         "cursor-pointer hover:bg-muted/40",
                                                         campaigns.includes(row.campaign_name) && "bg-primary/5"
                                                     )}
                                                     onClick={() => setCampaigns((prev) => toggleValue(prev, row.campaign_name))}
                                                 >
-                                                    <TableCell className="font-medium max-w-[220px] truncate" title={row.campaign_name}>
-                                                        {row.campaign_name}
+                                                    <TableCell className="font-medium max-w-[260px]" title={row.campaign_name}>
+                                                        <div className="flex items-center gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation()
+                                                                    toggleExpandCampaign(row.campaign_name)
+                                                                }}
+                                                                className="p-0.5 rounded hover:bg-muted shrink-0"
+                                                                aria-label={isExpanded ? "Collapse campaign details" : "Expand campaign details"}
+                                                            >
+                                                                {isExpanded ? (
+                                                                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                                                                ) : (
+                                                                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+                                                                )}
+                                                            </button>
+                                                            <span className="truncate">{row.campaign_name}</span>
+                                                            {row.brand_category && (
+                                                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 shrink-0">
+                                                                    {row.brand_category}
+                                                                </Badge>
+                                                            )}
+                                                        </div>
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct count={row.leads} pct={row.share_pct} />
@@ -1695,7 +1797,68 @@ export function LeadsAnalysisTab({
                                                         <CountWithPct count={row.lost} pct={row.lost_pct} />
                                                     </TableCell>
                                                 </TableRow>
-                                            ))
+                                                {isExpanded && (
+                                                    <TableRow className="bg-muted/20 hover:bg-muted/20">
+                                                        <TableCell colSpan={11} className="p-4">
+                                                            <div className="space-y-3">
+                                                                {row.targeting_message && (
+                                                                    <div className="text-xs">
+                                                                        <span className="font-semibold text-muted-foreground uppercase tracking-wide">Campaign Message / Audience: </span>
+                                                                        <span className="text-foreground">{row.targeting_message}</span>
+                                                                    </div>
+                                                                )}
+                                                                {row.stores_sold && row.stores_sold.length > 0 && (
+                                                                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                                                        <span className="font-semibold text-muted-foreground uppercase tracking-wide mr-1">Stores Sold:</span>
+                                                                        {row.stores_sold.map((st) => (
+                                                                            <Badge key={st.partner_store_name} variant="secondary" className="text-xs bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                                                                {st.partner_store_name}: {st.count}
+                                                                            </Badge>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+                                                                {row.customers && row.customers.length > 0 && (
+                                                                    <div className="space-y-1.5">
+                                                                        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                                                                            Customers ({row.customers.length})
+                                                                        </div>
+                                                                        <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-56 overflow-y-auto pr-1">
+                                                                            {row.customers.map((c) => (
+                                                                                <Link
+                                                                                    key={c.lead_id}
+                                                                                    href={`/leads/${c.lead_id}`}
+                                                                                    onClick={(e) => e.stopPropagation()}
+                                                                                    className="flex items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-xs hover:border-primary/50 transition-colors"
+                                                                                >
+                                                                                    <div className="min-w-0">
+                                                                                        <div className="font-medium truncate">{c.customer_name}</div>
+                                                                                        <div className="text-[11px] text-muted-foreground truncate">
+                                                                                            {c.stage_name}{c.partner_store_name ? ` · ${c.partner_store_name}` : ""}
+                                                                                        </div>
+                                                                                    </div>
+                                                                                    <div className="flex items-center gap-1 shrink-0">
+                                                                                        {c.converted && (
+                                                                                            <Badge className="text-[10px] h-4 px-1.5 bg-emerald-600 text-white">Sold</Badge>
+                                                                                        )}
+                                                                                        {!c.converted && c.showed_up && (
+                                                                                            <Badge variant="secondary" className="text-[10px] h-4 px-1.5">Showed</Badge>
+                                                                                        )}
+                                                                                        {!c.converted && !c.showed_up && c.appt_set && (
+                                                                                            <Badge variant="outline" className="text-[10px] h-4 px-1.5">Appt</Badge>
+                                                                                        )}
+                                                                                    </div>
+                                                                                </Link>
+                                                                            ))}
+                                                                        </div>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                )}
+                                                </React.Fragment>
+                                                )
+                                            })
                                         )}
                                     </TableBody>
                                 </Table>

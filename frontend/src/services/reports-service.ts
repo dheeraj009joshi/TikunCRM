@@ -98,6 +98,8 @@ export interface DealershipSummary {
     outbound_calls_friday: number;
     appointments_contacted_saturday: number;
     total_check_ins_in_period: number;
+    appointments_from_past_leads_in_period?: number;
+    check_ins_from_past_leads_in_period?: number;
 }
 
 export interface SalespersonAnalysisRow {
@@ -147,12 +149,85 @@ export interface PartnerStoreCheckInRow {
     check_in_count: number;
 }
 
+export interface StoreComparisonRow {
+    partner_store_id: string;
+    name: string;
+    brand?: string | null;
+    city?: string | null;
+    state?: string | null;
+    is_active: boolean;
+    monthly_leads_min?: number | null;
+    monthly_leads_max?: number | null;
+    total_leads: number;
+    active_leads: number;
+    leads_sent: number;
+    appointments_set: number;
+    appointments_confirmed: number;
+    check_ins: number;
+    converted_leads: number;
+    notes_count: number;
+    follow_ups_count: number;
+    conversion_rate: number | null;
+    appt_set_rate: number | null;
+    check_in_rate: number | null;
+    show_to_close_rate: number | null;
+}
+
+export interface StoreComparisonTotals {
+    total_leads: number;
+    active_leads: number;
+    leads_sent: number;
+    appointments_set: number;
+    appointments_confirmed: number;
+    check_ins: number;
+    converted_leads: number;
+    notes_count: number;
+    follow_ups_count: number;
+    conversion_rate: number | null;
+    appt_set_rate: number | null;
+    check_in_rate: number | null;
+    show_to_close_rate: number | null;
+}
+
+export interface StoreComparisonResponse {
+    stores: StoreComparisonRow[];
+    totals: StoreComparisonTotals;
+}
+
+export interface StoreComparisonFilters {
+    date_from?: string;
+    date_to?: string;
+    dealership_id?: string;
+    assigned_to?: string;
+    bdc_agent_id?: string;
+    source?: string;
+    include_inactive?: boolean;
+}
+
+export interface DayOfWeekHeatRow {
+    day_index: number;
+    day_label: string;
+    appointments_set: number;
+    check_ins: number;
+}
+
+export interface MonthlyTrendRow {
+    month: string;
+    label: string;
+    leads: number;
+    appointments_set: number;
+    check_ins: number;
+    converted: number;
+}
+
 export interface DealershipAnalysisResponse {
     summary: DealershipSummary;
     salespeople: SalespersonAnalysisRow[];
     check_ins: CheckInRow[];
     sold_by_partner_store?: PartnerStoreSoldRow[];
     check_ins_by_partner_store?: PartnerStoreCheckInRow[];
+    day_of_week_heatmap?: DayOfWeekHeatRow[];
+    monthly_trend?: MonthlyTrendRow[];
 }
 
 /** Shared filters for all analytics endpoints */
@@ -242,8 +317,25 @@ export interface CohortSummary {
     avg_days_to_appointment?: number | null;
 }
 
+export interface CampaignStoreSoldRow {
+    partner_store_name: string;
+    count: number;
+}
+
+export interface CampaignCustomerRow {
+    lead_id: string;
+    customer_name: string;
+    stage_name: string;
+    converted: boolean;
+    appt_set: boolean;
+    showed_up: boolean;
+    partner_store_name?: string | null;
+}
+
 export interface CampaignMatrixRow {
     campaign_name: string;
+    brand_category?: string;
+    targeting_message?: string | null;
     leads: number;
     share_pct: number;
     worked: number;
@@ -264,6 +356,8 @@ export interface CampaignMatrixRow {
     converted_pct: number;
     lost: number;
     lost_pct: number;
+    stores_sold?: CampaignStoreSoldRow[];
+    customers?: CampaignCustomerRow[];
 }
 
 export interface StageMatrixRow {
@@ -347,6 +441,7 @@ export interface LeadCohortAnalysisResponse {
     bdc_mode: "activity" | "cohort";
     include_returning: boolean;
     available_campaigns: string[];
+    available_brands?: string[];
     summary: CohortSummary;
     funnel: CohortFunnelStep[];
     campaigns: CampaignMatrixRow[];
@@ -683,6 +778,15 @@ export const ReportsService = {
         filters?: TeamTouchSalesMetricsFilters
     ): Promise<TeamTouchSalesMetricsResponse> {
         const response = await apiClient.get("/reports/team-touch-sales-metrics", {
+            params: filters,
+        });
+        return response.data;
+    },
+
+    async getStoreComparison(
+        filters?: StoreComparisonFilters
+    ): Promise<StoreComparisonResponse> {
+        const response = await apiClient.get("/reports/store-comparison", {
             params: filters,
         });
         return response.data;

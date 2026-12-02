@@ -104,7 +104,7 @@ export default function LoginPage() {
                 <div className="relative z-20 mt-auto">
                     <blockquote className="space-y-2">
                         <p className="text-lg">
-                            &ldquo;This platform has completely transformed how we manage leads and close deals. Carvaminos is a game changer.&rdquo;
+                            &ldquo;This platform has completely transformed how we manage leads and close deals. Carvamonos is a game changer.&rdquo;
                         </p>
                         <footer className="text-sm">Sofia Davis, Sales Manager</footer>
                     </blockquote>
@@ -125,7 +125,7 @@ export default function LoginPage() {
                                     Your account has been deactivated. You cannot sign in at this time.
                                 </p>
                                 <p className="text-sm text-muted-foreground">
-                                    Contact your <strong>Carvaminos administrator</strong> for further assistance. Only an admin can reactivate your account.
+                                    Contact your <strong>Carvamonos administrator</strong> for further assistance. Only an admin can reactivate your account.
                                 </p>
                             </div>
                             <div className="flex flex-col gap-2">
@@ -166,7 +166,7 @@ export default function LoginPage() {
                                                     <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                                                     <input
                                                         id="email"
-                                                        placeholder="name@carvaminos.com"
+                                                        placeholder="name@carvamonos.com"
                                                         type="email"
                                                         autoCapitalize="none"
                                                         autoComplete="email"

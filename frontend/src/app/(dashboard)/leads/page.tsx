@@ -2281,7 +2281,7 @@ export default function LeadsPage() {
                                                         handleAssignToDealershipClick(lead)
                                                     }}>
                                                         <Building2 className="mr-2 h-4 w-4" />
-                                                        Move to Carvaminos
+                                                        Move to Carvamonos
                                                     </DropdownMenuItem>
                                                 )}
                                                 {(canAssignToSalesperson || isSuperAdmin || isDealershipLevel || isBdc) && lead.dealership_id && (

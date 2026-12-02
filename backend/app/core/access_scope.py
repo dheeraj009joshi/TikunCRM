@@ -1,5 +1,5 @@
 """
-Access scoping for single-org Carvaminos model.
+Access scoping for single-org Carvamonos model.
 
 All users belong to the same organization. Scoping is now role-based only:
   - SUPER_ADMIN / DEALERSHIP_ADMIN: see all leads
@@ -25,15 +25,15 @@ ORG_WIDE_ROLES: FrozenSet[UserRole] = frozenset({
 
 
 def is_org_wide_role(user: User) -> bool:
-    """True for roles that see the entire Carvaminos organization."""
+    """True for roles that see the entire Carvamonos organization."""
     return user.role in ORG_WIDE_ROLES
 
 
 async def get_carvaminos_dealership_id(db: AsyncSession) -> Optional[UUID]:
-    """Return the active Carvaminos org dealership id, if present."""
+    """Return the active Carvamonos org dealership id, if present."""
     result = await db.execute(
         select(Dealership.id).where(
-            Dealership.slug == "carvaminos",
+            Dealership.slug.in_(("carvamonos", "carvaminos")),
             Dealership.is_active.is_(True),
         ).limit(1)
     )
@@ -44,7 +44,7 @@ async def get_carvaminos_dealership_id(db: AsyncSession) -> Optional[UUID]:
 async def resolve_user_dealership_id(db: AsyncSession, user: User) -> Optional[UUID]:
     """
     Effective org dealership for settings/team filters.
-    Uses user.dealership_id when set; org-wide roles fall back to Carvaminos.
+    Uses user.dealership_id when set; org-wide roles fall back to Carvamonos.
     """
     if user.dealership_id is not None:
         return user.dealership_id
@@ -102,7 +102,7 @@ async def get_accessible_dealership_ids(
     """
     Return dealership IDs the user may access.
 
-    Single-org model: everyone accesses the same Carvaminos dealership.
+    Single-org model: everyone accesses the same Carvamonos dealership.
     Returns None (= no filter) for admin/manager/BDC roles,
     or [user.dealership_id] for salesperson.
     """

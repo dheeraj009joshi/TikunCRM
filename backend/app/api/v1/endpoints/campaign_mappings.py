@@ -172,7 +172,7 @@ async def list_my_campaign_mappings(
     List campaign mappings for the current user's organization.
     
     - Super Admin: sees all mappings across all dealerships
-    - Manager / BDC: sees mappings for their org (Carvaminos)
+    - Manager / BDC: sees mappings for their org (Carvamonos)
     """
     if current_user.role == UserRole.SUPER_ADMIN:
         # Super admin sees all mappings

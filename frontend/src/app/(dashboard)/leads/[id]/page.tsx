@@ -2399,9 +2399,9 @@ export default function LeadDetailsPage() {
                 </div>
             )}
 
-            <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6 min-h-0 lg:overflow-hidden">
-                {/* Left Column: Profile & Info — own scroller only on desktop split pane */}
-                <div className="lg:col-span-1 space-y-4 lg:space-y-6 lg:min-h-0 lg:overflow-y-auto">
+            <div className="flex-1 flex flex-col lg:flex-row gap-3 lg:gap-4 min-h-0 lg:overflow-hidden">
+                {/* Left Column: Slim Profile & Info sidebar — gives full width to Notes/Activity on 13" laptops */}
+                <div className="w-full lg:w-[275px] xl:w-[305px] lg:shrink-0 space-y-3 lg:min-h-0 lg:overflow-y-auto lg:pr-0.5">
                     {/* Next best action */}
                     {!isMentionOnly && (
                         <NextBestAction
@@ -2416,15 +2416,16 @@ export default function LeadDetailsPage() {
                             onViewAppointments={() => setActiveActivityTab("appointments")}
                         />
                     )}
-                    {/* Profile Card */}
+                    {/* Compact Profile Card */}
                     <Card className="overflow-hidden border-border/80 shadow-sm transition-shadow duration-200 hover:shadow-md">
-                        <CardContent className="p-6">
-                        <div className="flex flex-col items-center text-center">
-                                <div className="h-20 w-20 rounded-full bg-primary/10 flex items-center justify-center text-primary text-3xl font-bold mb-4 ring-2 ring-primary/5 transition-transform duration-200 hover:scale-105">
+                        <CardContent className="p-4">
+                        <div className="flex items-center gap-3">
+                                <div className="h-11 w-11 shrink-0 rounded-full bg-primary/10 flex items-center justify-center text-primary text-lg font-bold ring-1 ring-primary/15">
                                     {(lead.customer?.first_name || "?").charAt(0)}
                             </div>
-                                <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-                                    {getLeadFullName(lead)}
+                                <div className="min-w-0 flex-1">
+                                <h1 className="text-lg font-bold tracking-tight text-foreground flex items-center gap-1.5 flex-wrap leading-tight">
+                                    <span className="truncate">{getLeadFullName(lead)}</span>
                                     {lead.is_starred && (
                                         <span
                                             className="inline-flex"
@@ -2432,17 +2433,20 @@ export default function LeadDetailsPage() {
                                             role="img"
                                             aria-label="Multi-campaign lead"
                                         >
-                                            <Star className="h-5 w-5 fill-yellow-400 text-yellow-400" aria-hidden />
+                                            <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" aria-hidden />
                                         </span>
                                     )}
                                     {lead.guest_id && (
                                         <TrustScoreBadge
                                             score={lead.guest_trust_score}
                                             label="Guest Trust"
-                                            className="text-xs px-2 py-1"
+                                            className="text-xs px-2 py-0.5"
                                         />
                                     )}
                                 </h1>
+                                </div>
+                        </div>
+                        <div className="mt-2.5 flex flex-col items-start text-left">
                                 
                                 <LeadStoreDrive
                                     postalCode={lead.customer?.postal_code}
@@ -2612,7 +2616,7 @@ export default function LeadDetailsPage() {
                                             className="w-full h-10 rounded-lg transition-all duration-200 hover:shadow-sm hover:bg-muted/50 active:scale-[0.99]"
                                             onClick={handleCheckIn}
                                             disabled={isCheckingIn || !effectiveDealershipId}
-                                            title={!effectiveDealershipId ? "Your account is not linked to Carvaminos yet." : undefined}
+                                            title={!effectiveDealershipId ? "Your account is not linked to Carvamonos yet." : undefined}
                                         >
                                             {isCheckingIn ? (
                                                 <Loader2 className="h-4 w-4 mr-2 animate-spin shrink-0" />
@@ -3517,7 +3521,7 @@ export default function LeadDetailsPage() {
                                     variant="outline"
                                     onClick={handleCheckIn}
                                     disabled={isCheckingIn || !effectiveDealershipId}
-                                    title={!effectiveDealershipId ? "Your account is not linked to Carvaminos yet." : undefined}
+                                    title={!effectiveDealershipId ? "Your account is not linked to Carvamonos yet." : undefined}
                                 >
                                     {isCheckingIn ? (
                                         <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -3567,8 +3571,8 @@ export default function LeadDetailsPage() {
                     )}
                 </div>
 
-                {/* Right Column: Activity & Interaction — nested scroll only on lg+ */}
-                <div className="lg:col-span-2 flex flex-col min-h-[70vh] lg:min-h-0 lg:overflow-hidden">
+                {/* Right Column: Activity & Interaction — takes full remaining width */}
+                <div className="flex-1 min-w-0 flex flex-col min-h-[70vh] lg:min-h-0 lg:overflow-hidden">
                     <Card className="flex flex-col min-h-0 border-border/80 shadow-sm transition-shadow duration-200 hover:shadow-md lg:flex-1 lg:overflow-hidden">
                         <Tabs value={activeActivityTab} onValueChange={(v) => setActiveActivityTab(v as LeadActivityTab)} className="flex flex-col min-h-0 lg:flex-1 lg:overflow-hidden">
                             <div className="border-b border-border/60">

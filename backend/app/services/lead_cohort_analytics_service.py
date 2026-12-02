@@ -214,8 +214,25 @@ class CohortSummary(BaseModel):
     avg_days_to_appointment: Optional[float] = None
 
 
+class CampaignStoreSoldRow(BaseModel):
+    partner_store_name: str
+    count: int
+
+
+class CampaignCustomerRow(BaseModel):
+    lead_id: str
+    customer_name: str
+    stage_name: str
+    converted: bool = False
+    appt_set: bool = False
+    showed_up: bool = False
+    partner_store_name: Optional[str] = None
+
+
 class CampaignMatrixRow(BaseModel):
     campaign_name: str
+    brand_category: str = "General"
+    targeting_message: Optional[str] = None
     leads: int
     share_pct: float
     worked: int
@@ -236,6 +253,8 @@ class CampaignMatrixRow(BaseModel):
     converted_pct: float
     lost: int
     lost_pct: float
+    stores_sold: List[CampaignStoreSoldRow] = []
+    customers: List[CampaignCustomerRow] = []
 
 
 class StageMatrixRow(BaseModel):
@@ -320,6 +339,7 @@ class LeadCohortAnalysisResponse(BaseModel):
     bdc_mode: str = "activity"
     include_returning: bool = False
     available_campaigns: List[str] = []
+    available_brands: List[str] = []
     summary: CohortSummary
     funnel: List[CohortFunnelStep]
     campaigns: List[CampaignMatrixRow]
@@ -328,6 +348,27 @@ class LeadCohortAnalysisResponse(BaseModel):
     partner_stores: List[PartnerStoreMatrixRow]
     bdc_agents: List[BdcAgentProductivityRow]
     bdc_totals: BdcAgentProductivityRow
+
+
+_BRAND_KEYWORDS: List[tuple[str, tuple[str, ...]]] = [
+    ("Toyota", ("toyota", "tacoma", "camry", "corolla", "rav4", "tundra", "highlander")),
+    ("Ford", ("ford", "f-150", "f150", "explorer", "mustang", "bronco", "escape", "krause")),
+    ("Honda", ("honda", "civic", "accord", "cr-v", "crv", "pilot", "odyssey")),
+    ("Chevrolet", ("chevy", "chevrolet", "silverado", "tahoe", "equinox", "malibu")),
+    ("GMC", ("gmc", "sierra", "yukon", "acadia")),
+    ("Kia", ("kia", "telluride", "sportage", "sorento", "forte")),
+    ("Hyundai", ("hyundai", "elantra", "sonata", "tucson", "santa fe")),
+    ("Nissan", ("nissan", "altima", "rogue", "sentra", "frontier")),
+    ("Carvamanos", ("carvamanos", "carvamonos", "carbominos")),
+]
+
+
+def _infer_brand_category(campaign_name: str) -> str:
+    lower = (campaign_name or "").lower()
+    for brand, keywords in _BRAND_KEYWORDS:
+        if any(k in lower for k in keywords):
+            return brand
+    return "General"
 
 
 def _resolve_campaign_name(
@@ -571,6 +612,8 @@ async def build_lead_cohort_analysis(
     mapping_ids = {l.campaign_mapping_id for l in all_period_leads if l.campaign_mapping_id}
     version_names: Dict[UUID, str] = {}
     mapping_names: Dict[UUID, str] = {}
+    mapping_messages: Dict[UUID, Optional[str]] = {}
+    campaign_messages: Dict[str, Optional[str]] = {}
     active_mapping_ids: Set[UUID] = set()
 
     if version_ids:
@@ -586,12 +629,16 @@ async def build_lead_cohort_analysis(
                 CampaignMapping.id,
                 CampaignMapping.display_name,
                 CampaignMapping.is_active,
+                CampaignMapping.targeting_message,
             ).where(CampaignMapping.id.in_(mapping_ids))
         )
-        for mid, dname, is_act in m_res.all():
+        for mid, dname, is_act, tmsg in m_res.all():
             mapping_names[mid] = dname
+            mapping_messages[mid] = tmsg
             if is_act:
                 active_mapping_ids.add(mid)
+                if tmsg and dname not in campaign_messages:
+                    campaign_messages[dname] = tmsg
 
     lead_campaign_map: Dict[UUID, str] = {
         l.id: _resolve_campaign_name(l, version_names, mapping_names)
@@ -926,16 +973,31 @@ async def build_lead_cohort_analysis(
 
     # Buckets for Campaign, Stage, Partner Store
     campaign_buckets: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    campaign_stores_sold: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    campaign_customers: Dict[str, List[CampaignCustomerRow]] = defaultdict(list)
     stage_counts: Dict[UUID, int] = defaultdict(int)
     store_buckets: Dict[Optional[UUID], Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+
+    # Batch load customer names for campaign drill-down
+    cust_ids = {l.customer_id for l in leads if l.customer_id}
+    customer_names_by_id: Dict[UUID, str] = {}
+    if cust_ids:
+        c_res = await db.execute(
+            select(Customer.id, Customer.first_name, Customer.last_name).where(Customer.id.in_(cust_ids))
+        )
+        for cid, fn, ln in c_res.all():
+            customer_names_by_id[cid] = f"{fn or ''} {ln or ''}".strip() or "Customer"
 
     for l in leads:
         is_active_campaign = l.campaign_mapping_id in active_mapping_ids
         cb: Optional[Dict[str, int]] = None
+        c_name: Optional[str] = None
         if is_active_campaign:
             c_name = lead_campaign_map[l.id]
             cb = campaign_buckets[c_name]
             cb["leads"] += 1
+            if l.campaign_mapping_id and c_name not in campaign_messages and mapping_messages.get(l.campaign_mapping_id):
+                campaign_messages[c_name] = mapping_messages[l.campaign_mapping_id]
 
         if l.stage_id:
             stage_counts[l.stage_id] += 1
@@ -1023,10 +1085,30 @@ async def build_lead_cohort_analysis(
             converted_lead_ids.add(l.id)
             if cb is not None:
                 cb["converted"] += 1
+                if c_name is not None:
+                    ps = partner_stores_by_id.get(eff_store_id) if eff_store_id else None
+                    ps_label = f"{ps.name} ({ps.brand})" if ps and ps.brand else (ps.name if ps else "No partner store")
+                    campaign_stores_sold[c_name][ps_label] += 1
         if is_lst:
             lost_count += 1
             if cb is not None:
                 cb["lost"] += 1
+
+        if c_name is not None:
+            ps_obj = partner_stores_by_id.get(eff_store_id) if eff_store_id else None
+            ps_name = ps_obj.name if ps_obj else None
+            st_obj = stages_by_id.get(l.stage_id) if l.stage_id else None
+            campaign_customers[c_name].append(
+                CampaignCustomerRow(
+                    lead_id=str(l.id),
+                    customer_name=customer_names_by_id.get(l.customer_id, "Customer") if l.customer_id else "Customer",
+                    stage_name=st_obj.display_name if st_obj else "Unknown",
+                    converted=is_conv,
+                    appt_set=has_appt,
+                    showed_up=has_show,
+                    partner_store_name=ps_name,
+                )
+            )
 
         # Partner store matrix bucket (per lead)
         sb = store_buckets[eff_store_id]
@@ -1099,9 +1181,20 @@ async def build_lead_cohort_analysis(
     for c_name, cb in campaign_buckets.items():
         n = cb["leads"]
         appt_n = cb["appt_set"]
+        sold_map = campaign_stores_sold.get(c_name, {})
+        stores_sold_rows = [
+            CampaignStoreSoldRow(partner_store_name=sn, count=cnt)
+            for sn, cnt in sorted(sold_map.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+        ]
+        cust_rows = sorted(
+            campaign_customers.get(c_name, []),
+            key=lambda r: (not r.converted, not r.showed_up, not r.appt_set, r.customer_name.lower()),
+        )
         campaigns.append(
             CampaignMatrixRow(
                 campaign_name=c_name,
+                brand_category=_infer_brand_category(c_name),
+                targeting_message=campaign_messages.get(c_name),
                 leads=n,
                 share_pct=_pct(n, total_leads),
                 worked=cb["worked"],
@@ -1122,9 +1215,12 @@ async def build_lead_cohort_analysis(
                 converted_pct=_pct(cb["converted"], n),
                 lost=cb["lost"],
                 lost_pct=_pct(cb["lost"], n),
+                stores_sold=stores_sold_rows,
+                customers=cust_rows,
             )
         )
     campaigns.sort(key=lambda r: (-r.leads, r.campaign_name.lower()))
+    available_brands = sorted({_infer_brand_category(c) for c in available_campaigns})
 
     # 5. Stage matrix rows
     stages: List[StageMatrixRow] = []
@@ -1248,6 +1344,7 @@ async def build_lead_cohort_analysis(
         bdc_mode=mode,
         include_returning=include_returning,
         available_campaigns=available_campaigns,
+        available_brands=available_brands,
         summary=summary,
         funnel=funnel,
         campaigns=campaigns,

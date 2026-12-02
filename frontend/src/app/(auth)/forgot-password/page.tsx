@@ -105,7 +105,7 @@ export default function ForgotPasswordPage() {
                 <div className="relative z-20 mt-auto">
                     <blockquote className="space-y-2">
                         <p className="text-lg">
-                            &ldquo;Secure password management is essential for protecting your Carvaminos data and customer information.&rdquo;
+                            &ldquo;Secure password management is essential for protecting your Carvamonos data and customer information.&rdquo;
                         </p>
                     </blockquote>
                 </div>
@@ -138,7 +138,7 @@ export default function ForgotPasswordPage() {
                                         <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                                         <input
                                             id="email"
-                                            placeholder="name@carvaminos.com"
+                                            placeholder="name@carvamonos.com"
                                             type="email"
                                             autoCapitalize="none"
                                             autoComplete="email"

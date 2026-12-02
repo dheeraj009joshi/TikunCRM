@@ -187,6 +187,7 @@ export interface Conversation {
   messages: SMSMessage[];
   calls?: SMSCallLog[];
   consent?: SMSConsentStatus | null;
+  has_more?: boolean;
 }
 
 export interface ConversationListItem {
@@ -228,6 +229,7 @@ export interface SMSDeliveryCounts {
 export interface ConversationsListResponse {
   items: ConversationListItem[];
   total_unread: number;
+  has_more?: boolean;
   counts?: SMSListCounts;
   delivery?: SMSDeliveryCounts;
 }
@@ -257,6 +259,7 @@ class SMSService {
     view?: SMSListView;
     limit?: number;
     offset?: number;
+    include_counts?: boolean;
   }): Promise<ConversationsListResponse> {
     const response = await apiClient.get<ConversationsListResponse>("/sms/conversations", { params });
     return response.data;

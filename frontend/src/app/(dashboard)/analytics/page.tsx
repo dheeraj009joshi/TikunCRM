@@ -15,6 +15,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { LeadsAnalysisTab } from "@/components/analytics/leads-analysis-tab"
+import { StoreComparisonTab } from "@/components/analytics/store-comparison-tab"
 import {
     Table,
     TableBody,
@@ -47,7 +48,11 @@ import {
     Download,
     LogIn,
     Store,
+    X,
+    Flame,
+    TrendingUp,
 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { useRole } from "@/hooks/use-role"
 import {
     ReportsService,
@@ -115,7 +120,47 @@ function SummaryCard({
     )
 }
 
-type DateMode = "range" | "single" | "mtd" | "last_month"
+type DateMode = "range" | "single" | "mtd" | "last_month" | "last_30" | "last_60" | "last_90" | "months"
+
+interface MonthOption {
+    key: string // YYYY-MM
+    label: string // e.g. "Nov"
+    fullLabel: string // e.g. "Nov 2026"
+    from: string
+    to: string
+}
+
+function getRecentMonths(count = 6): MonthOption[] {
+    const todayStr = getDateStringInTimezone(new Date(), DEFAULT_TIMEZONE)
+    const [y, m] = todayStr.split("-").map(Number)
+    const out: MonthOption[] = []
+    for (let i = 0; i < count; i++) {
+        const d = new Date(Date.UTC(y, m - 1 - i, 1))
+        const yy = d.getUTCFullYear()
+        const mm = d.getUTCMonth() + 1
+        const lastDay = new Date(Date.UTC(yy, mm, 0)).getUTCDate()
+        const key = `${yy}-${String(mm).padStart(2, "0")}`
+        const from = `${key}-01`
+        const to = i === 0 ? todayStr : `${key}-${String(lastDay).padStart(2, "0")}`
+        const shortMonth = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })
+        out.push({
+            key,
+            label: i === 0 ? `${shortMonth} (MTD)` : shortMonth,
+            fullLabel: `${shortMonth} ${yy}`,
+            from,
+            to,
+        })
+    }
+    return out
+}
+
+function lastDayOfSameMonth(dateStr: string): string {
+    const parts = dateStr.split("-").map(Number)
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return dateStr
+    const [y, m] = parts
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+    return `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`
+}
 
 function formatRate(numerator: number, denominator: number): string {
     if (denominator <= 0) return "—"
@@ -149,6 +194,15 @@ function applyDatePreset(mode: DateMode): { dateFrom: string; dateTo: string; si
             dateTo: toStr,
             singleDate: toStr,
         }
+    }
+    if (mode === "last_30") {
+        return { dateFrom: shiftDateString(todayStr, -29), dateTo: todayStr, singleDate: todayStr }
+    }
+    if (mode === "last_60") {
+        return { dateFrom: shiftDateString(todayStr, -59), dateTo: todayStr, singleDate: todayStr }
+    }
+    if (mode === "last_90") {
+        return { dateFrom: shiftDateString(todayStr, -89), dateTo: todayStr, singleDate: todayStr }
     }
     return {
         dateFrom: shiftDateString(todayStr, -30),
@@ -293,7 +347,7 @@ function downloadAnalysisPdf(
 
     doc.setFontSize(18)
     doc.setFont("helvetica", "bold")
-    doc.text("Carvaminos Analytics Report", margin, y)
+    doc.text("Carvamonos Analytics Report", margin, y)
     y += 10
 
     doc.setFontSize(10)
@@ -413,16 +467,24 @@ function AnalyticsPageContent() {
     const orgDealershipId = useOrgDealershipId()
     const canView = isDealershipAdmin || isDealershipOwner || isSuperAdmin || isBdc
 
-    const urlTab = searchParams.get("tab") === "leads" ? "leads" : "overview"
-    const [activeTab, setActiveTab] = React.useState<"overview" | "leads">(urlTab)
+    const rawTab = searchParams.get("tab")
+    const urlTab: "overview" | "leads" | "stores" =
+        rawTab === "leads" ? "leads" : rawTab === "stores" ? "stores" : "overview"
+    const [activeTab, setActiveTab] = React.useState<"overview" | "leads" | "stores">(urlTab)
 
     React.useEffect(() => {
         setActiveTab(urlTab)
     }, [urlTab])
 
-    const handleTabChange = (next: "overview" | "leads") => {
+    const handleTabChange = (next: "overview" | "leads" | "stores") => {
         setActiveTab(next)
-        router.replace(next === "leads" ? "/analytics?tab=leads" : "/analytics", { scroll: false })
+        const target =
+            next === "leads"
+                ? "/analytics?tab=leads"
+                : next === "stores"
+                    ? "/analytics?tab=stores"
+                    : "/analytics"
+        router.replace(target, { scroll: false })
     }
     const [analysis, setAnalysis] = React.useState<DealershipAnalysisResponse | null>(null)
     const [leadsOverTime, setLeadsOverTime] = React.useState<LeadsOverTimeResponse | null>(null)
@@ -432,20 +494,47 @@ function AnalyticsPageContent() {
     const [loading, setLoading] = React.useState(true)
     const [error, setError] = React.useState<string | null>(null)
 
+    const recentMonths = React.useMemo(() => getRecentMonths(6), [])
     const [dateMode, setDateMode] = React.useState<DateMode>("mtd")
+    const [selectedMonths, setSelectedMonths] = React.useState<string[]>(() => [getRecentMonths(1)[0].key])
     const [singleDate, setSingleDate] = React.useState<string>(() => applyDatePreset("mtd").singleDate)
     const [dateFrom, setDateFrom] = React.useState<string>(() => applyDatePreset("mtd").dateFrom)
     const [dateTo, setDateTo] = React.useState<string>(() => applyDatePreset("mtd").dateTo)
 
     const handleDateModeChange = (mode: DateMode) => {
         setDateMode(mode)
-        if (mode === "mtd" || mode === "last_month") {
+        if (mode === "mtd" || mode === "last_month" || mode === "last_30" || mode === "last_60" || mode === "last_90") {
             const preset = applyDatePreset(mode)
             setDateFrom(preset.dateFrom)
             setDateTo(preset.dateTo)
             setSingleDate(preset.singleDate)
+            if (mode === "mtd") setSelectedMonths([recentMonths[0].key])
+            else if (mode === "last_month" && recentMonths[1]) setSelectedMonths([recentMonths[1].key])
+            else setSelectedMonths([])
+        } else if (mode === "single" || mode === "range") {
+            setSelectedMonths([])
         }
     }
+
+    const handleToggleMonth = (monthKey: string) => {
+        setSelectedMonths((prev) => {
+            const exists = prev.includes(monthKey)
+            let next = exists ? prev.filter((k) => k !== monthKey) : [...prev, monthKey]
+            if (next.length === 0) next = [monthKey]
+            next.sort() // chronological YYYY-MM
+            const firstOpt = recentMonths.find((m) => m.key === next[0])
+            const lastOpt = recentMonths.find((m) => m.key === next[next.length - 1])
+            if (firstOpt && lastOpt) {
+                setDateMode("months")
+                setDateFrom(firstOpt.from)
+                setDateTo(lastOpt.to)
+            }
+            return next
+        })
+    }
+
+    const effectiveDateFrom = dateMode === "single" ? singleDate : dateFrom
+    const effectiveDateTo = dateMode === "single" ? singleDate : dateTo
     const dealershipId = orgDealershipId || user?.dealership_id || null
     const [assignedTo, setAssignedTo] = React.useState<string | null>(null)
     const [bdcAgentId, setBdcAgentId] = React.useState<string | null>(null)
@@ -530,22 +619,165 @@ function AnalyticsPageContent() {
         )
     }
 
+    const selectedStoreObj = React.useMemo(
+        () => (partnerStoreId ? partnerStores.find((s) => s.id === partnerStoreId) ?? null : null),
+        [partnerStoreId, partnerStores]
+    )
+
     return (
         <div className="space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-3xl font-bold tracking-tight">Analytics</h1>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <h1 className="text-3xl font-bold tracking-tight">Analytics</h1>
+                        {selectedStoreObj && (
+                            <Badge variant="secondary" className="gap-1.5 px-3 py-1 text-sm font-medium">
+                                <Store className="h-3.5 w-3.5 text-primary" />
+                                <span>
+                                    {selectedStoreObj.brand
+                                        ? `${selectedStoreObj.name} (${selectedStoreObj.brand})`
+                                        : selectedStoreObj.name}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setPartnerStoreId(null)}
+                                    className="ml-1 rounded-full p-0.5 hover:bg-muted-foreground/20"
+                                    aria-label="Clear store filter"
+                                >
+                                    <X className="h-3 w-3" />
+                                </button>
+                            </Badge>
+                        )}
+                    </div>
                     <p className="text-muted-foreground">
-                        Company-wide summary, lead cohort analysis, and team productivity.
+                        Store performance overview, customer cohort analysis, and team productivity.
                     </p>
                 </div>
             </div>
 
-            <Tabs value={activeTab} onValueChange={(v) => handleTabChange(v as "overview" | "leads")} className="space-y-6">
+            {/* Shared Date Range Bar — stays consistent across Overview, Leads Analysis, and Store Comparison */}
+            <Card>
+                <CardContent className="pt-4 pb-4 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium text-muted-foreground mr-1">Months (multi-select):</span>
+                        {recentMonths.map((mo) => {
+                            const active = selectedMonths.includes(mo.key)
+                            return (
+                                <Button
+                                    key={mo.key}
+                                    type="button"
+                                    size="sm"
+                                    variant={active ? "default" : "outline"}
+                                    className="h-7 px-2.5 text-xs"
+                                    onClick={() => handleToggleMonth(mo.key)}
+                                >
+                                    {mo.label}
+                                </Button>
+                            )
+                        })}
+                        <div className="h-4 w-px bg-border mx-1 hidden sm:block" />
+                        {(
+                            [
+                                ["last_30", "Last 30d"],
+                                ["last_60", "Last 60d"],
+                                ["last_90", "Last 90d"],
+                            ] as const
+                        ).map(([modeKey, lbl]) => (
+                            <Button
+                                key={modeKey}
+                                type="button"
+                                size="sm"
+                                variant={dateMode === modeKey ? "default" : "ghost"}
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => handleDateModeChange(modeKey)}
+                            >
+                                {lbl}
+                            </Button>
+                        ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-3">
+                        <div className="flex flex-col gap-1">
+                            <label className="text-xs text-muted-foreground">Date Mode</label>
+                            <Select value={dateMode} onValueChange={(v) => handleDateModeChange(v as DateMode)}>
+                                <SelectTrigger className="w-[155px] h-9">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="mtd">This month (MTD)</SelectItem>
+                                    <SelectItem value="last_month">Last month</SelectItem>
+                                    <SelectItem value="months">Selected months</SelectItem>
+                                    <SelectItem value="last_30">Last 30 days</SelectItem>
+                                    <SelectItem value="last_60">Last 60 days</SelectItem>
+                                    <SelectItem value="last_90">Last 90 days</SelectItem>
+                                    <SelectItem value="range">Custom range</SelectItem>
+                                    <SelectItem value="single">Single date</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        {dateMode === "single" ? (
+                            <div className="flex flex-col gap-1">
+                                <label className="text-xs text-muted-foreground">Date</label>
+                                <input
+                                    type="date"
+                                    value={singleDate}
+                                    onChange={(e) => setSingleDate(e.target.value)}
+                                    className="h-9 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+                                />
+                            </div>
+                        ) : (
+                            <>
+                                <div className="flex flex-col gap-1">
+                                    <label className="text-xs text-muted-foreground">From</label>
+                                    <input
+                                        type="date"
+                                        value={dateFrom}
+                                        onChange={(e) => {
+                                            const nextFrom = e.target.value
+                                            setDateFrom(nextFrom)
+                                            if (nextFrom) {
+                                                // Auto-set To to the last day of that month for quick month-by-month review
+                                                setDateTo(lastDayOfSameMonth(nextFrom))
+                                            }
+                                            setDateMode("range")
+                                            setSelectedMonths([])
+                                        }}
+                                        className="h-9 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+                                    />
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                    <label className="text-xs text-muted-foreground">To</label>
+                                    <input
+                                        type="date"
+                                        value={dateTo}
+                                        onChange={(e) => {
+                                            setDateTo(e.target.value)
+                                            setDateMode("range")
+                                            setSelectedMonths([])
+                                        }}
+                                        className="h-9 rounded-md border border-input bg-background px-3 py-1.5 text-sm"
+                                    />
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </CardContent>
+            </Card>
+
+            <Tabs value={activeTab} onValueChange={(v) => handleTabChange(v as "overview" | "leads" | "stores")} className="space-y-6">
                 <TabsList>
                     <TabsTrigger value="overview">Overview</TabsTrigger>
                     <TabsTrigger value="leads">Leads Analysis</TabsTrigger>
+                    <TabsTrigger value="stores">Store Comparison</TabsTrigger>
                 </TabsList>
+
+                <TabsContent value="stores" className="mt-0">
+                    <StoreComparisonTab
+                        orgDealershipId={dealershipId || orgDealershipId}
+                        sharedDateFrom={effectiveDateFrom}
+                        sharedDateTo={effectiveDateTo}
+                    />
+                </TabsContent>
 
                 <TabsContent value="leads" className="mt-0">
                     <LeadsAnalysisTab
@@ -554,72 +786,31 @@ function AnalyticsPageContent() {
                         bdcAgents={bdcAgents}
                         partnerStores={partnerStores}
                         stages={stages}
+                        sharedDateFrom={effectiveDateFrom}
+                        sharedDateTo={effectiveDateTo}
                     />
                 </TabsContent>
 
                 <TabsContent value="overview" className="mt-0 space-y-6">
-            {/* Filters */}
+            {/* Overview Filters & Exports */}
             <Card>
-                <CardHeader className="pb-2">
-                    <CardTitle className="text-base">Filters</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-wrap items-end gap-3">
+                <CardContent className="pt-4 pb-4 flex flex-wrap items-end gap-3">
                     <div className="flex flex-col gap-1">
-                        <label className="text-xs text-muted-foreground">Date</label>
-                        <Select value={dateMode} onValueChange={(v) => handleDateModeChange(v as DateMode)}>
-                            <SelectTrigger className="w-[160px]">
-                                <SelectValue />
+                        <label className="text-xs text-muted-foreground">Partner Store</label>
+                        <Select value={partnerStoreId ?? "all"} onValueChange={(v) => setPartnerStoreId(v === "all" ? null : v)}>
+                            <SelectTrigger className="w-[210px] h-9">
+                                <SelectValue placeholder="All stores" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="mtd">This month (MTD)</SelectItem>
-                                <SelectItem value="last_month">Last month</SelectItem>
-                                <SelectItem value="range">Date range</SelectItem>
-                                <SelectItem value="single">Single date</SelectItem>
+                                <SelectItem value="all">All stores</SelectItem>
+                                {partnerStores.map((store) => (
+                                    <SelectItem key={store.id} value={store.id}>
+                                        {store.brand ? `${store.name} (${store.brand})` : store.name}
+                                    </SelectItem>
+                                ))}
                             </SelectContent>
                         </Select>
                     </div>
-                    {dateMode === "single" ? (
-                        <div className="flex flex-col gap-1">
-                            <label className="text-xs text-muted-foreground">Date</label>
-                            <input
-                                type="date"
-                                value={singleDate}
-                                onChange={(e) => setSingleDate(e.target.value)}
-                                className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-                            />
-                        </div>
-                    ) : (
-                        <>
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">From</label>
-                                <input
-                                    type="date"
-                                    value={dateFrom}
-                                    onChange={(e) => {
-                                        setDateFrom(e.target.value)
-                                        if (dateMode === "mtd" || dateMode === "last_month") {
-                                            setDateMode("range")
-                                        }
-                                    }}
-                                    className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                />
-                            </div>
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">To</label>
-                                <input
-                                    type="date"
-                                    value={dateTo}
-                                    onChange={(e) => {
-                                        setDateTo(e.target.value)
-                                        if (dateMode === "mtd" || dateMode === "last_month") {
-                                            setDateMode("range")
-                                        }
-                                    }}
-                                    className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                />
-                            </div>
-                        </>
-                    )}
                     <AdvancedFiltersMenu
                         align="start"
                         contentClassName="w-[min(92vw,460px)]"
@@ -627,14 +818,12 @@ function AnalyticsPageContent() {
                             (assignedTo ? 1 : 0) +
                             (bdcAgentId ? 1 : 0) +
                             (source ? 1 : 0) +
-                            (partnerStoreId ? 1 : 0) +
                             (stageId ? 1 : 0)
                         }
                         onReset={() => {
                             setAssignedTo(null)
                             setBdcAgentId(null)
                             setSource(null)
-                            setPartnerStoreId(null)
                             setStageId(null)
                         }}
                     >
@@ -771,67 +960,171 @@ function AnalyticsPageContent() {
             {!loading && analysis && (
                 <>
                     <div className="space-y-6">
-                        {/* Core Metrics — leads received in selected date range */}
+                        {/* Store Performance Overview — Appointments, Check-ins & Conversions (no lead clutter) */}
                         <div>
-                            <h2 className="text-lg font-semibold mb-3">Leads Overview</h2>
-                            <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <h2 className="text-lg font-semibold">Performance Overview</h2>
+                                {(analysis.summary.appointments_from_past_leads_in_period ?? 0) > 0 && (
+                                    <Badge variant="outline" className="text-xs font-medium text-emerald-700 border-emerald-500/40 bg-emerald-500/10">
+                                        Pipeline value: {analysis.summary.appointments_from_past_leads_in_period} of {analysis.summary.total_appointments} appts ({formatRate(analysis.summary.appointments_from_past_leads_in_period ?? 0, analysis.summary.total_appointments)}) came from prior months&apos; leads
+                                    </Badge>
+                                )}
+                            </div>
+                            <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
                                 <SummaryCard
-                                    title="Total Leads"
-                                    value={analysis.summary.total_leads}
-                                    icon={Inbox}
-                                    description="Received in selected period"
+                                    title="Appointments Set"
+                                    value={analysis.summary.total_appointments}
+                                    icon={Calendar}
+                                    description={
+                                        (analysis.summary.appointments_from_past_leads_in_period ?? 0) > 0
+                                            ? `${analysis.summary.appointments_from_past_leads_in_period} from prior months' leads`
+                                            : "Created in period (excl. cancelled)"
+                                    }
                                 />
-                                <SummaryCard title="Active" value={analysis.summary.active_leads} icon={Activity} />
                                 <SummaryCard
-                                    title="Converted"
+                                    title="Check-ins"
+                                    value={analysis.summary.total_check_ins_in_period}
+                                    icon={LogIn}
+                                    description={
+                                        (analysis.summary.check_ins_from_past_leads_in_period ?? 0) > 0
+                                            ? `${analysis.summary.check_ins_from_past_leads_in_period} from prior months' leads`
+                                            : "Showroom visits in period"
+                                    }
+                                />
+                                <SummaryCard
+                                    title="Show-up Rate"
+                                    value={formatRate(
+                                        analysis.summary.total_check_ins_in_period,
+                                        analysis.summary.total_appointments
+                                    )}
+                                    icon={LogIn}
+                                    description="Check-ins ÷ Appointments Set"
+                                />
+                                <SummaryCard
+                                    title="Converted (Sold)"
                                     value={analysis.summary.converted_leads}
                                     icon={CheckCircle}
                                     description="Sold in selected period"
                                 />
                                 <SummaryCard
-                                    title="Conversion %"
+                                    title="Closing Rate"
                                     value={formatRate(
                                         analysis.summary.converted_leads,
-                                        analysis.summary.total_leads
+                                        analysis.summary.total_check_ins_in_period
                                     )}
                                     icon={CheckCircle}
-                                    description="Converted ÷ leads"
+                                    description="Converted ÷ Check-ins"
                                 />
                             </div>
                         </div>
 
-                        {/* Activity Metrics + conversion rates (n / leads) */}
-                        <div>
-                            <h2 className="text-lg font-semibold mb-3">Activity in Period</h2>
-                            <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
-                                <SummaryCard title="Notes" value={analysis.summary.total_notes} icon={FileText} />
-                                <SummaryCard
-                                    title="Appts set"
-                                    value={analysis.summary.total_appointments}
-                                    icon={Calendar}
-                                    description="Created in period (excl. cancelled)"
-                                />
-                                <SummaryCard
-                                    title="Appt Set Rate"
-                                    value={formatRate(
-                                        analysis.summary.total_appointments,
-                                        analysis.summary.total_leads
+                        {/* Secondary Activity Strip */}
+                        <div className="grid gap-4 grid-cols-2 md:grid-cols-2 max-w-md">
+                            <SummaryCard title="Notes Added" value={analysis.summary.total_notes} icon={FileText} />
+                            <SummaryCard title="Follow-ups" value={analysis.summary.total_follow_ups} icon={ClipboardList} />
+                        </div>
+
+                        {/* Monthly Performance Over Time Chart + Day-of-Week Heat Grid */}
+                        <div className="grid gap-4 lg:grid-cols-5">
+                            <Card className="lg:col-span-3">
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base flex items-center gap-2">
+                                        <TrendingUp className="h-4 w-4 text-primary" />
+                                        Performance Over Time (Monthly)
+                                    </CardTitle>
+                                    <p className="text-xs text-muted-foreground">
+                                        Compare leads, appointments set, check-ins, and conversions across the last 6 months
+                                    </p>
+                                </CardHeader>
+                                <CardContent>
+                                    {analysis.monthly_trend && analysis.monthly_trend.length > 0 ? (
+                                        <BarChart
+                                            data={analysis.monthly_trend.map((m) => ({
+                                                Month: m.label,
+                                                Leads: m.leads,
+                                                "Appts Set": m.appointments_set,
+                                                "Check-ins": m.check_ins,
+                                                Converted: m.converted,
+                                            }))}
+                                            index="Month"
+                                            categories={["Leads", "Appts Set", "Check-ins", "Converted"]}
+                                            colors={["slate", "blue", "amber", "emerald"]}
+                                            className="h-64"
+                                            valueFormatter={(v) => v.toLocaleString()}
+                                        />
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground py-8 text-center">No monthly trend data</p>
                                     )}
-                                    icon={Calendar}
-                                    description="Appts set ÷ leads"
-                                />
-                                <SummaryCard title="Follow-ups" value={analysis.summary.total_follow_ups} icon={ClipboardList} />
-                                <SummaryCard title="Check-ins" value={analysis.summary.total_check_ins_in_period} icon={LogIn} />
-                                <SummaryCard
-                                    title="Check-in Rate"
-                                    value={formatRate(
-                                        analysis.summary.total_check_ins_in_period,
-                                        analysis.summary.total_leads
+                                </CardContent>
+                            </Card>
+
+                            <Card className="lg:col-span-2">
+                                <CardHeader className="pb-2">
+                                    <CardTitle className="text-base flex items-center gap-2">
+                                        <Flame className="h-4 w-4 text-amber-500" />
+                                        Hot Days (Day-of-Week Grid)
+                                    </CardTitle>
+                                    <p className="text-xs text-muted-foreground">
+                                        When appointments are set vs. when customers check in
+                                    </p>
+                                </CardHeader>
+                                <CardContent className="space-y-4">
+                                    {analysis.day_of_week_heatmap && analysis.day_of_week_heatmap.length > 0 ? (
+                                        (() => {
+                                            const maxAppt = Math.max(1, ...analysis.day_of_week_heatmap.map((d) => d.appointments_set))
+                                            const maxCi = Math.max(1, ...analysis.day_of_week_heatmap.map((d) => d.check_ins))
+                                            const heatBg = (val: number, max: number, tone: "blue" | "emerald") => {
+                                                if (val <= 0) return "bg-muted/40 text-muted-foreground"
+                                                const ratio = val / max
+                                                if (tone === "blue") {
+                                                    if (ratio >= 0.75) return "bg-blue-600 text-white font-semibold"
+                                                    if (ratio >= 0.45) return "bg-blue-500/70 text-white font-medium"
+                                                    return "bg-blue-500/20 text-blue-900 dark:text-blue-200"
+                                                }
+                                                if (ratio >= 0.75) return "bg-emerald-600 text-white font-semibold"
+                                                if (ratio >= 0.45) return "bg-emerald-500/70 text-white font-medium"
+                                                return "bg-emerald-500/20 text-emerald-900 dark:text-emerald-200"
+                                            }
+                                            return (
+                                                <div className="space-y-4 pt-2">
+                                                    <div>
+                                                        <p className="text-xs font-medium text-muted-foreground mb-2">Appointments Set</p>
+                                                        <div className="grid grid-cols-7 gap-1.5">
+                                                            {analysis.day_of_week_heatmap.map((d) => (
+                                                                <div
+                                                                    key={`appt-${d.day_index}`}
+                                                                    className={`rounded-md p-2 text-center transition-colors ${heatBg(d.appointments_set, maxAppt, "blue")}`}
+                                                                    title={`${d.day_label}: ${d.appointments_set} appointments set`}
+                                                                >
+                                                                    <div className="text-[10px] opacity-80">{d.day_label}</div>
+                                                                    <div className="text-sm mt-0.5 tabular-nums">{d.appointments_set}</div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs font-medium text-muted-foreground mb-2">Showroom Check-ins</p>
+                                                        <div className="grid grid-cols-7 gap-1.5">
+                                                            {analysis.day_of_week_heatmap.map((d) => (
+                                                                <div
+                                                                    key={`ci-${d.day_index}`}
+                                                                    className={`rounded-md p-2 text-center transition-colors ${heatBg(d.check_ins, maxCi, "emerald")}`}
+                                                                    title={`${d.day_label}: ${d.check_ins} check-ins`}
+                                                                >
+                                                                    <div className="text-[10px] opacity-80">{d.day_label}</div>
+                                                                    <div className="text-sm mt-0.5 tabular-nums">{d.check_ins}</div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )
+                                        })()
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground py-8 text-center">No day-of-week data</p>
                                     )}
-                                    icon={LogIn}
-                                    description="Check-ins ÷ leads"
-                                />
-                            </div>
+                                </CardContent>
+                            </Card>
                         </div>
                     </div>
 

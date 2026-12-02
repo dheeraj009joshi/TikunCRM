@@ -315,7 +315,7 @@ async def check_in(
     )
     if existing_visit.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Customer is already checked in")
-    
+
     # Determine dealership (lead's assigned dealership or current user's dealership)
     dealership_id = lead.dealership_id or current_user.dealership_id
     if not dealership_id:
@@ -323,13 +323,37 @@ async def check_in(
             status_code=400,
             detail="Assign this lead to a dealership before checking in. Use Edit on the lead to set the dealership, or assign from the Unassigned Pool.",
         )
-    
+
     linked_appointment = await _resolve_check_in_appointment(
         db,
         check_in_data.lead_id,
         dealership_id,
         check_in_data.appointment_id,
     )
+
+    # Prevent accidental same-day duplicate check-ins at the same store
+    # (return visits on a different day, or visiting a different partner store, are allowed)
+    from app.api.v1.endpoints.appointments import get_date_range_for_today
+    today_start, today_end = get_date_range_for_today()
+    today_visits_res = await db.execute(
+        select(ShowroomVisit, Appointment.partner_store_id)
+        .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
+        .where(
+            and_(
+                ShowroomVisit.lead_id == check_in_data.lead_id,
+                ShowroomVisit.dealership_id == dealership_id,
+                ShowroomVisit.checked_in_at >= today_start,
+                ShowroomVisit.checked_in_at < today_end,
+            )
+        )
+    )
+    target_store_id = linked_appointment.partner_store_id if linked_appointment else lead.partner_store_id
+    for _prev_visit, prev_store_id in today_visits_res.all():
+        if target_store_id is None or prev_store_id is None or prev_store_id == target_store_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Customer has already checked in today. Duplicate same-day check-ins are not allowed.",
+            )
 
     # Create visit
     visit = ShowroomVisit(

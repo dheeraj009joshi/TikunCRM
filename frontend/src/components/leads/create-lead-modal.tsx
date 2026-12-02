@@ -89,7 +89,7 @@ export function CreateLeadModal({ isOpen, onClose, onSuccess }: CreateLeadModalP
         notes: "",
     })
 
-    // Default phone country from org (Carvaminos) dealership
+    // Default phone country from org (Carvamonos) dealership
     React.useEffect(() => {
         if (!isOpen) {
             setDialCode("+1")
@@ -149,7 +149,7 @@ export function CreateLeadModal({ isOpen, onClose, onSuccess }: CreateLeadModalP
         }
 
         if (isBdc && !orgDealershipId) {
-            setError("Your account is not linked to Carvaminos yet. Please refresh and try again.")
+            setError("Your account is not linked to Carvamonos yet. Please refresh and try again.")
             return
         }
 
@@ -187,7 +187,7 @@ export function CreateLeadModal({ isOpen, onClose, onSuccess }: CreateLeadModalP
             notes: formData.notes.trim() || undefined,
             meta_data: sourceDisplay ? { source_display: sourceDisplay } : undefined,
         }
-        // BDC manual leads always go to Carvaminos (single-org)
+        // BDC manual leads always go to Carvamonos (single-org)
         if (isBdc && orgDealershipId) {
             payload.dealership_id = orgDealershipId
         }
