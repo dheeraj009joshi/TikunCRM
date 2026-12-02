@@ -748,24 +748,11 @@ async def list_active_calls(
     customer/lead, and since when).
     """
     from datetime import timedelta
-    from sqlalchemy import and_, update as sql_update
+    from sqlalchemy import and_
 
     now = utc_now()
     ringing_cutoff = now - timedelta(minutes=3)
     in_progress_cutoff = now - timedelta(hours=2)
-
-    # Auto-reap ghost calls stuck in INITIATED/RINGING for >3 minutes (missed Twilio status webhook)
-    stale_ringing_res = await db.execute(
-        sql_update(CallLog)
-        .where(
-            CallLog.status.in_([CallStatus.INITIATED, CallStatus.RINGING]),
-            CallLog.ended_at.is_(None),
-            CallLog.started_at < ringing_cutoff,
-        )
-        .values(status=CallStatus.NO_ANSWER, ended_at=now)
-    )
-    if stale_ringing_res.rowcount:
-        await db.commit()
 
     query = (
         select(CallLog)
