@@ -31,6 +31,9 @@ import {
     Megaphone,
     UserCheck,
     ArrowUpDown,
+    History,
+    Video,
+    ExternalLink,
 } from "lucide-react"
 import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
@@ -798,6 +801,7 @@ export function LeadsAnalysisTab({
     const [campaigns, setCampaigns] = React.useState<string[]>([])
     const [selectedBrand, setSelectedBrand] = React.useState<string | null>(null)
     const [expandedCampaigns, setExpandedCampaigns] = React.useState<Set<string>>(new Set())
+    const [selectedChangesByCampaign, setSelectedChangesByCampaign] = React.useState<Record<string, string[]>>({})
     const [partnerStoreIds, setPartnerStoreIds] = React.useState<string[]>([])
     const [bdcAgentIds, setBdcAgentIds] = React.useState<string[]>([])
     const [assignedToIds, setAssignedToIds] = React.useState<string[]>([])
@@ -1907,6 +1911,257 @@ export function LeadsAnalysisTab({
                                                                         <span className="text-foreground">{row.targeting_message}</span>
                                                                     </div>
                                                                 )}
+
+                                                                {/* Campaign Change History & Multi-Select Leads Matrix */}
+                                                                <div
+                                                                    className="rounded-lg border bg-background p-3 space-y-3"
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                >
+                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <History className="h-3.5 w-3.5 text-muted-foreground" />
+                                                                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                                Change History ({row.change_history?.length ?? 0})
+                                                                            </span>
+                                                                            <span className="text-[11px] text-muted-foreground">
+                                                                                Select one or multiple changes to compare their Leads Matrix
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="flex items-center gap-2">
+                                                                            {row.change_history && row.change_history.length > 0 && (
+                                                                                <>
+                                                                                    <Button
+                                                                                        type="button"
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        className="h-6 px-2 text-xs"
+                                                                                        onClick={() =>
+                                                                                            setSelectedChangesByCampaign((prev) => ({
+                                                                                                ...prev,
+                                                                                                [row.campaign_name]: (row.change_history || []).map((ch) => ch.change_log_id),
+                                                                                            }))
+                                                                                        }
+                                                                                    >
+                                                                                        Select all
+                                                                                    </Button>
+                                                                                    {(selectedChangesByCampaign[row.campaign_name]?.length ?? 0) > 0 && (
+                                                                                        <Button
+                                                                                            type="button"
+                                                                                            variant="ghost"
+                                                                                            size="sm"
+                                                                                            className="h-6 px-2 text-xs text-muted-foreground"
+                                                                                            onClick={() =>
+                                                                                                setSelectedChangesByCampaign((prev) => ({
+                                                                                                    ...prev,
+                                                                                                    [row.campaign_name]: [],
+                                                                                                }))
+                                                                                            }
+                                                                                        >
+                                                                                            Clear
+                                                                                        </Button>
+                                                                                    )}
+                                                                                </>
+                                                                            )}
+                                                                            {row.campaign_mapping_id && (
+                                                                                <Link
+                                                                                    href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}
+                                                                                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                                                                                >
+                                                                                    Manage campaign
+                                                                                    <ExternalLink className="h-3 w-3" />
+                                                                                </Link>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+
+                                                                    {!row.change_history || row.change_history.length === 0 ? (
+                                                                        <p className="text-xs text-muted-foreground">
+                                                                            No changes logged for this campaign yet. Open Manage campaign to log changes with dates and reasons.
+                                                                        </p>
+                                                                    ) : (() => {
+                                                                        const selectedIds = selectedChangesByCampaign[row.campaign_name] || []
+                                                                        const selectedSet = new Set(selectedIds)
+                                                                        const selectedRows = row.change_history.filter((ch) => selectedSet.has(ch.change_log_id))
+
+                                                                        const toggleChange = (id: string) => {
+                                                                            setSelectedChangesByCampaign((prev) => {
+                                                                                const cur = prev[row.campaign_name] || []
+                                                                                const next = cur.includes(id)
+                                                                                    ? cur.filter((x) => x !== id)
+                                                                                    : [...cur, id]
+                                                                                return { ...prev, [row.campaign_name]: next }
+                                                                            })
+                                                                        }
+
+                                                                        const fmtShortDate = (iso: string) => {
+                                                                            try {
+                                                                                return format(parseISO(iso), "MMM d, yyyy")
+                                                                            } catch {
+                                                                                return iso.slice(0, 10)
+                                                                            }
+                                                                        }
+
+                                                                        const totLeads = selectedRows.reduce((s, r) => s + r.leads, 0)
+                                                                        const totWorked = selectedRows.reduce((s, r) => s + r.worked, 0)
+                                                                        const totInt = selectedRows.reduce((s, r) => s + r.interested, 0)
+                                                                        const totStips = selectedRows.reduce((s, r) => s + r.stips, 0)
+                                                                        const totSent = selectedRows.reduce((s, r) => s + r.partner_sent, 0)
+                                                                        const totAppt = selectedRows.reduce((s, r) => s + r.appt_set, 0)
+                                                                        const totShow = selectedRows.reduce((s, r) => s + r.showed_up, 0)
+                                                                        const totNs = selectedRows.reduce((s, r) => s + r.no_show, 0)
+                                                                        const totSold = selectedRows.reduce((s, r) => s + r.converted, 0)
+                                                                        const totLost = selectedRows.reduce((s, r) => s + r.lost, 0)
+                                                                        const pctOf = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0)
+
+                                                                        return (
+                                                                            <div className="space-y-3">
+                                                                                <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                                                                                    {row.change_history.map((ch) => {
+                                                                                        const isChecked = selectedSet.has(ch.change_log_id)
+                                                                                        const windowLabel = `${fmtShortDate(ch.effective_at)} → ${ch.removed_at ? fmtShortDate(ch.removed_at) : "Ongoing"}`
+                                                                                        return (
+                                                                                            <label
+                                                                                                key={ch.change_log_id}
+                                                                                                className={cn(
+                                                                                                    "flex items-start gap-2.5 rounded-md border px-3 py-2 text-xs cursor-pointer transition-colors",
+                                                                                                    isChecked
+                                                                                                        ? "border-primary/60 bg-primary/5"
+                                                                                                        : "bg-muted/20 hover:bg-muted/40"
+                                                                                                )}
+                                                                                            >
+                                                                                                <Checkbox
+                                                                                                    checked={isChecked}
+                                                                                                    onCheckedChange={() => toggleChange(ch.change_log_id)}
+                                                                                                    className="mt-0.5"
+                                                                                                />
+                                                                                                <div className="flex-1 min-w-0 space-y-1">
+                                                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                                                                            <span className="font-semibold text-foreground">{ch.summary}</span>
+                                                                                                            <Badge variant="outline" className="text-[10px] h-4 px-1.5 capitalize">
+                                                                                                                {ch.category.replace("_", " ")}
+                                                                                                            </Badge>
+                                                                                                            <Badge
+                                                                                                                variant={ch.removed_at ? "secondary" : "outline"}
+                                                                                                                className={cn(
+                                                                                                                    "text-[10px] h-4 px-1.5",
+                                                                                                                    !ch.removed_at && "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                                                                                                )}
+                                                                                                            >
+                                                                                                                {windowLabel}
+                                                                                                            </Badge>
+                                                                                                            {ch.video_url && (
+                                                                                                                <a
+                                                                                                                    href={ch.video_url}
+                                                                                                                    target="_blank"
+                                                                                                                    rel="noreferrer"
+                                                                                                                    onClick={(e) => e.stopPropagation()}
+                                                                                                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                                                                                                                >
+                                                                                                                    <Video className="h-3 w-3" />
+                                                                                                                    Video
+                                                                                                                </a>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                        <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                                                                                                            {ch.leads} lead{ch.leads === 1 ? "" : "s"} · {ch.converted} sold
+                                                                                                        </span>
+                                                                                                    </div>
+                                                                                                    {(ch.previous_value || ch.new_value) && (
+                                                                                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                                                                            {ch.previous_value && (
+                                                                                                                <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{ch.previous_value}</span>
+                                                                                                            )}
+                                                                                                            {ch.previous_value && ch.new_value && <span className="text-muted-foreground">→</span>}
+                                                                                                            {ch.new_value && (
+                                                                                                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                                                                                                    {ch.new_value}
+                                                                                                                </span>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    )}
+                                                                                                    {ch.reason && (
+                                                                                                        <div className="text-[11px] text-muted-foreground">
+                                                                                                            <span className="font-medium text-foreground">Reason made:</span> {ch.reason}
+                                                                                                        </div>
+                                                                                                    )}
+                                                                                                    {ch.removed_at && (
+                                                                                                        <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                                                                                                            <span className="font-medium">Removed {fmtShortDate(ch.removed_at)}</span>
+                                                                                                            {ch.removal_reason ? ` — ${ch.removal_reason}` : ""}
+                                                                                                        </div>
+                                                                                                    )}
+                                                                                                </div>
+                                                                                            </label>
+                                                                                        )
+                                                                                    })}
+                                                                                </div>
+
+                                                                                {selectedRows.length > 0 && (
+                                                                                    <div className="rounded-md border overflow-x-auto">
+                                                                                        <div className="bg-muted/40 px-3 py-1.5 text-[11px] font-semibold text-foreground border-b">
+                                                                                            Leads Matrix for Selected Change{selectedRows.length === 1 ? "" : "s"} ({selectedRows.length})
+                                                                                        </div>
+                                                                                        <Table>
+                                                                                            <TableHeader>
+                                                                                                <TableRow className="bg-muted/20 hover:bg-muted/20">
+                                                                                                    <TableHead className="h-8 text-[11px]">Change &amp; Active Period</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Leads</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Worked</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Interested</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Stips</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Sent</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Appt Set</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Showed</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">No Show</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Sold</TableHead>
+                                                                                                    <TableHead className="h-8 text-[11px] text-right">Lost</TableHead>
+                                                                                                </TableRow>
+                                                                                            </TableHeader>
+                                                                                            <TableBody>
+                                                                                                {selectedRows.map((ch) => (
+                                                                                                    <TableRow key={ch.change_log_id}>
+                                                                                                        <TableCell className="py-2 text-xs">
+                                                                                                            <div className="font-medium">{ch.summary}</div>
+                                                                                                            <div className="text-[11px] text-muted-foreground">
+                                                                                                                {fmtShortDate(ch.effective_at)} → {ch.removed_at ? fmtShortDate(ch.removed_at) : "Ongoing"}
+                                                                                                            </div>
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right font-semibold">{ch.leads}</TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.worked} pct={ch.worked_pct} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.interested} pct={ch.interested_pct} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.stips} pct={ch.stips_pct} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.partner_sent} pct={ch.partner_sent_pct} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.appt_set} pct={ch.appt_set_pct} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.showed_up} pct={ch.show_rate_pct} tone={ch.show_rate_pct >= 50 ? "good" : ch.showed_up > 0 ? "warn" : "neutral"} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.no_show} pct={ch.no_show_pct} tone={ch.no_show_pct >= 40 ? "bad" : "neutral"} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.converted} pct={ch.converted_pct} tone={ch.converted > 0 ? "good" : "neutral"} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={ch.lost} pct={ch.lost_pct} /></TableCell>
+                                                                                                    </TableRow>
+                                                                                                ))}
+                                                                                                {selectedRows.length > 1 && (
+                                                                                                    <TableRow className="bg-muted/30 font-semibold hover:bg-muted/30">
+                                                                                                        <TableCell className="py-2 text-xs">Combined ({selectedRows.length} changes)</TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right">{totLeads}</TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totWorked} pct={pctOf(totWorked, totLeads)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totInt} pct={pctOf(totInt, totLeads)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totStips} pct={pctOf(totStips, totLeads)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totSent} pct={pctOf(totSent, totLeads)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totAppt} pct={pctOf(totAppt, totLeads)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totShow} pct={pctOf(totShow, totAppt)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totNs} pct={pctOf(totNs, totAppt)} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totSold} pct={pctOf(totSold, totLeads)} tone={totSold > 0 ? "good" : "neutral"} /></TableCell>
+                                                                                                        <TableCell className="py-2 text-xs text-right"><CountWithPct count={totLost} pct={pctOf(totLost, totLeads)} /></TableCell>
+                                                                                                    </TableRow>
+                                                                                                )}
+                                                                                            </TableBody>
+                                                                                        </Table>
+                                                                                    </div>
+                                                                                )}
+                                                                            </div>
+                                                                        )
+                                                                    })()}
+                                                                </div>
                                                                 {row.stores_sold && row.stores_sold.length > 0 && (
                                                                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                                                         <span className="font-semibold text-muted-foreground uppercase tracking-wide mr-1">Stores Sold:</span>

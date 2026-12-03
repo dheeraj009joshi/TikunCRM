@@ -1058,6 +1058,8 @@ async def list_campaign_change_logs(
             review_date=r.review_date,
             actual_outcome=r.actual_outcome,
             video_url=r.video_url,
+            removed_at=r.removed_at,
+            removal_reason=r.removal_reason,
             is_manual=r.is_manual,
             created_by_name=_user_display_name(r.creator),
             created_at=r.created_at,
@@ -1150,6 +1152,8 @@ async def create_campaign_change_log(
         effective_at=log_in.effective_at or utc_now(),
         review_date=log_in.review_date,
         video_url=(log_in.video_url or "").strip() or None,
+        removed_at=log_in.removed_at,
+        removal_reason=(log_in.removal_reason or "").strip() or None,
         is_manual=True,
         created_by=current_user.id,
     )
@@ -1168,6 +1172,8 @@ async def create_campaign_change_log(
         review_date=row.review_date,
         actual_outcome=row.actual_outcome,
         video_url=row.video_url,
+        removed_at=row.removed_at,
+        removal_reason=row.removal_reason,
         is_manual=row.is_manual,
         created_by_name=_user_display_name(current_user),
         created_at=row.created_at,
@@ -1205,6 +1211,10 @@ async def update_campaign_change_log(
         row.reason = (log_in.reason or "").strip() or None
     if "video_url" in log_in.model_fields_set:
         row.video_url = (log_in.video_url or "").strip() or None
+    if "removed_at" in log_in.model_fields_set:
+        row.removed_at = log_in.removed_at
+    if "removal_reason" in log_in.model_fields_set:
+        row.removal_reason = (log_in.removal_reason or "").strip() or None
     await db.commit()
     await db.refresh(row)
     return CampaignChangeLogResponse(
@@ -1219,6 +1229,8 @@ async def update_campaign_change_log(
         review_date=row.review_date,
         actual_outcome=row.actual_outcome,
         video_url=row.video_url,
+        removed_at=row.removed_at,
+        removal_reason=row.removal_reason,
         is_manual=row.is_manual,
         created_by_name=_user_display_name(row.creator),
         created_at=row.created_at,

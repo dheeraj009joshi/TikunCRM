@@ -214,10 +214,18 @@ export default function CampaignDetailPage() {
     const [changeNew, setChangeNew] = React.useState("")
     const [changeReason, setChangeReason] = React.useState("")
     const [changeEffectiveDate, setChangeEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
+    const [changeRemovedDate, setChangeRemovedDate] = React.useState("")
+    const [changeRemovalReason, setChangeRemovalReason] = React.useState("")
     const [changeReviewDate, setChangeReviewDate] = React.useState("")
     const [changeVideoUrl, setChangeVideoUrl] = React.useState("")
     const [uploadingChangeVideo, setUploadingChangeVideo] = React.useState(false)
     const [savingChange, setSavingChange] = React.useState(false)
+
+    // Inline "Mark removed" editor for active changes
+    const [removingLogId, setRemovingLogId] = React.useState<string | null>(null)
+    const [removeDateDraft, setRemoveDateDraft] = React.useState(format(new Date(), "yyyy-MM-dd"))
+    const [removeReasonDraft, setRemoveReasonDraft] = React.useState("")
+    const [savingRemoval, setSavingRemoval] = React.useState(false)
 
     // Outcome inline editor on Changes tab
     const [editingOutcomeId, setEditingOutcomeId] = React.useState<string | null>(null)
@@ -372,6 +380,8 @@ export default function CampaignDetailPage() {
                 new_value: changeNew.trim() || null,
                 reason: changeReason.trim() || null,
                 effective_at: changeEffectiveDate ? `${changeEffectiveDate}T12:00:00Z` : null,
+                removed_at: changeRemovedDate ? `${changeRemovedDate}T12:00:00Z` : null,
+                removal_reason: changeRemovalReason.trim() || null,
                 review_date: changeReviewDate || null,
                 video_url: changeVideoUrl.trim() || null,
             })
@@ -381,6 +391,8 @@ export default function CampaignDetailPage() {
             setChangePrev("")
             setChangeNew("")
             setChangeReason("")
+            setChangeRemovedDate("")
+            setChangeRemovalReason("")
             setChangeReviewDate("")
             setChangeVideoUrl("")
             await loadAll()
@@ -388,6 +400,25 @@ export default function CampaignDetailPage() {
             toast({ title: "Could not log change", variant: "destructive" })
         } finally {
             setSavingChange(false)
+        }
+    }
+
+    const handleSaveRemoval = async (logId: string) => {
+        if (!campaignId || !removeDateDraft) return
+        setSavingRemoval(true)
+        try {
+            await updateCampaignChangeLog(campaignId, logId, {
+                removed_at: `${removeDateDraft}T12:00:00Z`,
+                removal_reason: removeReasonDraft.trim() || null,
+            })
+            toast({ title: "Change marked as removed" })
+            setRemovingLogId(null)
+            setRemoveReasonDraft("")
+            await loadAll()
+        } catch {
+            toast({ title: "Could not update change", variant: "destructive" })
+        } finally {
+            setSavingRemoval(false)
         }
     }
 
@@ -880,6 +911,82 @@ export default function CampaignDetailPage() {
 
                                                             {log.video_url && (
                                                                 <ChangeVideoPlayer url={log.video_url} />
+                                                            )}
+
+                                                            {log.removed_at ? (
+                                                                <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                                                                    <span className="font-semibold">
+                                                                        Removed {format(parseISO(log.removed_at), "MMM d, yyyy")}
+                                                                    </span>
+                                                                    {log.removal_reason ? ` — ${log.removal_reason}` : ""}
+                                                                </div>
+                                                            ) : (
+                                                                canEdit && (
+                                                                    removingLogId === log.id ? (
+                                                                        <div className="rounded-md border bg-muted/30 p-3 space-y-2.5">
+                                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                                                <div className="space-y-1">
+                                                                                    <Label className="text-xs">Change removed date</Label>
+                                                                                    <Input
+                                                                                        type="date"
+                                                                                        value={removeDateDraft}
+                                                                                        onChange={(e) => setRemoveDateDraft(e.target.value)}
+                                                                                        className="h-8 text-xs"
+                                                                                    />
+                                                                                </div>
+                                                                                <div className="space-y-1">
+                                                                                    <Label className="text-xs">Reason for removing</Label>
+                                                                                    <Input
+                                                                                        placeholder="Why was this change removed?"
+                                                                                        value={removeReasonDraft}
+                                                                                        onChange={(e) => setRemoveReasonDraft(e.target.value)}
+                                                                                        className="h-8 text-xs"
+                                                                                    />
+                                                                                </div>
+                                                                            </div>
+                                                                            <div className="flex items-center gap-2">
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    size="sm"
+                                                                                    disabled={savingRemoval}
+                                                                                    onClick={() => handleSaveRemoval(log.id)}
+                                                                                    className="h-7 text-xs"
+                                                                                >
+                                                                                    {savingRemoval && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+                                                                                    Save removal
+                                                                                </Button>
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    variant="ghost"
+                                                                                    size="sm"
+                                                                                    onClick={() => setRemovingLogId(null)}
+                                                                                    className="h-7 text-xs"
+                                                                                >
+                                                                                    Cancel
+                                                                                </Button>
+                                                                            </div>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <div className="flex items-center justify-between pt-1">
+                                                                            <Badge variant="outline" className="text-[11px] border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                                                                                Active since {format(parseISO(log.effective_at), "MMM d, yyyy")}
+                                                                            </Badge>
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="ghost"
+                                                                                size="sm"
+                                                                                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                                                                onClick={() => {
+                                                                                    setRemovingLogId(log.id)
+                                                                                    setRemoveDateDraft(format(new Date(), "yyyy-MM-dd"))
+                                                                                    setRemoveReasonDraft("")
+                                                                                }}
+                                                                            >
+                                                                                Mark removed
+                                                                            </Button>
+                                                                        </div>
+                                                                    )
+                                                                )
                                                             )}
 
                                                             {comparison && (
@@ -1981,7 +2088,7 @@ export default function CampaignDetailPage() {
                                 </Select>
                             </div>
                             <div className="space-y-1.5">
-                                <Label>Effective date</Label>
+                                <Label>Change made date *</Label>
                                 <Input
                                     type="date"
                                     value={changeEffectiveDate}
@@ -2026,14 +2133,35 @@ export default function CampaignDetailPage() {
                                 onChange={(e) => setChangeReason(e.target.value)}
                             />
                         </div>
-                        <div className="space-y-1.5">
-                            <Label>Review on (optional)</Label>
-                            <Input
-                                type="date"
-                                value={changeReviewDate}
-                                onChange={(e) => setChangeReviewDate(e.target.value)}
-                            />
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                                <Label>Change removed date (optional)</Label>
+                                <Input
+                                    type="date"
+                                    value={changeRemovedDate}
+                                    onChange={(e) => setChangeRemovedDate(e.target.value)}
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label>Review on (optional)</Label>
+                                <Input
+                                    type="date"
+                                    value={changeReviewDate}
+                                    onChange={(e) => setChangeReviewDate(e.target.value)}
+                                />
+                            </div>
                         </div>
+                        {changeRemovedDate && (
+                            <div className="space-y-1.5">
+                                <Label>Reason for removing</Label>
+                                <Textarea
+                                    rows={2}
+                                    placeholder="Why was this change removed?"
+                                    value={changeRemovalReason}
+                                    onChange={(e) => setChangeRemovalReason(e.target.value)}
+                                />
+                            </div>
+                        )}
                         <VideoAttachmentField
                             id="modal-change-video"
                             value={changeVideoUrl}

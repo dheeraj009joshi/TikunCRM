@@ -309,6 +309,8 @@ class CampaignChangeLogCreate(BaseModel):
     effective_at: Optional[datetime] = None
     review_date: Optional[date] = None
     video_url: Optional[str] = Field(None, max_length=1000)
+    removed_at: Optional[datetime] = None
+    removal_reason: Optional[str] = Field(None, max_length=2000)
 
 
 class CampaignChangeLogUpdate(BaseModel):
@@ -316,6 +318,8 @@ class CampaignChangeLogUpdate(BaseModel):
     actual_outcome: Optional[str] = Field(None, max_length=2000)
     reason: Optional[str] = Field(None, max_length=2000)
     video_url: Optional[str] = Field(None, max_length=1000)
+    removed_at: Optional[datetime] = None
+    removal_reason: Optional[str] = Field(None, max_length=2000)
 
 
 class CampaignChangeLogResponse(BaseModel):
@@ -330,6 +334,8 @@ class CampaignChangeLogResponse(BaseModel):
     review_date: Optional[date] = None
     actual_outcome: Optional[str] = None
     video_url: Optional[str] = None
+    removed_at: Optional[datetime] = None
+    removal_reason: Optional[str] = None
     is_manual: bool = False
     created_by_name: Optional[str] = None
     created_at: datetime

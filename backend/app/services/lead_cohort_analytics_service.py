@@ -17,7 +17,7 @@ Computes:
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from statistics import median
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.call_log import CallDirection, CallLog, CallStatus
+from app.models.campaign_extensions import CampaignChangeLog
 from app.models.campaign_mapping import CampaignMapping
 from app.models.campaign_mapping_version import CampaignMappingVersion
 from app.models.customer import Customer
@@ -231,7 +232,41 @@ class CampaignCustomerRow(BaseModel):
     partner_store_name: Optional[str] = None
 
 
+class CampaignChangeMatrixRow(BaseModel):
+    change_log_id: str
+    category: str
+    summary: str
+    previous_value: Optional[str] = None
+    new_value: Optional[str] = None
+    reason: Optional[str] = None
+    effective_at: datetime
+    removed_at: Optional[datetime] = None
+    removal_reason: Optional[str] = None
+    video_url: Optional[str] = None
+    created_by_name: Optional[str] = None
+    leads: int = 0
+    worked: int = 0
+    worked_pct: float = 0.0
+    interested: int = 0
+    interested_pct: float = 0.0
+    stips: int = 0
+    stips_pct: float = 0.0
+    partner_sent: int = 0
+    partner_sent_pct: float = 0.0
+    appt_set: int = 0
+    appt_set_pct: float = 0.0
+    showed_up: int = 0
+    show_rate_pct: float = 0.0
+    no_show: int = 0
+    no_show_pct: float = 0.0
+    converted: int = 0
+    converted_pct: float = 0.0
+    lost: int = 0
+    lost_pct: float = 0.0
+
+
 class CampaignMatrixRow(BaseModel):
+    campaign_mapping_id: Optional[str] = None
     campaign_name: str
     brand_category: str = "General"
     targeting_message: Optional[str] = None
@@ -257,6 +292,7 @@ class CampaignMatrixRow(BaseModel):
     lost_pct: float
     stores_sold: List[CampaignStoreSoldRow] = []
     customers: List[CampaignCustomerRow] = []
+    change_history: List[CampaignChangeMatrixRow] = []
 
 
 class StageMatrixRow(BaseModel):
@@ -1221,7 +1257,225 @@ async def build_lead_cohort_analysis(
         CohortFunnelStep(key="converted", label="Converted / Sold", count=converted_count, pct_of_total=_pct(converted_count, total_leads), pct_of_prev=_pct(converted_count, showed_up_count)),
     ]
 
-    # 4. Campaign matrix rows
+    # 4. Campaign matrix rows (plus per-campaign change history & per-change leads matrix)
+    mapping_id_by_campaign_name: Dict[str, UUID] = {}
+    for mid in active_mapping_ids:
+        dname = (mapping_names.get(mid) or "").strip()
+        if dname and dname not in mapping_id_by_campaign_name:
+            mapping_id_by_campaign_name[dname] = mid
+
+    change_history_by_mapping: Dict[UUID, List[CampaignChangeMatrixRow]] = defaultdict(list)
+    if active_mapping_ids:
+        cl_res = await db.execute(
+            select(CampaignChangeLog)
+            .where(CampaignChangeLog.campaign_mapping_id.in_(active_mapping_ids))
+            .order_by(CampaignChangeLog.effective_at.desc(), CampaignChangeLog.created_at.desc())
+        )
+        all_change_logs = list(cl_res.scalars().all())
+        if all_change_logs:
+            # Resolve creator names
+            creator_ids = {cl.created_by for cl in all_change_logs if cl.created_by}
+            creator_names: Dict[UUID, str] = {}
+            if creator_ids:
+                u_rows = (
+                    await db.execute(
+                        select(User.id, User.first_name, User.last_name, User.email).where(
+                            User.id.in_(creator_ids)
+                        )
+                    )
+                ).all()
+                for uid, fn, ln, em in u_rows:
+                    creator_names[uid] = f"{fn or ''} {ln or ''}".strip() or em or "Unknown"
+
+            # Gather all leads associated with these active mappings across their full change windows
+            mids_with_logs = {cl.campaign_mapping_id for cl in all_change_logs}
+            lc_all_rows = (
+                await db.execute(
+                    select(LeadCampaign.campaign_mapping_id, LeadCampaign.lead_id, LeadCampaign.added_at).where(
+                        LeadCampaign.campaign_mapping_id.in_(mids_with_logs)
+                    )
+                )
+            ).all()
+            direct_lead_rows = (
+                await db.execute(
+                    select(Lead.campaign_mapping_id, Lead.id, Lead.created_at, Lead.last_inbound_at).where(
+                        Lead.campaign_mapping_id.in_(mids_with_logs)
+                    )
+                )
+            ).all()
+
+            # Map mapping_id -> list of (lead_id, event_timestamp)
+            events_by_mapping: Dict[UUID, Dict[UUID, datetime]] = defaultdict(dict)
+            all_ch_lead_ids: Set[UUID] = set()
+            for mid, lid, c_at, in_at in direct_lead_rows:
+                if mid is None:
+                    continue
+                ev_dt = in_at or c_at
+                if ev_dt is not None:
+                    events_by_mapping[mid][lid] = ev_dt
+                    all_ch_lead_ids.add(lid)
+            for mid, lid, added_at in lc_all_rows:
+                if mid is None or added_at is None:
+                    continue
+                prev_dt = events_by_mapping[mid].get(lid)
+                if prev_dt is None or added_at > prev_dt:
+                    events_by_mapping[mid][lid] = added_at
+                all_ch_lead_ids.add(lid)
+
+            # Load leads & signals for all_ch_lead_ids
+            ch_leads_by_id: Dict[UUID, Lead] = {}
+            ch_worked_ids: Set[UUID] = set()
+            ch_appts_by_lead: Dict[UUID, List[Appointment]] = defaultdict(list)
+            ch_stip_lead_ids: Set[UUID] = set()
+            ch_stip_cust_ids: Set[UUID] = set()
+            if all_ch_lead_ids:
+                for ld in (await db.execute(select(Lead).where(Lead.id.in_(all_ch_lead_ids)))).scalars().all():
+                    ch_leads_by_id[ld.id] = ld
+                ch_worked_ids = set(
+                    (
+                        await db.execute(
+                            select(Activity.lead_id)
+                            .where(
+                                Activity.lead_id.in_(all_ch_lead_ids),
+                                Activity.type.in_(WORK_ACTIVITY_TYPES),
+                            )
+                            .distinct()
+                        )
+                    ).scalars().all()
+                )
+                for ap in (
+                    await db.execute(select(Appointment).where(Appointment.lead_id.in_(all_ch_lead_ids)))
+                ).scalars().all():
+                    ch_appts_by_lead[ap.lead_id].append(ap)
+                ch_stip_lead_ids = set(
+                    (
+                        await db.execute(
+                            select(LeadStipDocument.lead_id)
+                            .where(LeadStipDocument.lead_id.in_(all_ch_lead_ids))
+                            .distinct()
+                        )
+                    ).scalars().all()
+                )
+                ch_cust_ids = {
+                    cid
+                    for ld in ch_leads_by_id.values()
+                    for cid in (ld.customer_id, ld.secondary_customer_id)
+                    if cid is not None
+                }
+                if ch_cust_ids:
+                    ch_stip_cust_ids = set(
+                        (
+                            await db.execute(
+                                select(CustomerStipDocument.customer_id)
+                                .where(CustomerStipDocument.customer_id.in_(ch_cust_ids))
+                                .distinct()
+                            )
+                        ).scalars().all()
+                    )
+
+            now_utc = datetime.now(timezone.utc)
+            for cl in all_change_logs:
+                win_start = cl.effective_at
+                win_end = cl.removed_at or now_utc
+                if win_start.tzinfo is None:
+                    win_start = win_start.replace(tzinfo=timezone.utc)
+                if win_end.tzinfo is None:
+                    win_end = win_end.replace(tzinfo=timezone.utc)
+                # Use start of effective_at day if user entered a date so leads from that day count
+                win_start_day = win_start.replace(hour=0, minute=0, second=0, microsecond=0)
+                win_end_day = win_end.replace(hour=23, minute=59, second=59, microsecond=999999) if cl.removed_at else now_utc
+
+                ev_map = events_by_mapping.get(cl.campaign_mapping_id, {})
+                m_leads = 0
+                m_worked = 0
+                m_int = 0
+                m_stips = 0
+                m_sent = 0
+                m_appt = 0
+                m_show = 0
+                m_ns = 0
+                m_conv = 0
+                m_lost = 0
+
+                for lid, ev_dt in ev_map.items():
+                    ev_cmp = ev_dt if ev_dt.tzinfo is not None else ev_dt.replace(tzinfo=timezone.utc)
+                    if ev_cmp < win_start_day or ev_cmp > win_end_day:
+                        continue
+                    ld = ch_leads_by_id.get(lid)
+                    if ld is None:
+                        continue
+                    m_leads += 1
+                    if lid in ch_worked_ids or ld.last_contacted_at is not None:
+                        m_worked += 1
+                    st_name = (stages_by_id[ld.stage_id].name.lower() if ld.stage_id in stages_by_id else "")
+                    is_c = (ld.outcome == "converted") or (st_name == "converted")
+                    is_l = ((ld.outcome == "lost") or (st_name in LOST_STAGE_NAMES)) and not is_c
+                    if is_c or st_name in INTERESTED_STAGE_NAMES:
+                        m_int += 1
+                    if (
+                        lid in ch_stip_lead_ids
+                        or (ld.customer_id and ld.customer_id in ch_stip_cust_ids)
+                        or (ld.secondary_customer_id and ld.secondary_customer_id in ch_stip_cust_ids)
+                    ):
+                        m_stips += 1
+                    ap_list = ch_appts_by_lead.get(lid, [])
+                    has_a = any(a.status in APPT_SET_STATUSES for a in ap_list)
+                    has_s = any(a.status in APPT_SHOWED_STATUSES for a in ap_list)
+                    has_n = any(a.status == AppointmentStatus.NO_SHOW for a in ap_list) and not has_s
+                    eff_ps = ld.sold_partner_store_id if (is_c and ld.sold_partner_store_id) else ld.partner_store_id
+                    if not eff_ps:
+                        for a in ap_list:
+                            if a.partner_store_id:
+                                eff_ps = a.partner_store_id
+                                break
+                    if eff_ps is not None:
+                        m_sent += 1
+                    if has_a:
+                        m_appt += 1
+                    if has_s:
+                        m_show += 1
+                    if has_n:
+                        m_ns += 1
+                    if is_c:
+                        m_conv += 1
+                    if is_l:
+                        m_lost += 1
+
+                change_history_by_mapping[cl.campaign_mapping_id].append(
+                    CampaignChangeMatrixRow(
+                        change_log_id=str(cl.id),
+                        category=cl.category,
+                        summary=cl.summary,
+                        previous_value=cl.previous_value,
+                        new_value=cl.new_value,
+                        reason=cl.reason,
+                        effective_at=cl.effective_at,
+                        removed_at=cl.removed_at,
+                        removal_reason=cl.removal_reason,
+                        video_url=cl.video_url,
+                        created_by_name=creator_names.get(cl.created_by) if cl.created_by else None,
+                        leads=m_leads,
+                        worked=m_worked,
+                        worked_pct=_pct(m_worked, m_leads),
+                        interested=m_int,
+                        interested_pct=_pct(m_int, m_leads),
+                        stips=m_stips,
+                        stips_pct=_pct(m_stips, m_leads),
+                        partner_sent=m_sent,
+                        partner_sent_pct=_pct(m_sent, m_leads),
+                        appt_set=m_appt,
+                        appt_set_pct=_pct(m_appt, m_leads),
+                        showed_up=m_show,
+                        show_rate_pct=_pct(m_show, m_appt),
+                        no_show=m_ns,
+                        no_show_pct=_pct(m_ns, m_appt),
+                        converted=m_conv,
+                        converted_pct=_pct(m_conv, m_leads),
+                        lost=m_lost,
+                        lost_pct=_pct(m_lost, m_leads),
+                    )
+                )
+
     campaigns: List[CampaignMatrixRow] = []
     for c_name, cb in campaign_buckets.items():
         n = cb["leads"]
@@ -1235,8 +1489,10 @@ async def build_lead_cohort_analysis(
             campaign_customers.get(c_name, []),
             key=lambda r: (not r.converted, not r.showed_up, not r.appt_set, r.customer_name.lower()),
         )
+        c_mid = mapping_id_by_campaign_name.get(c_name)
         campaigns.append(
             CampaignMatrixRow(
+                campaign_mapping_id=str(c_mid) if c_mid else None,
                 campaign_name=c_name,
                 brand_category=_infer_brand_category(c_name),
                 targeting_message=campaign_messages.get(c_name),
@@ -1262,6 +1518,7 @@ async def build_lead_cohort_analysis(
                 lost_pct=_pct(cb["lost"], n),
                 stores_sold=stores_sold_rows,
                 customers=cust_rows,
+                change_history=change_history_by_mapping.get(c_mid, []) if c_mid else [],
             )
         )
     campaigns.sort(key=lambda r: (-r.leads, r.campaign_name.lower()))
