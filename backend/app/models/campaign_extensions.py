@@ -75,6 +75,7 @@ class CampaignChangeLog(Base):
     )
     review_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     actual_outcome: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    video_url: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

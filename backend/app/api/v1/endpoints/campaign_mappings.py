@@ -14,7 +14,7 @@ from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import select, or_, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -250,6 +250,7 @@ def _add_change_log(
     is_manual: bool = False,
     effective_at: Optional[datetime] = None,
     review_date: Optional[date] = None,
+    video_url: Optional[str] = None,
 ) -> None:
     db.add(
         CampaignChangeLog(
@@ -261,6 +262,7 @@ def _add_change_log(
             reason=(reason or "").strip() or None,
             effective_at=effective_at or utc_now(),
             review_date=review_date,
+            video_url=(video_url or "").strip() or None,
             is_manual=is_manual,
             created_by=user_id,
         )
@@ -573,6 +575,7 @@ async def update_campaign_advanced_settings(
     reason = update_in.change_reason
     effective_at = update_in.effective_at
     review_date = update_in.review_date
+    video_url = (update_in.video_url or "").strip() or None
 
     def _fmt_currency(val: Any, curr: str) -> str:
         if val is None:
@@ -597,6 +600,7 @@ async def update_campaign_advanced_settings(
                 reason=reason,
                 effective_at=effective_at,
                 review_date=review_date,
+                video_url=video_url,
             )
 
     logged_any = False
@@ -757,8 +761,8 @@ async def update_campaign_advanced_settings(
                 )
             )
 
-    # If user supplied a change_reason without modifying a tracked field, still record it
-    if reason and reason.strip() and not logged_any:
+    # If user supplied a change_reason or video without modifying a tracked field, still record it
+    if ((reason and reason.strip()) or video_url) and not logged_any:
         _add_change_log(
             db,
             mapping.id,
@@ -768,6 +772,7 @@ async def update_campaign_advanced_settings(
             reason=reason,
             effective_at=effective_at,
             review_date=review_date,
+            video_url=video_url,
         )
 
     mapping.is_auto_mapped = False
@@ -1049,12 +1054,77 @@ async def list_campaign_change_logs(
             effective_at=r.effective_at,
             review_date=r.review_date,
             actual_outcome=r.actual_outcome,
+            video_url=r.video_url,
             is_manual=r.is_manual,
             created_by_name=_user_display_name(r.creator),
             created_at=r.created_at,
         )
         for r in rows
     ]
+
+
+@router.post("/{mapping_id}/change-logs/upload-video")
+async def upload_campaign_change_video(
+    mapping_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_editor()),
+) -> Any:
+    """Upload a video attachment for a campaign change log entry (Super Admin & BDC)."""
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+
+    from app.services.azure_storage_service import azure_storage_service
+
+    if not azure_storage_service.is_whatsapp_media_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Video storage is not configured on the server. You can still paste a video URL.",
+        )
+
+    raw_ct = (file.content_type or "video/mp4").split(";")[0].strip().lower()
+    allowed_types = {
+        "video/mp4",
+        "video/webm",
+        "video/quicktime",
+        "video/x-m4v",
+        "video/3gpp",
+        "video/mpeg",
+        "video/ogg",
+    }
+    if raw_ct not in allowed_types and not raw_ct.startswith("video/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type '{raw_ct}'. Please upload an MP4, MOV, or WebM video.",
+        )
+
+    max_bytes = 100 * 1024 * 1024  # 100 MB
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Video file exceeds the 100 MB limit.",
+        )
+
+    url = await azure_storage_service.upload_campaign_video(
+        data=data,
+        filename=file.filename or "change-video.mp4",
+        content_type=raw_ct,
+        campaign_mapping_id=mapping.id,
+    )
+    if not url:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to upload video to storage.",
+        )
+    return {
+        "url": url,
+        "filename": file.filename or "change-video.mp4",
+        "content_type": raw_ct,
+        "size": len(data),
+    }
 
 
 @router.post("/{mapping_id}/change-logs", response_model=CampaignChangeLogResponse, status_code=status.HTTP_201_CREATED)
@@ -1076,6 +1146,7 @@ async def create_campaign_change_log(
         reason=(log_in.reason or "").strip() or None,
         effective_at=log_in.effective_at or utc_now(),
         review_date=log_in.review_date,
+        video_url=(log_in.video_url or "").strip() or None,
         is_manual=True,
         created_by=current_user.id,
     )
@@ -1093,6 +1164,7 @@ async def create_campaign_change_log(
         effective_at=row.effective_at,
         review_date=row.review_date,
         actual_outcome=row.actual_outcome,
+        video_url=row.video_url,
         is_manual=row.is_manual,
         created_by_name=_user_display_name(current_user),
         created_at=row.created_at,
@@ -1128,6 +1200,8 @@ async def update_campaign_change_log(
         row.actual_outcome = (log_in.actual_outcome or "").strip() or None
     if "reason" in log_in.model_fields_set:
         row.reason = (log_in.reason or "").strip() or None
+    if "video_url" in log_in.model_fields_set:
+        row.video_url = (log_in.video_url or "").strip() or None
     await db.commit()
     await db.refresh(row)
     return CampaignChangeLogResponse(
@@ -1141,6 +1215,7 @@ async def update_campaign_change_log(
         effective_at=row.effective_at,
         review_date=row.review_date,
         actual_outcome=row.actual_outcome,
+        video_url=row.video_url,
         is_manual=row.is_manual,
         created_by_name=_user_display_name(row.creator),
         created_at=row.created_at,

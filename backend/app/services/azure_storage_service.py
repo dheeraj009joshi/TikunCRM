@@ -512,6 +512,46 @@ class AzureStorageService:
             logger.error(f"Failed to upload WhatsApp media: {e}")
             raise
 
+    async def upload_campaign_video(
+        self,
+        data: bytes,
+        filename: str,
+        content_type: str,
+        campaign_mapping_id: UUID,
+    ) -> str:
+        """Upload a campaign change-log video to Azure Blob Storage and return its public URL."""
+        if not self.is_whatsapp_media_configured:
+            logger.warning("Azure media storage not configured")
+            return ""
+        try:
+            from azure.storage.blob import ContentSettings
+            import uuid as uuid_mod
+
+            await self._ensure_whatsapp_container()
+            container = self._get_whatsapp_container_client()
+            if container is None:
+                return ""
+
+            unique_id = uuid_mod.uuid4().hex[:12]
+            safe_filename = "".join(c if c.isalnum() or c in ".-_" else "_" for c in filename) or "video.mp4"
+            blob_path = f"campaign-changes/{campaign_mapping_id}/{unique_id}_{safe_filename}"
+            blob_client = container.get_blob_client(blob_path)
+
+            def _do_upload() -> str:
+                blob_client.upload_blob(
+                    data,
+                    overwrite=True,
+                    content_settings=ContentSettings(content_type=content_type),
+                )
+                return blob_client.url
+
+            url = await asyncio.to_thread(_do_upload)
+            logger.info(f"Uploaded campaign change video: {blob_path}")
+            return url
+        except Exception as e:
+            logger.error(f"Failed to upload campaign change video: {e}")
+            raise
+
     def get_whatsapp_media_secure_url(self, blob_path: str, expiry_hours: int = 24) -> str:
         """Generate a SAS URL for WhatsApp media (for private container access)."""
         if not self.is_whatsapp_media_configured:

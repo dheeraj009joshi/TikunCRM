@@ -23,7 +23,10 @@ import {
     SlidersHorizontal,
     Star,
     Trash2,
+    Upload,
     User as UserIcon,
+    Video,
+    X,
 } from "lucide-react"
 import { format, formatDistanceToNow, parseISO, startOfMonth, subDays } from "date-fns"
 import {
@@ -92,6 +95,7 @@ import {
     updateCampaignAdvancedSettings,
     updateCampaignChangeLog,
     updateCampaignNote,
+    uploadCampaignChangeVideo,
 } from "@/services/sync-source-service"
 
 type DateRangeKey = "7d" | "30d" | "this_month" | "90d" | "all"
@@ -211,6 +215,8 @@ export default function CampaignDetailPage() {
     const [changeReason, setChangeReason] = React.useState("")
     const [changeEffectiveDate, setChangeEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
     const [changeReviewDate, setChangeReviewDate] = React.useState("")
+    const [changeVideoUrl, setChangeVideoUrl] = React.useState("")
+    const [uploadingChangeVideo, setUploadingChangeVideo] = React.useState(false)
     const [savingChange, setSavingChange] = React.useState(false)
 
     // Outcome inline editor on Changes tab
@@ -245,6 +251,8 @@ export default function CampaignDetailPage() {
     const [formChangeReason, setFormChangeReason] = React.useState("")
     const [formEffectiveDate, setFormEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
     const [formReviewDate, setFormReviewDate] = React.useState("")
+    const [formVideoUrl, setFormVideoUrl] = React.useState("")
+    const [uploadingSettingsVideo, setUploadingSettingsVideo] = React.useState(false)
     const [savingSettings, setSavingSettings] = React.useState(false)
 
     const hydrateSettingsForm = React.useCallback(
@@ -264,6 +272,7 @@ export default function CampaignDetailPage() {
             setFormChangeReason("")
             setFormEffectiveDate(format(new Date(), "yyyy-MM-dd"))
             setFormReviewDate("")
+            setFormVideoUrl("")
         },
         []
     )
@@ -329,6 +338,28 @@ export default function CampaignDetailPage() {
         })()
     }, [canEdit])
 
+    const handleUploadVideoFile = async (
+        file: File,
+        target: "modal" | "settings"
+    ) => {
+        if (!campaignId) return
+        const setUploading = target === "modal" ? setUploadingChangeVideo : setUploadingSettingsVideo
+        const setUrl = target === "modal" ? setChangeVideoUrl : setFormVideoUrl
+        setUploading(true)
+        try {
+            const res = await uploadCampaignChangeVideo(campaignId, file)
+            setUrl(res.url)
+            toast({ title: "Video uploaded", description: res.filename })
+        } catch (err: unknown) {
+            const detail =
+                (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+                "Could not upload video. You can still paste a video link."
+            toast({ title: "Video upload failed", description: detail, variant: "destructive" })
+        } finally {
+            setUploading(false)
+        }
+    }
+
     const handleLogChange = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!campaignId || !changeSummary.trim()) return
@@ -342,6 +373,7 @@ export default function CampaignDetailPage() {
                 reason: changeReason.trim() || null,
                 effective_at: changeEffectiveDate ? `${changeEffectiveDate}T12:00:00Z` : null,
                 review_date: changeReviewDate || null,
+                video_url: changeVideoUrl.trim() || null,
             })
             toast({ title: "Change logged to campaign journal" })
             setLogModalOpen(false)
@@ -350,6 +382,7 @@ export default function CampaignDetailPage() {
             setChangeNew("")
             setChangeReason("")
             setChangeReviewDate("")
+            setChangeVideoUrl("")
             await loadAll()
         } catch {
             toast({ title: "Could not log change", variant: "destructive" })
@@ -388,6 +421,7 @@ export default function CampaignDetailPage() {
                 change_reason: formChangeReason.trim() || null,
                 effective_at: formEffectiveDate ? `${formEffectiveDate}T12:00:00Z` : null,
                 review_date: formReviewDate || null,
+                video_url: formVideoUrl.trim() || null,
             })
             toast({
                 title: "Campaign updated",
@@ -842,6 +876,10 @@ export default function CampaignDetailPage() {
                                                                     <span className="font-medium text-foreground">Reason: </span>
                                                                     {log.reason}
                                                                 </p>
+                                                            )}
+
+                                                            {log.video_url && (
+                                                                <ChangeVideoPlayer url={log.video_url} />
                                                             )}
 
                                                             {comparison && (
@@ -1405,6 +1443,9 @@ export default function CampaignDetailPage() {
                                         {log.reason && (
                                             <p className="text-sm text-muted-foreground">Reason: {log.reason}</p>
                                         )}
+                                        {log.video_url && (
+                                            <ChangeVideoPlayer url={log.video_url} />
+                                        )}
                                         {log.review_date && (
                                             <p className="text-xs text-muted-foreground">
                                                 Review date: {log.review_date}
@@ -1865,6 +1906,15 @@ export default function CampaignDetailPage() {
                                         />
                                     </div>
                                 </div>
+
+                                <VideoAttachmentField
+                                    id="settings-change-video"
+                                    value={formVideoUrl}
+                                    onChange={setFormVideoUrl}
+                                    uploading={uploadingSettingsVideo}
+                                    disabled={!canEdit}
+                                    onUploadFile={(file) => handleUploadVideoFile(file, "settings")}
+                                />
                             </CardContent>
                         </Card>
                     </div>
@@ -1984,13 +2034,20 @@ export default function CampaignDetailPage() {
                                 onChange={(e) => setChangeReviewDate(e.target.value)}
                             />
                         </div>
+                        <VideoAttachmentField
+                            id="modal-change-video"
+                            value={changeVideoUrl}
+                            onChange={setChangeVideoUrl}
+                            uploading={uploadingChangeVideo}
+                            onUploadFile={(file) => handleUploadVideoFile(file, "modal")}
+                        />
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={() => setLogModalOpen(false)}>
                                 Cancel
                             </Button>
                             <Button
                                 type="submit"
-                                disabled={savingChange}
+                                disabled={savingChange || uploadingChangeVideo}
                                 className="bg-emerald-800 text-white hover:bg-emerald-900"
                             >
                                 {savingChange && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
@@ -2009,6 +2066,127 @@ function KpiMetric({ label, value }: { label: string; value: string }) {
         <div className="px-5 py-4">
             <div className="text-2xl font-bold tracking-tight tabular-nums">{value}</div>
             <div className="mt-0.5 text-xs text-muted-foreground">{label}</div>
+        </div>
+    )
+}
+
+function isDirectVideoUrl(url: string): boolean {
+    const clean = url.split("?")[0].toLowerCase()
+    return (
+        /\.(mp4|webm|mov|m4v|ogg|3gp)$/.test(clean) ||
+        clean.includes(".blob.core.windows.net/")
+    )
+}
+
+function ChangeVideoPlayer({ url }: { url: string }) {
+    if (isDirectVideoUrl(url)) {
+        return (
+            <div className="space-y-1.5 pt-1">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Video className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                    Attached video
+                </div>
+                <video
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src={url}
+                    className="max-h-72 w-full max-w-md rounded-lg border bg-black"
+                />
+            </div>
+        )
+    }
+    return (
+        <div className="pt-1">
+            <a
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-muted dark:text-emerald-400"
+            >
+                <Video className="h-3.5 w-3.5" />
+                Watch attached video
+                <ExternalLink className="h-3 w-3" />
+            </a>
+        </div>
+    )
+}
+
+function VideoAttachmentField({
+    id,
+    value,
+    onChange,
+    uploading,
+    disabled,
+    onUploadFile,
+}: {
+    id: string
+    value: string
+    onChange: (val: string) => void
+    uploading: boolean
+    disabled?: boolean
+    onUploadFile: (file: File) => void
+}) {
+    const fileInputRef = React.useRef<HTMLInputElement | null>(null)
+
+    return (
+        <div className="space-y-2">
+            <Label htmlFor={id} className="flex items-center gap-1.5">
+                <Video className="h-3.5 w-3.5 text-muted-foreground" />
+                Video (optional)
+            </Label>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Input
+                    id={id}
+                    type="url"
+                    disabled={disabled || uploading}
+                    placeholder="Paste video URL (Loom, Drive, YouTube) or upload MP4/MOV…"
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                    className="flex-1"
+                />
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        if (file) {
+                            onUploadFile(file)
+                        }
+                        e.target.value = ""
+                    }}
+                />
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={disabled || uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="shrink-0"
+                >
+                    {uploading ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                        <Upload className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {uploading ? "Uploading…" : "Upload video"}
+                </Button>
+                {value && !disabled && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                        onClick={() => onChange("")}
+                        title="Remove video"
+                    >
+                        <X className="h-4 w-4" />
+                    </Button>
+                )}
+            </div>
+            {value && <ChangeVideoPlayer url={value} />}
         </div>
     )
 }

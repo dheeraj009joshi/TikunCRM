@@ -396,6 +396,7 @@ export interface CampaignAdvancedSettingsUpdate {
     change_reason?: string | null;
     effective_at?: string | null;
     review_date?: string | null;
+    video_url?: string | null;
 }
 
 export interface CampaignSpendEntry {
@@ -431,6 +432,7 @@ export interface CampaignChangeLogItem {
     effective_at: string;
     review_date?: string | null;
     actual_outcome?: string | null;
+    video_url?: string | null;
     is_manual: boolean;
     created_by_name?: string | null;
     created_at: string;
@@ -444,6 +446,7 @@ export interface CampaignChangeLogCreate {
     reason?: string | null;
     effective_at?: string | null;
     review_date?: string | null;
+    video_url?: string | null;
 }
 
 export interface CampaignNoteItem {
@@ -646,10 +649,24 @@ export async function createCampaignChangeLog(
     return response.data;
 }
 
+export async function uploadCampaignChangeVideo(
+    mappingId: string,
+    file: File
+): Promise<{ url: string; filename: string; content_type: string; size: number }> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await apiClient.post<{ url: string; filename: string; content_type: string; size: number }>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs/upload-video`,
+        formData,
+        { headers: { "Content-Type": "multipart/form-data" } }
+    );
+    return response.data;
+}
+
 export async function updateCampaignChangeLog(
     mappingId: string,
     logId: string,
-    data: { review_date?: string | null; actual_outcome?: string | null; reason?: string | null }
+    data: { review_date?: string | null; actual_outcome?: string | null; reason?: string | null; video_url?: string | null }
 ): Promise<CampaignChangeLogItem> {
     const response = await apiClient.patch<CampaignChangeLogItem>(
         `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs/${logId}`,
