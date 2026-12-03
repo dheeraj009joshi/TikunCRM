@@ -35,6 +35,7 @@ from app.models.customer import Customer
 from app.models.customer_stip_document import CustomerStipDocument
 from app.models.follow_up import FollowUp
 from app.models.lead import Lead, LeadSource
+from app.models.lead_campaign import LeadCampaign
 from app.models.lead_stage import LeadStage
 from app.models.lead_stip_document import LeadStipDocument
 from app.models.partner_store import PartnerStore
@@ -611,8 +612,44 @@ async def build_lead_cohort_analysis(
     all_period_leads: List[Lead] = list((await db.execute(leads_stmt)).scalars().all())
 
     # Resolve campaign names and track which campaign mappings are active
+    # Also inspect lead_campaigns so returning/repeat leads that re-entered via a
+    # newer active campaign (when Lead.campaign_mapping_id is NULL or older) are
+    # attributed to their active campaign in the matrix.
+    effective_mapping_id_by_lead: Dict[UUID, Optional[UUID]] = {
+        l.id: l.campaign_mapping_id for l in all_period_leads
+    }
+    if all_period_leads:
+        lc_stmt = (
+            select(LeadCampaign.lead_id, LeadCampaign.campaign_mapping_id, LeadCampaign.added_at)
+            .where(
+                LeadCampaign.lead_id.in_([l.id for l in all_period_leads]),
+                LeadCampaign.campaign_mapping_id.isnot(None),
+            )
+            .order_by(LeadCampaign.added_at.desc())
+        )
+        lc_rows = (await db.execute(lc_stmt)).all()
+        in_period_lc: Dict[UUID, UUID] = {}
+        latest_lc: Dict[UUID, UUID] = {}
+        for lid, mid, added_at in lc_rows:
+            if lid not in latest_lc:
+                latest_lc[lid] = mid
+            in_range = True
+            if date_from is not None and added_at is not None and added_at < date_from:
+                in_range = False
+            if date_to is not None and added_at is not None and added_at > date_to:
+                in_range = False
+            if in_range and lid not in in_period_lc:
+                in_period_lc[lid] = mid
+        for l in all_period_leads:
+            if l.id in in_period_lc:
+                effective_mapping_id_by_lead[l.id] = in_period_lc[l.id]
+            elif effective_mapping_id_by_lead[l.id] is None and l.id in latest_lc:
+                effective_mapping_id_by_lead[l.id] = latest_lc[l.id]
+
     version_ids = {l.campaign_version_id for l in all_period_leads if l.campaign_version_id}
-    mapping_ids = {l.campaign_mapping_id for l in all_period_leads if l.campaign_mapping_id}
+    mapping_ids = {
+        mid for mid in effective_mapping_id_by_lead.values() if mid is not None
+    } | {l.campaign_mapping_id for l in all_period_leads if l.campaign_mapping_id}
     version_names: Dict[UUID, str] = {}
     mapping_names: Dict[UUID, str] = {}
     mapping_messages: Dict[UUID, Optional[str]] = {}
@@ -643,16 +680,20 @@ async def build_lead_cohort_analysis(
                 if tmsg and dname not in campaign_messages:
                     campaign_messages[dname] = tmsg
 
-    lead_campaign_map: Dict[UUID, str] = {
-        l.id: _resolve_campaign_name(l, version_names, mapping_names)
-        for l in all_period_leads
-    }
+    lead_campaign_map: Dict[UUID, str] = {}
+    for l in all_period_leads:
+        eff_mid = effective_mapping_id_by_lead.get(l.id)
+        if eff_mid and eff_mid in mapping_names and mapping_names[eff_mid].strip():
+            lead_campaign_map[l.id] = mapping_names[eff_mid].strip()
+        else:
+            lead_campaign_map[l.id] = _resolve_campaign_name(l, version_names, mapping_names)
+
     # Only active campaigns appear in the campaign filter dropdown and matrix
     available_campaigns = sorted(
         {
             lead_campaign_map[l.id]
             for l in all_period_leads
-            if l.campaign_mapping_id in active_mapping_ids
+            if effective_mapping_id_by_lead.get(l.id) in active_mapping_ids
         },
         key=str.lower,
     )
@@ -668,7 +709,7 @@ async def build_lead_cohort_analysis(
         leads = [
             l
             for l in leads
-            if l.campaign_mapping_id in active_mapping_ids
+            if effective_mapping_id_by_lead.get(l.id) in active_mapping_ids
             and lead_campaign_map[l.id].lower() in campaign_targets
         ]
 
@@ -992,15 +1033,16 @@ async def build_lead_cohort_analysis(
             customer_names_by_id[cid] = f"{fn or ''} {ln or ''}".strip() or "Customer"
 
     for l in leads:
-        is_active_campaign = l.campaign_mapping_id in active_mapping_ids
+        eff_mid = effective_mapping_id_by_lead.get(l.id)
+        is_active_campaign = eff_mid in active_mapping_ids
         cb: Optional[Dict[str, int]] = None
         c_name: Optional[str] = None
         if is_active_campaign:
             c_name = lead_campaign_map[l.id]
             cb = campaign_buckets[c_name]
             cb["leads"] += 1
-            if l.campaign_mapping_id and c_name not in campaign_messages and mapping_messages.get(l.campaign_mapping_id):
-                campaign_messages[c_name] = mapping_messages[l.campaign_mapping_id]
+            if eff_mid and c_name not in campaign_messages and mapping_messages.get(eff_mid):
+                campaign_messages[c_name] = mapping_messages[eff_mid]
 
         if l.stage_id:
             stage_counts[l.stage_id] += 1
