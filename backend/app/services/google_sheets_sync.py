@@ -248,6 +248,27 @@ def find_matching_campaign(
     return None
 
 
+def _is_invalid_campaign_name(name: Optional[str]) -> bool:
+    """Reject error messages / URLs / spreadsheet errors written into the campaign column."""
+    raw = (name or "").strip()
+    if not raw:
+        return True
+    low = raw.lower()
+    if any(
+        bad in low
+        for bad in (
+            "don't have enough permission",
+            "facebook.com/business/help",
+            "http://",
+            "https://",
+        )
+    ):
+        return True
+    if raw.upper() in ("#REF!", "#N/A", "#ERROR!", "#VALUE!", "#NAME?", "#DIV/0!", "N/A"):
+        return True
+    return False
+
+
 async def auto_discover_campaign_mappings(
     session: AsyncSession,
     source: LeadSyncSource,
@@ -290,6 +311,8 @@ async def auto_discover_campaign_mappings(
     auto_created = 0
 
     for cname, earliest_dt in campaign_earliest.items():
+        if _is_invalid_campaign_name(cname):
+            continue
         matched = find_matching_campaign(cname, all_mappings, include_inactive=True)
         if matched is not None:
             if matched.started_at is None and earliest_dt is not None:
@@ -793,29 +816,28 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                     target_dealership_id = lead_data.get("target_dealership_id") or source.default_dealership_id
 
                     if ext_id in existing_leads_map:
-                        # Update existing lead
+                        # Keep existing lead data untouched; only fill missing references/postal
                         lead = existing_leads_map[ext_id]
-                        if lead_data.get("created_at"):
+                        if not lead.created_at and lead_data.get("created_at"):
                             lead.created_at = lead_data["created_at"]
-                        existing_display = (lead.meta_data or {}).get("source_display")
-                        merged_meta = {**(lead.meta_data or {}), **lead_data["meta_data"]}
-                        if existing_display:
-                            merged_meta["source_display"] = existing_display
-                        lead.meta_data = merged_meta
-                        # Update sync source reference if not set
+                        existing_meta = dict(lead.meta_data or {})
+                        incoming_meta = lead_data.get("meta_data") or {}
+                        for k, v in incoming_meta.items():
+                            if k not in existing_meta or existing_meta[k] in (None, ""):
+                                existing_meta[k] = v
+                        lead.meta_data = existing_meta
                         if not lead.sync_source_id:
                             lead.sync_source_id = source.id
-                        # Always update source_campaign_raw from sheet data
-                        if lead_data.get("campaign_name_raw"):
+                        if not lead.source_campaign_raw and lead_data.get("campaign_name_raw") and not _is_invalid_campaign_name(lead_data.get("campaign_name_raw")):
                             lead.source_campaign_raw = lead_data["campaign_name_raw"]
-                        # Update campaign mapping if not set and increment count
                         matched_mapping = lead_data.get("matched_mapping")
                         if matched_mapping and not lead.campaign_mapping_id:
                             lead.campaign_mapping_id = matched_mapping.id
+                            if not lead.campaign_version_id:
+                                lead.campaign_version_id = await _version_id_for(matched_mapping)
+                            matched_mapping.leads_matched += 1
                         if matched_mapping and not lead.language:
                             lead.language = matched_mapping.language
-                            lead.campaign_version_id = await _version_id_for(matched_mapping)
-                            matched_mapping.leads_matched += 1
                         if lead_data.get("postal_code") and lead.customer_id:
                             postal_fills.append((lead.customer_id, lead_data["postal_code"]))
                         updated_count += 1
@@ -825,7 +847,11 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                         duplicate_count += 1
                     elif phone and (existing_lead := phone_deal_lead_map.get((phone, target_dealership_id))):
                         # Multi-campaign: same dealership, same phone — another campaign row
-                        campaign_name = lead_data.get("campaign_name_raw") or "Unknown Campaign"
+                        raw_cname = lead_data.get("campaign_name_raw")
+                        if _is_invalid_campaign_name(raw_cname):
+                            duplicate_count += 1
+                            continue
+                        campaign_name = raw_cname or "Unknown Campaign"
                         matched_mapping = lead_data.get("matched_mapping")
                         link_key = (
                             existing_lead.id,

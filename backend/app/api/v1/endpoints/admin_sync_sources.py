@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Set
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -483,7 +483,95 @@ async def delete_sync_source(
         )
     
     logger.info(f"Deleting sync source: {source.name} by {current_user.email}")
-    
+
+    # Preserve mapped display names on leads and lead_campaigns before deleting
+    # the source and its campaign mappings / versions.
+    await db.execute(
+        text("""
+            UPDATE leads l
+            SET meta_data = jsonb_set(
+                COALESCE(l.meta_data, '{}'::jsonb),
+                '{source_display}',
+                to_jsonb(sub.mapped_name)
+            )
+            FROM (
+                SELECT l2.id, COALESCE(cmv.display_name, cm.display_name) AS mapped_name
+                FROM leads l2
+                LEFT JOIN campaign_mapping_versions cmv ON l2.campaign_version_id = cmv.id
+                LEFT JOIN campaign_mappings cm ON l2.campaign_mapping_id = cm.id
+                WHERE (
+                    l2.sync_source_id = :source_id
+                    OR cm.sync_source_id = :source_id
+                )
+                  AND (l2.meta_data->>'source_display' IS NULL OR l2.meta_data->>'source_display' = '')
+                  AND COALESCE(cmv.display_name, cm.display_name) IS NOT NULL
+            ) sub
+            WHERE l.id = sub.id
+        """),
+        {"source_id": source.id},
+    )
+
+    await db.execute(
+        text("""
+            UPDATE lead_campaigns lc
+            SET campaign_name = LEFT(sub.mapped_name, 255)
+            FROM (
+                SELECT lc2.id, COALESCE(cmv.display_name, cm.display_name) AS mapped_name
+                FROM lead_campaigns lc2
+                LEFT JOIN campaign_mapping_versions cmv ON lc2.campaign_version_id = cmv.id
+                LEFT JOIN campaign_mappings cm ON lc2.campaign_mapping_id = cm.id
+                WHERE (
+                    lc2.sync_source_id = :source_id
+                    OR cm.sync_source_id = :source_id
+                )
+                  AND COALESCE(cmv.display_name, cm.display_name) IS NOT NULL
+                  AND lc2.campaign_name IS DISTINCT FROM LEFT(COALESCE(cmv.display_name, cm.display_name), 255)
+            ) sub
+            WHERE lc.id = sub.id
+        """),
+        {"source_id": source.id},
+    )
+
+    # Detach FKs cleanly before cascade-deleting campaign_mappings & versions
+    await db.execute(
+        text("""
+            UPDATE leads
+            SET campaign_version_id = NULL,
+                campaign_mapping_id = NULL,
+                sync_source_id = NULL
+            WHERE sync_source_id = :source_id
+               OR campaign_mapping_id IN (
+                   SELECT id FROM campaign_mappings WHERE sync_source_id = :source_id
+               )
+               OR campaign_version_id IN (
+                   SELECT cmv.id
+                   FROM campaign_mapping_versions cmv
+                   JOIN campaign_mappings cm ON cmv.campaign_mapping_id = cm.id
+                   WHERE cm.sync_source_id = :source_id
+               )
+        """),
+        {"source_id": source.id},
+    )
+    await db.execute(
+        text("""
+            UPDATE lead_campaigns
+            SET campaign_version_id = NULL,
+                campaign_mapping_id = NULL,
+                sync_source_id = NULL
+            WHERE sync_source_id = :source_id
+               OR campaign_mapping_id IN (
+                   SELECT id FROM campaign_mappings WHERE sync_source_id = :source_id
+               )
+               OR campaign_version_id IN (
+                   SELECT cmv.id
+                   FROM campaign_mapping_versions cmv
+                   JOIN campaign_mappings cm ON cmv.campaign_mapping_id = cm.id
+                   WHERE cm.sync_source_id = :source_id
+               )
+        """),
+        {"source_id": source.id},
+    )
+
     await db.delete(source)
     await db.commit()
 
