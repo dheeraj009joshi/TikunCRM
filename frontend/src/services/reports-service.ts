@@ -332,6 +332,23 @@ export interface CampaignCustomerRow {
     partner_store_name?: string | null;
 }
 
+export interface CampaignChangeLeadSummary {
+    lead_id: string;
+    customer_name: string;
+    stage_name: string;
+    stage_color?: string | null;
+    partner_store_name?: string | null;
+    worked: boolean;
+    interested: boolean;
+    stips: boolean;
+    partner_sent: boolean;
+    appt_set: boolean;
+    showed_up: boolean;
+    no_show: boolean;
+    converted: boolean;
+    lost: boolean;
+}
+
 export interface CampaignChangeMatrixRow {
     change_log_id: string;
     category: string;
@@ -344,6 +361,7 @@ export interface CampaignChangeMatrixRow {
     removal_reason?: string | null;
     video_url?: string | null;
     created_by_name?: string | null;
+    lead_ids?: string[];
     leads: number;
     worked: number;
     worked_pct: number;
@@ -393,6 +411,7 @@ export interface CampaignMatrixRow {
     stores_sold?: CampaignStoreSoldRow[];
     customers?: CampaignCustomerRow[];
     change_history?: CampaignChangeMatrixRow[];
+    change_leads_map?: Record<string, CampaignChangeLeadSummary>;
 }
 
 export interface StageMatrixRow {
