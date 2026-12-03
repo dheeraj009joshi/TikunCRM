@@ -10,7 +10,7 @@ from sqlalchemy import and_, select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
-from app.core.permissions import Permission
+from app.core.permissions import UserRole
 from app.core.timezone import utc_now
 from app.db.database import get_db
 from app.models.user import User
@@ -148,7 +148,7 @@ class SystemNotificationsStatusUpdate(BaseModel):
 @router.get("/system-status", response_model=SystemNotificationsStatusResponse)
 async def get_system_notifications_status(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_permission(Permission.MANAGE_SYSTEM)),
+    current_user: User = Depends(deps.require_role(UserRole.SUPER_ADMIN)),
 ) -> Any:
     """Super Admin: Get whether global system notifications are currently paused."""
     from app.services.system_settings_service import get_notifications_system_status
@@ -160,7 +160,7 @@ async def get_system_notifications_status(
 async def update_system_notifications_status(
     body: SystemNotificationsStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_permission(Permission.MANAGE_SYSTEM)),
+    current_user: User = Depends(deps.require_role(UserRole.SUPER_ADMIN)),
 ) -> Any:
     """Super Admin: Pause or reactivate all notifications system-wide for all users."""
     from app.services.system_settings_service import set_notifications_paused
