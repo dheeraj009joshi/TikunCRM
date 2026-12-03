@@ -74,7 +74,7 @@ class TestChangeComparisons:
             new_value="$90",
             effective_at=datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc),
         )
-        comparisons = build_change_comparisons(daily_leads, daily_spend, [log])
+        comparisons = build_change_comparisons(daily_leads, daily_spend, [log], today=date(2026, 12, 5))
         assert len(comparisons) == 1
         c = comparisons[0]
         assert c["before"]["period_label"] == "Nov 24 – 26"
@@ -103,7 +103,7 @@ class TestChangeComparisons:
             new_value="$90",
             effective_at=datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc),
         )
-        comparisons = build_change_comparisons(daily_leads, {}, [log])
+        comparisons = build_change_comparisons(daily_leads, {}, [log], today=date(2026, 12, 5))
         c = comparisons[0]
         assert c["before"]["spend_estimated"] is True
         assert c["before"]["spend"] == 225.0  # 3 * $75
@@ -111,3 +111,29 @@ class TestChangeComparisons:
         assert c["after"]["spend_estimated"] is True
         assert c["after"]["spend"] == 270.0  # 3 * $90
         assert c["after"]["cpl"] == 13.5
+
+    def test_skips_today_changes_and_display_name_changes(self):
+        today_log = SimpleNamespace(
+            id=uuid4(),
+            summary="Updated daily budget",
+            category="budget",
+            previous_value=None,
+            new_value="$12",
+            effective_at=datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc),
+        )
+        rename_log = SimpleNamespace(
+            id=uuid4(),
+            summary="Display name changed",
+            category="display_name",
+            previous_value="old",
+            new_value="new",
+            effective_at=datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc),
+        )
+        comparisons = build_change_comparisons(
+            {date(2026, 11, 25): 3, date(2026, 11, 29): 4},
+            {},
+            [today_log, rename_log],
+            default_daily_budget=12.0,
+            today=date(2026, 12, 3),
+        )
+        assert comparisons == []

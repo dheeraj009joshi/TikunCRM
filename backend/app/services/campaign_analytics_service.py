@@ -350,6 +350,9 @@ def _parse_money_value(raw: Optional[str]) -> Optional[float]:
         return None
 
 
+PERFORMANCE_COMPARISON_CATEGORIES = {"budget", "audience", "ad_copy", "schedule"}
+
+
 def build_change_comparisons(
     daily_leads_by_date: Dict[date, int],
     daily_spend_by_date: Dict[date, float],
@@ -357,21 +360,34 @@ def build_change_comparisons(
     *,
     default_daily_budget: Optional[float] = None,
     window_days: int = 3,
+    today: Optional[date] = None,
 ) -> List[Dict[str, Any]]:
-    """Compute symmetric Before vs After (Spend, Leads, CPL) around each logged change."""
+    """Compute symmetric Before vs After (Spend, Leads, CPL) around meaningful logged changes.
+
+    Skips non-performance changes (like display name renames), never includes future dates,
+    and omits comparisons where neither period has any real leads or logged spend.
+    """
+    ref_today = today or utc_now().date()
     comparisons: List[Dict[str, Any]] = []
     for log in change_logs[:10]:
+        category = str(getattr(log, "category", "") or "").lower()
+        if category not in PERFORMANCE_COMPARISON_CATEGORIES:
+            continue
         eff_at = getattr(log, "effective_at", None)
         if not eff_at:
             continue
         eff_date = eff_at.date() if isinstance(eff_at, datetime) else eff_at
-        before_start = eff_date - timedelta(days=window_days)
-        before_end = eff_date - timedelta(days=1)
         after_start = eff_date + timedelta(days=1)
-        after_end = eff_date + timedelta(days=window_days)
+        if after_start > ref_today:
+            # Change happened today or in the future — wait until at least 1 full day of post-change data exists
+            continue
+        after_end = min(eff_date + timedelta(days=window_days), ref_today)
+        actual_days = (after_end - after_start).days + 1
+        before_end = eff_date - timedelta(days=1)
+        before_start = eff_date - timedelta(days=actual_days)
 
-        prev_rate = _parse_money_value(getattr(log, "previous_value", None)) if getattr(log, "category", "") == "budget" else None
-        new_rate = _parse_money_value(getattr(log, "new_value", None)) if getattr(log, "category", "") == "budget" else None
+        prev_rate = _parse_money_value(getattr(log, "previous_value", None)) if category == "budget" else None
+        new_rate = _parse_money_value(getattr(log, "new_value", None)) if category == "budget" else None
 
         def _window_stats(start_d: date, end_d: date, fallback_daily_rate: Optional[float]) -> Dict[str, Any]:
             leads_cnt = 0
@@ -407,14 +423,27 @@ def build_change_comparisons(
                 "cpl": cpl,
             }
 
+        before_stats = _window_stats(before_start, before_end, prev_rate or default_daily_budget)
+        after_stats = _window_stats(after_start, after_end, new_rate or default_daily_budget)
+
+        # Skip empty comparisons (no leads and no actual logged spend on either side)
+        has_real_activity = (
+            before_stats["leads"] > 0
+            or after_stats["leads"] > 0
+            or (before_stats["spend"] > 0 and not before_stats["spend_estimated"])
+            or (after_stats["spend"] > 0 and not after_stats["spend_estimated"])
+        )
+        if not has_real_activity:
+            continue
+
         comparisons.append(
             {
                 "change_log_id": str(log.id),
                 "summary": log.summary,
                 "category": log.category,
                 "effective_date": eff_date.isoformat(),
-                "before": _window_stats(before_start, before_end, prev_rate or default_daily_budget),
-                "after": _window_stats(after_start, after_end, new_rate or default_daily_budget),
+                "before": before_stats,
+                "after": after_stats,
             }
         )
     return comparisons

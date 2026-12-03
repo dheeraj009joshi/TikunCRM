@@ -670,7 +670,9 @@ async def update_campaign_advanced_settings(
     if "currency" in fields and update_in.currency:
         mapping.currency = update_in.currency.strip().upper()
     if "budget_type" in fields:
-        if mapping.budget_type != update_in.budget_type:
+        if mapping.budget_type is not None and mapping.budget_type != update_in.budget_type and (
+            "budget_amount" not in fields or mapping.budget_amount == update_in.budget_amount
+        ):
             _log_if_changed("budget", "Budget type", mapping.budget_type, update_in.budget_type)
             logged_any = True
         mapping.budget_type = update_in.budget_type
@@ -697,6 +699,7 @@ async def update_campaign_advanced_settings(
                 reason=reason,
                 effective_at=effective_at,
                 review_date=review_date,
+                video_url=video_url,
             )
             logged_any = True
         mapping.budget_amount = update_in.budget_amount
