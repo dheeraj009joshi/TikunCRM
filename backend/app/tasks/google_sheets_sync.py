@@ -33,7 +33,6 @@ async def run_google_sheets_sync():
         from app.services.google_sheets_sync import (
             get_sync_session_maker,
             sync_leads_from_source,
-            _legacy_sync_google_sheet_leads,
         )
         from app.models.lead_sync_source import LeadSyncSource
         from app.core.timezone import utc_now
@@ -47,8 +46,18 @@ async def run_google_sheets_sync():
             sources = list(result.scalars().all())
         
         if not sources:
-            logger.info("No active sync sources configured - using legacy sync")
-            return await _legacy_sync_google_sheet_leads()
+            logger.info("No active sync sources configured - skipping sync")
+            return {
+                "sheet_total_rows": 0,
+                "sheet_valid_leads": 0,
+                "new_added": 0,
+                "leads_updated": 0,
+                "duplicates_skipped": 0,
+                "skipped_invalid": 0,
+                "sources_synced": 0,
+                "sources_skipped": 0,
+                "errors": [],
+            }
         
         logger.info(f"Found {len(sources)} active sync sources")
         
