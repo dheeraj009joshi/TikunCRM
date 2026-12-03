@@ -1,8 +1,9 @@
 """
 Pydantic Schemas for Campaign Mapping
 """
-from datetime import datetime
-from typing import List, Optional
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -11,6 +12,18 @@ from typing import Literal
 # Use string literals to match the database enum values
 MatchTypeStr = Literal["exact", "contains", "starts_with", "ends_with", "regex"]
 CampaignLanguageStr = Literal["es", "en"]
+BudgetTypeStr = Literal["daily", "lifetime"]
+ChangeCategoryStr = Literal[
+    "budget",
+    "status",
+    "display_name",
+    "language",
+    "audience",
+    "ad_copy",
+    "schedule",
+    "whatsapp",
+    "other",
+]
 
 
 class CampaignMappingBase(BaseModel):
@@ -145,8 +158,37 @@ class ApplyCampaignVersionResponse(BaseModel):
     targeting_message: Optional[str] = None
 
 
+class CampaignMetricsBrief(BaseModel):
+    """Live campaign-level analytics computed from leads, appointments, and spend."""
+    total_leads: int = 0
+    worked: int = 0
+    worked_pct: float = 0.0
+    interested: int = 0
+    interested_pct: float = 0.0
+    stips: int = 0
+    stips_pct: float = 0.0
+    partner_sent: int = 0
+    appt_set: int = 0
+    appt_set_pct: float = 0.0
+    showed_up: int = 0
+    show_rate_pct: float = 0.0
+    no_show: int = 0
+    converted: int = 0
+    converted_pct: float = 0.0
+    lost: int = 0
+    lost_pct: float = 0.0
+    first_lead_at: Optional[datetime] = None
+    last_lead_at: Optional[datetime] = None
+    total_spend: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    cpl: Optional[float] = None
+    cost_per_appt: Optional[float] = None
+    cost_per_sale: Optional[float] = None
+
+
 class CampaignMappingForDealership(BaseModel):
-    """Campaign mapping view for Dealership Admin/Owner"""
+    """Campaign mapping view for Dealership Admin/Owner/BDC (view-only) & Super Admin (edit)."""
     id: UUID
     sync_source_id: UUID
     sync_source_name: str
@@ -155,9 +197,29 @@ class CampaignMappingForDealership(BaseModel):
     display_name: str
     targeting_message: Optional[str] = None
     language: CampaignLanguageStr = "es"
+    dealership_id: Optional[UUID] = None
+    dealership_name: Optional[str] = None
     is_active: bool
+    is_auto_mapped: bool = False
     leads_matched: int
     updated_at: Optional[datetime] = None
+    # Optional advanced campaign settings
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+    objective: Optional[str] = None
+    owner_name: Optional[str] = None
+    currency: str = "USD"
+    budget_type: Optional[BudgetTypeStr] = None
+    budget_amount: Optional[float] = None
+    planned_total_budget: Optional[float] = None
+    target_locations: Optional[str] = None
+    offer_details: Optional[str] = None
+    landing_page_url: Optional[str] = None
+    ad_primary_text: Optional[str] = None
+    ad_headline: Optional[str] = None
+    form_details: Optional[str] = None
+    # Live analytics summary
+    metrics: CampaignMetricsBrief = Field(default_factory=CampaignMetricsBrief)
     # WhatsApp campaign fields
     whatsapp_template_id: Optional[UUID] = None
     whatsapp_template: Optional[WhatsAppTemplateBrief] = None
@@ -180,3 +242,115 @@ class CampaignWhatsAppTemplateUpdate(BaseModel):
     """Schema for updating WhatsApp template assignment for a campaign"""
     whatsapp_template_id: Optional[UUID] = Field(None, description="WhatsApp template ID (null to remove)")
     whatsapp_auto_send: bool = Field(False, description="Auto-send template when new lead matches")
+
+
+class CampaignStatusUpdate(BaseModel):
+    """Toggle Active / Inactive on a campaign (Super Admin only)."""
+    is_active: bool
+    reason: Optional[str] = Field(None, max_length=1000)
+
+
+class CampaignAdvancedSettingsUpdate(BaseModel):
+    """Update basic + optional advanced campaign settings (Super Admin only)."""
+    display_name: Optional[str] = Field(None, min_length=1, max_length=255)
+    targeting_message: Optional[str] = Field(None, max_length=2000)
+    language: Optional[CampaignLanguageStr] = None
+    dealership_id: Optional[UUID] = None
+    is_active: Optional[bool] = None
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+    objective: Optional[str] = Field(None, max_length=150)
+    owner_name: Optional[str] = Field(None, max_length=150)
+    currency: Optional[str] = Field(None, max_length=10)
+    budget_type: Optional[BudgetTypeStr] = None
+    budget_amount: Optional[Decimal] = None
+    planned_total_budget: Optional[Decimal] = None
+    target_locations: Optional[str] = Field(None, max_length=2000)
+    offer_details: Optional[str] = Field(None, max_length=2000)
+    landing_page_url: Optional[str] = Field(None, max_length=500)
+    ad_primary_text: Optional[str] = Field(None, max_length=5000)
+    ad_headline: Optional[str] = Field(None, max_length=255)
+    form_details: Optional[str] = Field(None, max_length=4000)
+    change_reason: Optional[str] = Field(None, max_length=1000)
+
+
+class CampaignSpendEntryCreate(BaseModel):
+    spend_date: date
+    amount: Decimal = Field(..., ge=0)
+    currency: str = Field(default="USD", max_length=10)
+    impressions: Optional[int] = Field(None, ge=0)
+    clicks: Optional[int] = Field(None, ge=0)
+    notes: Optional[str] = Field(None, max_length=1000)
+
+
+class CampaignSpendEntryResponse(BaseModel):
+    id: UUID
+    campaign_mapping_id: UUID
+    spend_date: date
+    amount: float
+    currency: str
+    impressions: Optional[int] = None
+    clicks: Optional[int] = None
+    notes: Optional[str] = None
+    created_by_name: Optional[str] = None
+    created_at: datetime
+
+
+class CampaignChangeLogCreate(BaseModel):
+    category: ChangeCategoryStr = "other"
+    summary: str = Field(..., min_length=1, max_length=255)
+    previous_value: Optional[str] = Field(None, max_length=2000)
+    new_value: Optional[str] = Field(None, max_length=2000)
+    reason: Optional[str] = Field(None, max_length=2000)
+    effective_at: Optional[datetime] = None
+    review_date: Optional[date] = None
+
+
+class CampaignChangeLogUpdate(BaseModel):
+    review_date: Optional[date] = None
+    actual_outcome: Optional[str] = Field(None, max_length=2000)
+    reason: Optional[str] = Field(None, max_length=2000)
+
+
+class CampaignChangeLogResponse(BaseModel):
+    id: UUID
+    campaign_mapping_id: UUID
+    category: str
+    summary: str
+    previous_value: Optional[str] = None
+    new_value: Optional[str] = None
+    reason: Optional[str] = None
+    effective_at: datetime
+    review_date: Optional[date] = None
+    actual_outcome: Optional[str] = None
+    is_manual: bool = False
+    created_by_name: Optional[str] = None
+    created_at: datetime
+
+
+class CampaignNoteCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=5000)
+    is_pinned: bool = False
+
+
+class CampaignNoteUpdate(BaseModel):
+    content: Optional[str] = Field(None, min_length=1, max_length=5000)
+    is_pinned: Optional[bool] = None
+
+
+class CampaignNoteResponse(BaseModel):
+    id: UUID
+    campaign_mapping_id: UUID
+    content: str
+    is_pinned: bool
+    created_by_name: Optional[str] = None
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+
+class CampaignDetailAnalyticsResponse(BaseModel):
+    summary: CampaignMetricsBrief
+    daily_trend: List[Dict[str, Any]] = Field(default_factory=list)
+    stage_breakdown: List[Dict[str, Any]] = Field(default_factory=list)
+    leads: List[Dict[str, Any]] = Field(default_factory=list)
+    leads_total: int = 0

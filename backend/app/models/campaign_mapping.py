@@ -4,10 +4,11 @@ Super Admin creates mappings, Dealership Admin/Owner can edit display names.
 """
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, ENUM as PgENUM
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from app.models.dealership import Dealership
     from app.models.user import User
     from app.models.campaign_mapping_version import CampaignMappingVersion
+    from app.models.campaign_extensions import CampaignSpendEntry, CampaignChangeLog, CampaignNote
     from app.models.whatsapp_template import WhatsAppTemplate
 
 
@@ -104,6 +106,68 @@ class CampaignMapping(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False
     )
+    is_auto_mapped: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False,
+        comment="True when auto-created from sheet sync until reviewed"
+    )
+
+    # Optional advanced campaign settings (schedule, identity, budget, audience, ad copy)
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Campaign start date (auto-filled from earliest lead, editable)"
+    )
+    ended_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Optional campaign end date (null = ongoing)"
+    )
+    objective: Mapped[Optional[str]] = mapped_column(
+        String(150), nullable=True,
+        comment="Campaign objective (e.g. Lead Gen, Spanish SUV)"
+    )
+    owner_name: Mapped[Optional[str]] = mapped_column(
+        String(150), nullable=True,
+        comment="Campaign owner / media buyer"
+    )
+    currency: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="USD", server_default="USD",
+        comment="Reporting currency"
+    )
+    budget_type: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True,
+        comment="Budget cadence: daily or lifetime"
+    )
+    budget_amount: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(12, 2), nullable=True,
+        comment="Configured daily or lifetime budget amount"
+    )
+    planned_total_budget: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(12, 2), nullable=True,
+        comment="Planned total campaign budget"
+    )
+    target_locations: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True,
+        comment="Target cities, ZIP codes, or radius"
+    )
+    offer_details: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True,
+        comment="Vehicle or offer being promoted"
+    )
+    landing_page_url: Mapped[Optional[str]] = mapped_column(
+        String(500), nullable=True,
+        comment="Destination URL or form link"
+    )
+    ad_primary_text: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True,
+        comment="Ad copy shown on Facebook/Instagram"
+    )
+    ad_headline: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True,
+        comment="Ad headline"
+    )
+    form_details: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True,
+        comment="Instant Form intro, questions, and consent summary"
+    )
 
     # WhatsApp template assignment for campaign outreach
     whatsapp_template_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -175,6 +239,27 @@ class CampaignMapping(Base):
         back_populates="campaign_mapping",
         lazy="noload",
         order_by="CampaignMappingVersion.created_at.desc()",
+    )
+    spend_entries: Mapped[List["CampaignSpendEntry"]] = relationship(
+        "CampaignSpendEntry",
+        back_populates="campaign_mapping",
+        lazy="noload",
+        cascade="all, delete-orphan",
+        order_by="CampaignSpendEntry.spend_date.desc()",
+    )
+    change_logs: Mapped[List["CampaignChangeLog"]] = relationship(
+        "CampaignChangeLog",
+        back_populates="campaign_mapping",
+        lazy="noload",
+        cascade="all, delete-orphan",
+        order_by="CampaignChangeLog.effective_at.desc()",
+    )
+    notes_list: Mapped[List["CampaignNote"]] = relationship(
+        "CampaignNote",
+        back_populates="campaign_mapping",
+        lazy="noload",
+        cascade="all, delete-orphan",
+        order_by="CampaignNote.is_pinned.desc(), CampaignNote.created_at.desc()",
     )
 
     def matches(self, campaign_name: str) -> bool:

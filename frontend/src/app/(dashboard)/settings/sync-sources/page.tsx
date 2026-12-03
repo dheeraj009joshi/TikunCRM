@@ -226,14 +226,14 @@ export default function SyncSourcesSettingsPage() {
             const preview = await previewSheetByUrl(sheetUrl, sheetGid)
             setPreviewData(preview)
             
-            // Initialize campaign mappings from unique campaigns
+            // Initialize campaign mappings from unique campaigns (auto-filled with sheet names, Spanish default)
             const mappings: CampaignMappingEntry[] = preview.unique_campaigns.map((campaign) => ({
                 rawName: campaign,
-                displayName: "",
+                displayName: campaign,
                 targetingMessage: "",
                 language: "es" as CampaignLanguage,
                 dealershipId: "default",
-                matchType: "contains" as MatchType,
+                matchType: "exact" as MatchType,
             }))
             setCampaignMappings(mappings)
             
@@ -677,16 +677,14 @@ export default function SyncSourcesSettingsPage() {
                                             <div className="flex items-center justify-between mb-3">
                                                 <h4 className="text-sm font-medium flex items-center gap-2">
                                                     <Settings2 className="h-4 w-4" />
-                                                    Campaign Mappings
+                                                    Campaigns (Auto-mapped from sheet)
                                                 </h4>
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={() => openCreateMapping(source.id)}
+                                                <a
+                                                    href="/settings/campaign-mappings"
+                                                    className="text-xs text-primary hover:underline"
                                                 >
-                                                    <Plus className="h-3.5 w-3.5 mr-1" />
-                                                    Add Mapping
-                                                </Button>
+                                                    Open Campaigns & Analytics →
+                                                </a>
                                             </div>
                                             
                                             {source.campaign_mappings && source.campaign_mappings.length > 0 ? (
@@ -732,25 +730,24 @@ export default function SyncSourcesSettingsPage() {
                                                                     variant="ghost"
                                                                     size="icon"
                                                                     className="h-7 w-7"
+                                                                    title="Edit campaign mapping"
                                                                     onClick={() => openEditMapping(source.id, mapping)}
                                                                 >
                                                                     <Pencil className="h-3 w-3" />
                                                                 </Button>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    className="h-7 w-7"
-                                                                    onClick={() => handleDeleteMapping(source.id, mapping)}
+                                                                <a
+                                                                    href={`/settings/campaign-mappings/${mapping.id}`}
+                                                                    className="text-xs text-primary hover:underline px-2"
                                                                 >
-                                                                    <Trash2 className="h-3 w-3 text-destructive" />
-                                                                </Button>
+                                                                    Analytics
+                                                                </a>
                                                             </div>
                                                         </div>
                                                     ))}
                                                 </div>
                                             ) : (
                                                 <p className="text-sm text-muted-foreground text-center py-4">
-                                                    No campaign mappings configured. Add mappings to customize how campaigns are displayed.
+                                                    No campaigns discovered yet. Click Sync Now to auto-map every campaign in this sheet.
                                                 </p>
                                             )}
                                         </div>

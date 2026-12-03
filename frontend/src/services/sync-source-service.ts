@@ -293,6 +293,46 @@ export interface CampaignMappingVersion {
     is_current: boolean;
 }
 
+export type BudgetType = "daily" | "lifetime";
+export type ChangeCategory =
+    | "budget"
+    | "status"
+    | "display_name"
+    | "language"
+    | "audience"
+    | "ad_copy"
+    | "schedule"
+    | "whatsapp"
+    | "other";
+
+export interface CampaignMetricsBrief {
+    total_leads: number;
+    worked: number;
+    worked_pct: number;
+    interested: number;
+    interested_pct: number;
+    stips: number;
+    stips_pct: number;
+    partner_sent: number;
+    appt_set: number;
+    appt_set_pct: number;
+    showed_up: number;
+    show_rate_pct: number;
+    no_show: number;
+    converted: number;
+    converted_pct: number;
+    lost: number;
+    lost_pct: number;
+    first_lead_at?: string | null;
+    last_lead_at?: string | null;
+    total_spend: number;
+    impressions: number;
+    clicks: number;
+    cpl?: number | null;
+    cost_per_appt?: number | null;
+    cost_per_sale?: number | null;
+}
+
 export interface DealershipCampaignMappingResponse {
     id: string;
     sync_source_id: string;
@@ -302,14 +342,158 @@ export interface DealershipCampaignMappingResponse {
     display_name: string;
     targeting_message?: string | null;
     language?: CampaignLanguage;
+    dealership_id?: string | null;
+    dealership_name?: string | null;
     is_active: boolean;
+    is_auto_mapped?: boolean;
     leads_matched: number;
     updated_at?: string | null;
+    // Optional advanced campaign settings
+    started_at?: string | null;
+    ended_at?: string | null;
+    objective?: string | null;
+    owner_name?: string | null;
+    currency?: string;
+    budget_type?: BudgetType | null;
+    budget_amount?: number | null;
+    planned_total_budget?: number | null;
+    target_locations?: string | null;
+    offer_details?: string | null;
+    landing_page_url?: string | null;
+    ad_primary_text?: string | null;
+    ad_headline?: string | null;
+    form_details?: string | null;
+    // Live analytics
+    metrics?: CampaignMetricsBrief;
     // WhatsApp campaign fields
     whatsapp_template_id?: string | null;
     whatsapp_template?: WhatsAppTemplateBrief | null;
     whatsapp_auto_send: boolean;
     versions?: CampaignMappingVersion[];
+}
+
+export interface CampaignAdvancedSettingsUpdate {
+    display_name?: string;
+    targeting_message?: string | null;
+    language?: CampaignLanguage;
+    dealership_id?: string | null;
+    is_active?: boolean;
+    started_at?: string | null;
+    ended_at?: string | null;
+    objective?: string | null;
+    owner_name?: string | null;
+    currency?: string;
+    budget_type?: BudgetType | null;
+    budget_amount?: number | null;
+    planned_total_budget?: number | null;
+    target_locations?: string | null;
+    offer_details?: string | null;
+    landing_page_url?: string | null;
+    ad_primary_text?: string | null;
+    ad_headline?: string | null;
+    form_details?: string | null;
+    change_reason?: string | null;
+}
+
+export interface CampaignSpendEntry {
+    id: string;
+    campaign_mapping_id: string;
+    spend_date: string;
+    amount: number;
+    currency: string;
+    impressions?: number | null;
+    clicks?: number | null;
+    notes?: string | null;
+    created_by_name?: string | null;
+    created_at: string;
+}
+
+export interface CampaignSpendEntryCreate {
+    spend_date: string;
+    amount: number;
+    currency?: string;
+    impressions?: number | null;
+    clicks?: number | null;
+    notes?: string | null;
+}
+
+export interface CampaignChangeLogItem {
+    id: string;
+    campaign_mapping_id: string;
+    category: ChangeCategory | string;
+    summary: string;
+    previous_value?: string | null;
+    new_value?: string | null;
+    reason?: string | null;
+    effective_at: string;
+    review_date?: string | null;
+    actual_outcome?: string | null;
+    is_manual: boolean;
+    created_by_name?: string | null;
+    created_at: string;
+}
+
+export interface CampaignChangeLogCreate {
+    category: ChangeCategory;
+    summary: string;
+    previous_value?: string | null;
+    new_value?: string | null;
+    reason?: string | null;
+    effective_at?: string | null;
+    review_date?: string | null;
+}
+
+export interface CampaignNoteItem {
+    id: string;
+    campaign_mapping_id: string;
+    content: string;
+    is_pinned: boolean;
+    created_by_name?: string | null;
+    created_at: string;
+    updated_at?: string | null;
+}
+
+export interface CampaignDailyTrendPoint {
+    date: string;
+    leads: number;
+    interested: number;
+    converted: number;
+    spend: number;
+}
+
+export interface CampaignStageBreakdownItem {
+    stage_id: string;
+    stage_name: string;
+    display_name: string;
+    color?: string | null;
+    count: number;
+    pct: number;
+}
+
+export interface CampaignLeadRow {
+    id: string;
+    customer_id: string;
+    customer_name: string;
+    phone?: string | null;
+    email?: string | null;
+    postal_code?: string | null;
+    stage_name: string;
+    stage_display_name: string;
+    stage_color?: string | null;
+    assigned_to_name?: string | null;
+    appointment_status?: string | null;
+    is_converted: boolean;
+    is_multi_campaign: boolean;
+    language?: string | null;
+    created_at?: string | null;
+}
+
+export interface CampaignDetailAnalytics {
+    summary: CampaignMetricsBrief;
+    daily_trend: CampaignDailyTrendPoint[];
+    stage_breakdown: CampaignStageBreakdownItem[];
+    leads: CampaignLeadRow[];
+    leads_total: number;
 }
 
 // WhatsApp template update for campaign
@@ -325,16 +509,154 @@ export interface DealershipCampaignMappingList {
     total: number;
 }
 
-export async function getDealershipCampaignMappings(): Promise<DealershipCampaignMappingResponse[]> {
-    const response = await apiClient.get<DealershipCampaignMappingList>(CAMPAIGN_MAPPINGS_PREFIX);
+export async function getDealershipCampaignMappings(params?: {
+    include_inactive?: boolean;
+    date_from?: string;
+    date_to?: string;
+}): Promise<DealershipCampaignMappingResponse[]> {
+    const response = await apiClient.get<DealershipCampaignMappingList>(CAMPAIGN_MAPPINGS_PREFIX, {
+        params,
+    });
     return response.data.items || [];
 }
 
-export async function getCampaignMapping(mappingId: string): Promise<DealershipCampaignMappingResponse> {
+export async function getCampaignMapping(
+    mappingId: string,
+    params?: { date_from?: string; date_to?: string }
+): Promise<DealershipCampaignMappingResponse> {
     const response = await apiClient.get<DealershipCampaignMappingResponse>(
-        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}`
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}`,
+        { params }
     );
     return response.data;
+}
+
+export async function getCampaignAnalytics(
+    mappingId: string,
+    params?: {
+        date_from?: string;
+        date_to?: string;
+        stage_filter?: string;
+        search?: string;
+        limit?: number;
+        offset?: number;
+    }
+): Promise<CampaignDetailAnalytics> {
+    const response = await apiClient.get<CampaignDetailAnalytics>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/analytics`,
+        { params }
+    );
+    return response.data;
+}
+
+export async function updateCampaignStatus(
+    mappingId: string,
+    isActive: boolean,
+    reason?: string
+): Promise<DealershipCampaignMappingResponse> {
+    const response = await apiClient.patch<DealershipCampaignMappingResponse>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/status`,
+        { is_active: isActive, reason: reason || null }
+    );
+    return response.data;
+}
+
+export async function updateCampaignAdvancedSettings(
+    mappingId: string,
+    data: CampaignAdvancedSettingsUpdate
+): Promise<DealershipCampaignMappingResponse> {
+    const response = await apiClient.patch<DealershipCampaignMappingResponse>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/advanced`,
+        data
+    );
+    return response.data;
+}
+
+export async function listCampaignSpend(mappingId: string): Promise<CampaignSpendEntry[]> {
+    const response = await apiClient.get<CampaignSpendEntry[]>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/spend`
+    );
+    return response.data || [];
+}
+
+export async function createCampaignSpend(
+    mappingId: string,
+    data: CampaignSpendEntryCreate
+): Promise<CampaignSpendEntry> {
+    const response = await apiClient.post<CampaignSpendEntry>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/spend`,
+        data
+    );
+    return response.data;
+}
+
+export async function deleteCampaignSpend(mappingId: string, entryId: string): Promise<void> {
+    await apiClient.delete(`${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/spend/${entryId}`);
+}
+
+export async function listCampaignChangeLogs(mappingId: string): Promise<CampaignChangeLogItem[]> {
+    const response = await apiClient.get<CampaignChangeLogItem[]>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs`
+    );
+    return response.data || [];
+}
+
+export async function createCampaignChangeLog(
+    mappingId: string,
+    data: CampaignChangeLogCreate
+): Promise<CampaignChangeLogItem> {
+    const response = await apiClient.post<CampaignChangeLogItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs`,
+        data
+    );
+    return response.data;
+}
+
+export async function updateCampaignChangeLog(
+    mappingId: string,
+    logId: string,
+    data: { review_date?: string | null; actual_outcome?: string | null; reason?: string | null }
+): Promise<CampaignChangeLogItem> {
+    const response = await apiClient.patch<CampaignChangeLogItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs/${logId}`,
+        data
+    );
+    return response.data;
+}
+
+export async function listCampaignNotes(mappingId: string): Promise<CampaignNoteItem[]> {
+    const response = await apiClient.get<CampaignNoteItem[]>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/notes`
+    );
+    return response.data || [];
+}
+
+export async function createCampaignNote(
+    mappingId: string,
+    content: string,
+    isPinned: boolean = false
+): Promise<CampaignNoteItem> {
+    const response = await apiClient.post<CampaignNoteItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/notes`,
+        { content, is_pinned: isPinned }
+    );
+    return response.data;
+}
+
+export async function updateCampaignNote(
+    mappingId: string,
+    noteId: string,
+    data: { content?: string; is_pinned?: boolean }
+): Promise<CampaignNoteItem> {
+    const response = await apiClient.patch<CampaignNoteItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/notes/${noteId}`,
+        data
+    );
+    return response.data;
+}
+
+export async function deleteCampaignNote(mappingId: string, noteId: string): Promise<void> {
+    await apiClient.delete(`${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/notes/${noteId}`);
 }
 
 export async function updateCampaignMappingDisplayName(

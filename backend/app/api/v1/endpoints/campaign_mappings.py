@@ -1,71 +1,74 @@
 """
-Campaign Mappings Endpoints (Manager / BDC / Super Admin)
+Campaign Mappings & Campaign Analytics Endpoints
 
-Allows managers, BDC agents, and super admins to view and edit display names
-and targeting messages for campaign mappings assigned to their organization.
+- Store / BDC (Dealership Owner, Dealership Admin, BDC): VIEW ONLY
+  for campaigns belonging to their organization (Carvamonos), including
+  live funnel metrics, leads list, ad copy, change log, and notes.
+- Super Admin: FULL EDIT access (display name, active/inactive toggle,
+  language, optional advanced campaign settings, spend entries, change logs,
+  notes, and WhatsApp templates). Campaigns are auto-created from Google
+  Sheets sync — manual add/delete is disabled.
 """
 import logging
-from typing import Any, Dict, List, Set
+from datetime import date
+from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, or_, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api import deps
-from app.core.permissions import UserRole
 from app.core.access_scope import resolve_user_dealership_id
+from app.core.permissions import UserRole
+from app.core.timezone import utc_now
 from app.db.database import get_db
+from app.models.campaign_extensions import (
+    CampaignChangeLog,
+    CampaignNote,
+    CampaignSpendEntry,
+)
 from app.models.campaign_mapping import CampaignMapping
+from app.models.campaign_mapping_version import CampaignMappingVersion
+from app.models.dealership import Dealership
 from app.models.lead import Lead
 from app.models.lead_sync_source import LeadSyncSource
-from app.models.dealership import Dealership
 from app.models.user import User
-from app.models.campaign_mapping_version import CampaignMappingVersion
+from app.models.whatsapp_template import WhatsAppTemplate
 from app.schemas.campaign_mapping import (
     ApplyCampaignVersionResponse,
+    CampaignAdvancedSettingsUpdate,
+    CampaignChangeLogCreate,
+    CampaignChangeLogResponse,
+    CampaignChangeLogUpdate,
+    CampaignDetailAnalyticsResponse,
     CampaignMappingDisplayNameUpdate,
     CampaignMappingForDealership,
     CampaignMappingVersionBrief,
+    CampaignMetricsBrief,
+    CampaignNoteCreate,
+    CampaignNoteResponse,
+    CampaignNoteUpdate,
+    CampaignSpendEntryCreate,
+    CampaignSpendEntryResponse,
+    CampaignStatusUpdate,
     CampaignWhatsAppTemplateUpdate,
     DealershipCampaignMappingList,
     WhatsAppTemplateBrief,
 )
+from app.services.campaign_analytics_service import (
+    get_campaign_detail_analytics,
+    get_campaigns_metrics_map,
+)
 from app.services.campaign_version_service import ensure_current_version
-from app.models.whatsapp_template import WhatsAppTemplate
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def get_lead_counts_by_mapping(
-    db: AsyncSession, mapping_ids: Set[UUID]
-) -> Dict[UUID, int]:
-    """
-    Get actual lead counts for campaign mappings by counting leads in the database.
-    This replaces the stored counter which can drift from reality.
-    """
-    if not mapping_ids:
-        return {}
-    
-    count_query = (
-        select(Lead.campaign_mapping_id, func.count(Lead.id).label("lead_count"))
-        .where(Lead.campaign_mapping_id.in_(mapping_ids))
-        .group_by(Lead.campaign_mapping_id)
-    )
-    
-    result = await db.execute(count_query)
-    rows = result.fetchall()
-    
-    return {row[0]: row[1] for row in rows}
-
-
-def get_campaign_mapping_editor():
-    """
-    Manager (dealership admin/owner), Super Admin, or BDC can view/edit
-    display names and targeting messages.
-    """
+def get_campaign_viewer():
+    """Super Admin, Manager (dealership admin/owner), or BDC can view campaigns."""
     async def _check_role(
         current_user: User = Depends(deps.get_current_active_user),
     ) -> User:
@@ -78,14 +81,14 @@ def get_campaign_mapping_editor():
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only managers, BDC agents, or super admins can access campaign mappings",
+                detail="Only managers, BDC agents, or super admins can access campaigns",
             )
         return current_user
-    
+
     return _check_role
 
 
-async def _assert_can_edit_mapping(
+async def _assert_can_view_mapping(
     db: AsyncSession,
     current_user: User,
     mapping: CampaignMapping,
@@ -108,15 +111,22 @@ async def _assert_can_edit_mapping(
     if mapping_dealership_id != org_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You can only edit mappings assigned to your organization",
+            detail="You can only view campaigns assigned to your organization",
         )
+
+
+def _user_display_name(user: Optional[User]) -> Optional[str]:
+    if not user:
+        return None
+    full = f"{user.first_name or ''} {user.last_name or ''}".strip()
+    return full or user.email
 
 
 def _build_mapping_response(
     m: CampaignMapping,
-    lead_count: int,
+    metrics_dict: Optional[Dict[str, Any]] = None,
 ) -> CampaignMappingForDealership:
-    """Build a CampaignMappingForDealership response with WhatsApp template info."""
+    """Build a CampaignMappingForDealership response with live metrics + advanced settings."""
     wa_template_brief = None
     if m.whatsapp_template:
         wa_template_brief = WhatsAppTemplateBrief(
@@ -125,13 +135,21 @@ def _build_mapping_response(
             name=m.whatsapp_template.name,
             variable_names=m.whatsapp_template.variable_names or [],
         )
-    
+
     versions = sorted(
         list(getattr(m, "versions", None) or []),
         key=lambda version: version.created_at,
         reverse=True,
     )
     current_id = versions[0].id if versions else None
+    metrics = CampaignMetricsBrief(**(metrics_dict or {}))
+
+    effective_dealership_name = None
+    if m.dealership:
+        effective_dealership_name = m.dealership.name
+    elif m.sync_source and m.sync_source.default_dealership:
+        effective_dealership_name = m.sync_source.default_dealership.name
+
     return CampaignMappingForDealership(
         id=m.id,
         sync_source_id=m.sync_source_id,
@@ -144,9 +162,27 @@ def _build_mapping_response(
         display_name=m.display_name,
         targeting_message=m.targeting_message,
         language=(m.language if m.language in ("es", "en") else "es"),
+        dealership_id=m.dealership_id or (m.sync_source.default_dealership_id if m.sync_source else None),
+        dealership_name=effective_dealership_name,
         is_active=m.is_active,
-        leads_matched=lead_count,
+        is_auto_mapped=bool(getattr(m, "is_auto_mapped", False)),
+        leads_matched=metrics.total_leads,
         updated_at=m.updated_at,
+        started_at=m.started_at or metrics.first_lead_at,
+        ended_at=m.ended_at,
+        objective=m.objective,
+        owner_name=m.owner_name,
+        currency=m.currency or "USD",
+        budget_type=m.budget_type,
+        budget_amount=float(m.budget_amount) if m.budget_amount is not None else None,
+        planned_total_budget=float(m.planned_total_budget) if m.planned_total_budget is not None else None,
+        target_locations=m.target_locations,
+        offer_details=m.offer_details,
+        landing_page_url=m.landing_page_url,
+        ad_primary_text=m.ad_primary_text,
+        ad_headline=m.ad_headline,
+        form_details=m.form_details,
+        metrics=metrics,
         whatsapp_template_id=m.whatsapp_template_id,
         whatsapp_template=wa_template_brief,
         whatsapp_auto_send=m.whatsapp_auto_send,
@@ -163,103 +199,189 @@ def _build_mapping_response(
     )
 
 
+async def _load_mapping(db: AsyncSession, mapping_id: UUID) -> CampaignMapping:
+    query = (
+        select(CampaignMapping)
+        .where(CampaignMapping.id == mapping_id)
+        .options(
+            selectinload(CampaignMapping.sync_source).selectinload(LeadSyncSource.default_dealership),
+            selectinload(CampaignMapping.dealership),
+            selectinload(CampaignMapping.whatsapp_template),
+            selectinload(CampaignMapping.versions),
+        )
+    )
+    mapping = (await db.execute(query)).scalar_one_or_none()
+    if not mapping:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Campaign not found",
+        )
+    return mapping
+
+
+def _add_change_log(
+    db: AsyncSession,
+    mapping_id: UUID,
+    user_id: UUID,
+    category: str,
+    summary: str,
+    previous_value: Optional[str] = None,
+    new_value: Optional[str] = None,
+    reason: Optional[str] = None,
+    is_manual: bool = False,
+) -> None:
+    db.add(
+        CampaignChangeLog(
+            campaign_mapping_id=mapping_id,
+            category=category,
+            summary=summary[:255],
+            previous_value=previous_value,
+            new_value=new_value,
+            reason=(reason or "").strip() or None,
+            effective_at=utc_now(),
+            is_manual=is_manual,
+            created_by=user_id,
+        )
+    )
+
+
 @router.get("/", response_model=DealershipCampaignMappingList)
 async def list_my_campaign_mappings(
+    include_inactive: bool = Query(True, description="Include inactive campaigns"),
+    date_from: Optional[date] = Query(None, description="Metrics start date (YYYY-MM-DD)"),
+    date_to: Optional[date] = Query(None, description="Metrics end date (YYYY-MM-DD)"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_campaign_mapping_editor()),
+    current_user: User = Depends(get_campaign_viewer()),
 ) -> Any:
     """
-    List campaign mappings for the current user's organization.
-    
-    - Super Admin: sees all mappings across all dealerships
-    - Manager / BDC: sees mappings for their org (Carvamonos)
+    List campaigns with live funnel and spend analytics.
+    - Super Admin: all campaigns across all sync sources
+    - Store / BDC: read-only list for their organization (Carvamonos)
     """
+    load_opts = (
+        selectinload(CampaignMapping.sync_source).selectinload(LeadSyncSource.default_dealership),
+        selectinload(CampaignMapping.dealership),
+        selectinload(CampaignMapping.whatsapp_template),
+        selectinload(CampaignMapping.versions),
+    )
+
     if current_user.role == UserRole.SUPER_ADMIN:
-        # Super admin sees all mappings
+        conditions = [LeadSyncSource.is_active == True]
+        if not include_inactive:
+            conditions.append(CampaignMapping.is_active == True)
+
         query = (
             select(CampaignMapping)
             .join(LeadSyncSource, CampaignMapping.sync_source_id == LeadSyncSource.id)
-            .where(
-                CampaignMapping.is_active == True,
-                LeadSyncSource.is_active == True,
-            )
-            .options(
-                selectinload(CampaignMapping.sync_source),
-                selectinload(CampaignMapping.dealership),
-                selectinload(CampaignMapping.whatsapp_template),
-                selectinload(CampaignMapping.versions),
-            )
-            .order_by(CampaignMapping.sync_source_id, CampaignMapping.priority)
+            .where(*conditions)
+            .options(*load_opts)
+            .order_by(CampaignMapping.is_active.desc(), CampaignMapping.created_at.desc())
         )
-        
-        result = await db.execute(query)
-        mappings = result.scalars().all()
-        
-        # Get actual lead counts dynamically
+        mappings = list((await db.execute(query)).scalars().all())
         mapping_ids = {m.id for m in mappings}
-        lead_counts = await get_lead_counts_by_mapping(db, mapping_ids)
-        
-        items = [_build_mapping_response(m, lead_counts.get(m.id, 0)) for m in mappings]
-        
+        metrics_map = await get_campaigns_metrics_map(db, mapping_ids, date_from, date_to)
+        items = [_build_mapping_response(m, metrics_map.get(m.id)) for m in mappings]
+
         return DealershipCampaignMappingList(
             dealership_id=UUID("00000000-0000-0000-0000-000000000000"),
             dealership_name="All Dealerships",
             items=items,
             total=len(items),
         )
-    
+
     org_id = await resolve_user_dealership_id(db, current_user)
     if not org_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User is not assigned to a dealership",
         )
-    
-    # Get dealership info
-    dealership_result = await db.execute(
-        select(Dealership).where(Dealership.id == org_id)
-    )
-    dealership = dealership_result.scalar_one_or_none()
+
+    dealership = (
+        await db.execute(select(Dealership).where(Dealership.id == org_id))
+    ).scalar_one_or_none()
     if not dealership:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Dealership not found"
+            detail="Dealership not found",
         )
-    
-    # Get mappings where:
-    # 1. campaign_mapping.dealership_id matches user's dealership, OR
-    # 2. sync_source.default_dealership_id matches and mapping has no dealership override
-    query = select(CampaignMapping).join(
-        LeadSyncSource, CampaignMapping.sync_source_id == LeadSyncSource.id
-    ).where(
-        CampaignMapping.is_active == True,
+
+    conditions = [
         LeadSyncSource.is_active == True,
         or_(
             CampaignMapping.dealership_id == org_id,
-            # Mapping inherits from sync source
-            (CampaignMapping.dealership_id.is_(None)) & 
-            (LeadSyncSource.default_dealership_id == org_id)
-        )
-    ).options(
-        selectinload(CampaignMapping.sync_source),
-        selectinload(CampaignMapping.whatsapp_template),
-        selectinload(CampaignMapping.versions),
-    ).order_by(CampaignMapping.sync_source_id, CampaignMapping.priority)
-    
-    result = await db.execute(query)
-    mappings = result.scalars().all()
-    
-    # Get actual lead counts dynamically
+            (CampaignMapping.dealership_id.is_(None))
+            & (LeadSyncSource.default_dealership_id == org_id),
+        ),
+    ]
+    if not include_inactive:
+        conditions.append(CampaignMapping.is_active == True)
+
+    query = (
+        select(CampaignMapping)
+        .join(LeadSyncSource, CampaignMapping.sync_source_id == LeadSyncSource.id)
+        .where(*conditions)
+        .options(*load_opts)
+        .order_by(CampaignMapping.is_active.desc(), CampaignMapping.created_at.desc())
+    )
+    mappings = list((await db.execute(query)).scalars().all())
     mapping_ids = {m.id for m in mappings}
-    lead_counts = await get_lead_counts_by_mapping(db, mapping_ids)
-    
-    items = [_build_mapping_response(m, lead_counts.get(m.id, 0)) for m in mappings]
-    
+    metrics_map = await get_campaigns_metrics_map(db, mapping_ids, date_from, date_to)
+    items = [_build_mapping_response(m, metrics_map.get(m.id)) for m in mappings]
+
     return DealershipCampaignMappingList(
         dealership_id=dealership.id,
         dealership_name=dealership.name,
         items=items,
         total=len(items),
+    )
+
+
+@router.get("/{mapping_id}", response_model=CampaignMappingForDealership)
+async def get_campaign_mapping(
+    mapping_id: UUID,
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_viewer()),
+) -> Any:
+    """Get a single campaign with live metrics and optional advanced settings."""
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    metrics_map = await get_campaigns_metrics_map(db, {mapping.id}, date_from, date_to)
+    return _build_mapping_response(mapping, metrics_map.get(mapping.id))
+
+
+@router.get("/{mapping_id}/analytics", response_model=CampaignDetailAnalyticsResponse)
+async def get_campaign_analytics(
+    mapping_id: UUID,
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    stage_filter: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_viewer()),
+) -> Any:
+    """Detailed campaign funnel, daily trend, stage breakdown, and attributed leads."""
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    data = await get_campaign_detail_analytics(
+        db,
+        mapping_id=mapping.id,
+        date_from=date_from,
+        date_to=date_to,
+        stage_filter=stage_filter,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+    return CampaignDetailAnalyticsResponse(
+        summary=CampaignMetricsBrief(**data["summary"]),
+        daily_trend=data["daily_trend"],
+        stage_breakdown=data["stage_breakdown"],
+        leads=data["leads"],
+        leads_total=data["leads_total"],
     )
 
 
@@ -269,60 +391,202 @@ async def update_campaign_display_name(
     *,
     db: AsyncSession = Depends(get_db),
     update_in: CampaignMappingDisplayNameUpdate,
-    current_user: User = Depends(get_campaign_mapping_editor()),
+    current_user: User = Depends(deps.require_super_admin),
 ) -> Any:
-    """
-    Update display name and targeting message for a campaign mapping.
-    
-    - Super Admin: can update any mapping
-    - Manager / BDC: can update mappings for their organization
-    """
-    # Get the mapping with its sync source and whatsapp template
-    query = select(CampaignMapping).where(
-        CampaignMapping.id == mapping_id
-    ).options(
-        selectinload(CampaignMapping.sync_source),
-        selectinload(CampaignMapping.whatsapp_template),
-        selectinload(CampaignMapping.versions),
-    )
-    
-    result = await db.execute(query)
-    mapping = result.scalar_one_or_none()
-    
-    if not mapping:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Campaign mapping not found"
-        )
-    
-    await _assert_can_edit_mapping(db, current_user, mapping)
-    
+    """Update display name, targeting message, and language (Super Admin only)."""
+    mapping = await _load_mapping(db, mapping_id)
+
     old_display_name = mapping.display_name
     old_targeting = mapping.targeting_message
+    old_language = mapping.language
+
     mapping.display_name = update_in.display_name
-    # Apply targeting_message when sent (including empty string to clear)
     if "targeting_message" in update_in.model_fields_set:
         mapping.targeting_message = (update_in.targeting_message or "").strip() or None
     if "language" in update_in.model_fields_set and update_in.language:
         mapping.language = update_in.language
+    mapping.is_auto_mapped = False
     mapping.updated_by = current_user.id
-    # New version is for leads that arrive after this save. Past leads keep theirs.
+
+    if old_display_name != mapping.display_name:
+        _add_change_log(
+            db,
+            mapping.id,
+            current_user.id,
+            category="display_name",
+            summary=f"Display name changed to '{mapping.display_name}'",
+            previous_value=old_display_name,
+            new_value=mapping.display_name,
+        )
+    if old_targeting != mapping.targeting_message:
+        _add_change_log(
+            db,
+            mapping.id,
+            current_user.id,
+            category="audience",
+            summary="Targeting / audience notes updated",
+            previous_value=old_targeting,
+            new_value=mapping.targeting_message,
+        )
+    if old_language != mapping.language:
+        _add_change_log(
+            db,
+            mapping.id,
+            current_user.id,
+            category="language",
+            summary=f"Lead language changed from {old_language.upper()} to {mapping.language.upper()}",
+            previous_value=old_language,
+            new_value=mapping.language,
+        )
+
     await ensure_current_version(db, mapping, current_user.id)
-    
     await db.commit()
-    await db.refresh(mapping)
-    await db.refresh(mapping, attribute_names=["versions"])
-    
-    logger.info(
-        f"Campaign mapping updated: display '{old_display_name}' -> '{mapping.display_name}', "
-        f"targeting '{old_targeting}' -> '{mapping.targeting_message}' "
-        f"by {current_user.email} (role: {current_user.role})"
-    )
-    
-    # Get actual lead count dynamically
-    lead_counts = await get_lead_counts_by_mapping(db, {mapping.id})
-    
-    return _build_mapping_response(mapping, lead_counts.get(mapping.id, 0))
+    mapping = await _load_mapping(db, mapping_id)
+    metrics_map = await get_campaigns_metrics_map(db, {mapping.id})
+    return _build_mapping_response(mapping, metrics_map.get(mapping.id))
+
+
+@router.patch("/{mapping_id}/status", response_model=CampaignMappingForDealership)
+async def update_campaign_status(
+    mapping_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    status_in: CampaignStatusUpdate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    """Toggle campaign Active / Inactive (Super Admin only)."""
+    mapping = await _load_mapping(db, mapping_id)
+    old_active = mapping.is_active
+    mapping.is_active = status_in.is_active
+    mapping.is_auto_mapped = False
+    mapping.updated_by = current_user.id
+
+    if old_active != mapping.is_active:
+        _add_change_log(
+            db,
+            mapping.id,
+            current_user.id,
+            category="status",
+            summary=f"Campaign marked {'Active' if mapping.is_active else 'Inactive'}",
+            previous_value="Active" if old_active else "Inactive",
+            new_value="Active" if mapping.is_active else "Inactive",
+            reason=status_in.reason,
+        )
+
+    await db.commit()
+    mapping = await _load_mapping(db, mapping_id)
+    metrics_map = await get_campaigns_metrics_map(db, {mapping.id})
+    return _build_mapping_response(mapping, metrics_map.get(mapping.id))
+
+
+@router.patch("/{mapping_id}/advanced", response_model=CampaignMappingForDealership)
+async def update_campaign_advanced_settings(
+    mapping_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    update_in: CampaignAdvancedSettingsUpdate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    """Update optional advanced campaign settings (Super Admin only)."""
+    mapping = await _load_mapping(db, mapping_id)
+    fields = update_in.model_fields_set
+    reason = update_in.change_reason
+
+    def _log_if_changed(cat: str, label: str, old_val: Any, new_val: Any) -> None:
+        if old_val != new_val:
+            _add_change_log(
+                db,
+                mapping.id,
+                current_user.id,
+                category=cat,
+                summary=f"{label} updated",
+                previous_value=str(old_val) if old_val is not None else None,
+                new_value=str(new_val) if new_val is not None else None,
+                reason=reason,
+            )
+
+    version_changed = False
+    if "display_name" in fields and update_in.display_name:
+        _log_if_changed("display_name", "Display name", mapping.display_name, update_in.display_name)
+        mapping.display_name = update_in.display_name.strip()
+        version_changed = True
+    if "targeting_message" in fields:
+        new_t = (update_in.targeting_message or "").strip() or None
+        _log_if_changed("audience", "Targeting notes", mapping.targeting_message, new_t)
+        mapping.targeting_message = new_t
+        version_changed = True
+    if "language" in fields and update_in.language:
+        _log_if_changed("language", "Language", mapping.language, update_in.language)
+        mapping.language = update_in.language
+    if "dealership_id" in fields:
+        mapping.dealership_id = update_in.dealership_id
+    if "is_active" in fields and update_in.is_active is not None:
+        if mapping.is_active != update_in.is_active:
+            _add_change_log(
+                db,
+                mapping.id,
+                current_user.id,
+                category="status",
+                summary=f"Campaign marked {'Active' if update_in.is_active else 'Inactive'}",
+                previous_value="Active" if mapping.is_active else "Inactive",
+                new_value="Active" if update_in.is_active else "Inactive",
+                reason=reason,
+            )
+            mapping.is_active = update_in.is_active
+    if "started_at" in fields:
+        _log_if_changed("schedule", "Start date", mapping.started_at, update_in.started_at)
+        mapping.started_at = update_in.started_at
+    if "ended_at" in fields:
+        _log_if_changed("schedule", "End date", mapping.ended_at, update_in.ended_at)
+        mapping.ended_at = update_in.ended_at
+    if "objective" in fields:
+        mapping.objective = (update_in.objective or "").strip() or None
+    if "owner_name" in fields:
+        mapping.owner_name = (update_in.owner_name or "").strip() or None
+    if "currency" in fields and update_in.currency:
+        mapping.currency = update_in.currency.strip().upper()
+    if "budget_type" in fields:
+        _log_if_changed("budget", "Budget type", mapping.budget_type, update_in.budget_type)
+        mapping.budget_type = update_in.budget_type
+    if "budget_amount" in fields:
+        _log_if_changed("budget", "Budget amount", mapping.budget_amount, update_in.budget_amount)
+        mapping.budget_amount = update_in.budget_amount
+    if "planned_total_budget" in fields:
+        _log_if_changed("budget", "Planned total budget", mapping.planned_total_budget, update_in.planned_total_budget)
+        mapping.planned_total_budget = update_in.planned_total_budget
+    if "target_locations" in fields:
+        new_loc = (update_in.target_locations or "").strip() or None
+        _log_if_changed("audience", "Target locations", mapping.target_locations, new_loc)
+        mapping.target_locations = new_loc
+    if "offer_details" in fields:
+        new_offer = (update_in.offer_details or "").strip() or None
+        _log_if_changed("ad_copy", "Offer details", mapping.offer_details, new_offer)
+        mapping.offer_details = new_offer
+    if "landing_page_url" in fields:
+        mapping.landing_page_url = (update_in.landing_page_url or "").strip() or None
+    if "ad_primary_text" in fields:
+        new_copy = (update_in.ad_primary_text or "").strip() or None
+        _log_if_changed("ad_copy", "Ad primary text", mapping.ad_primary_text, new_copy)
+        mapping.ad_primary_text = new_copy
+    if "ad_headline" in fields:
+        new_hl = (update_in.ad_headline or "").strip() or None
+        _log_if_changed("ad_copy", "Ad headline", mapping.ad_headline, new_hl)
+        mapping.ad_headline = new_hl
+    if "form_details" in fields:
+        new_form = (update_in.form_details or "").strip() or None
+        _log_if_changed("ad_copy", "Form details", mapping.form_details, new_form)
+        mapping.form_details = new_form
+
+    mapping.is_auto_mapped = False
+    mapping.updated_by = current_user.id
+
+    if version_changed:
+        await ensure_current_version(db, mapping, current_user.id)
+
+    await db.commit()
+    mapping = await _load_mapping(db, mapping_id)
+    metrics_map = await get_campaigns_metrics_map(db, {mapping.id})
+    return _build_mapping_response(mapping, metrics_map.get(mapping.id))
 
 
 @router.post(
@@ -333,24 +597,10 @@ async def apply_campaign_version_to_past_leads(
     mapping_id: UUID,
     version_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_campaign_mapping_editor()),
+    current_user: User = Depends(deps.require_super_admin),
 ) -> Any:
-    """
-    Point every lead already matched to this campaign at a saved name and message.
-    Leads that arrive later still use the current name.
-    """
-    mapping = (
-        await db.execute(
-            select(CampaignMapping)
-            .where(CampaignMapping.id == mapping_id)
-            .options(selectinload(CampaignMapping.sync_source))
-        )
-    ).scalar_one_or_none()
-    if not mapping:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign mapping not found")
-
-    await _assert_can_edit_mapping(db, current_user, mapping)
-
+    """Point past leads of this campaign at a saved name/message version (Super Admin only)."""
+    mapping = await _load_mapping(db, mapping_id)
     version = (
         await db.execute(
             select(CampaignMappingVersion).where(
@@ -394,52 +644,11 @@ async def apply_campaign_version_to_past_leads(
     )
     await db.commit()
 
-    logger.info(
-        "Applied campaign version %s (%s) to %s past leads by %s",
-        version.id,
-        version.display_name,
-        lead_result.rowcount,
-        current_user.email,
-    )
     return ApplyCampaignVersionResponse(
         updated_leads=lead_result.rowcount or 0,
         display_name=version.display_name,
         targeting_message=version.targeting_message,
     )
-
-
-@router.get("/{mapping_id}", response_model=CampaignMappingForDealership)
-async def get_campaign_mapping(
-    mapping_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_campaign_mapping_editor()),
-) -> Any:
-    """
-    Get a specific campaign mapping.
-    """
-    query = select(CampaignMapping).where(
-        CampaignMapping.id == mapping_id
-    ).options(
-        selectinload(CampaignMapping.sync_source),
-        selectinload(CampaignMapping.whatsapp_template),
-        selectinload(CampaignMapping.versions),
-    )
-    
-    result = await db.execute(query)
-    mapping = result.scalar_one_or_none()
-    
-    if not mapping:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Campaign mapping not found"
-        )
-    
-    await _assert_can_edit_mapping(db, current_user, mapping)
-    
-    # Get actual lead count dynamically
-    lead_counts = await get_lead_counts_by_mapping(db, {mapping.id})
-    
-    return _build_mapping_response(mapping, lead_counts.get(mapping.id, 0))
 
 
 @router.patch("/{mapping_id}/whatsapp-template", response_model=CampaignMappingForDealership)
@@ -448,92 +657,388 @@ async def update_campaign_whatsapp_template(
     *,
     db: AsyncSession = Depends(get_db),
     update_in: CampaignWhatsAppTemplateUpdate,
-    current_user: User = Depends(get_campaign_mapping_editor()),
+    current_user: User = Depends(deps.require_super_admin),
 ) -> Any:
-    """
-    Update WhatsApp template assignment for a campaign mapping.
-    
-    - Super Admin: can update any mapping
-    - Dealership Owner/Admin: can only update mappings assigned to their dealership
-    
-    Set whatsapp_template_id to null to remove template assignment.
-    Set whatsapp_auto_send to true to auto-send template when new leads match this campaign.
-    """
-    # Get the mapping with its sync source
-    query = select(CampaignMapping).where(
-        CampaignMapping.id == mapping_id
-    ).options(
-        selectinload(CampaignMapping.sync_source),
-        selectinload(CampaignMapping.whatsapp_template),
-        selectinload(CampaignMapping.versions),
-    )
-    
-    result = await db.execute(query)
-    mapping = result.scalar_one_or_none()
-    
-    if not mapping:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Campaign mapping not found"
-        )
-    
-    await _assert_can_edit_mapping(db, current_user, mapping)
-    
-    # Validate template exists and is accessible if provided
+    """Update WhatsApp template assignment for a campaign (Super Admin only)."""
+    mapping = await _load_mapping(db, mapping_id)
+
     if update_in.whatsapp_template_id is not None:
-        template_result = await db.execute(
-            select(WhatsAppTemplate).where(WhatsAppTemplate.id == update_in.whatsapp_template_id)
-        )
-        template = template_result.scalar_one_or_none()
-        
+        template = (
+            await db.execute(
+                select(WhatsAppTemplate).where(WhatsAppTemplate.id == update_in.whatsapp_template_id)
+            )
+        ).scalar_one_or_none()
         if not template:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="WhatsApp template not found"
+                detail="WhatsApp template not found",
             )
-        
-        # Check template is accessible (global or same dealership)
-        if template.dealership_id is not None:
-            effective_dealership = mapping.dealership_id
-            if effective_dealership is None and mapping.sync_source:
-                effective_dealership = mapping.sync_source.default_dealership_id
-            
-            if template.dealership_id != effective_dealership:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Cannot use a template from another dealership"
-                )
-    
-    # Update fields
-    old_template_id = mapping.whatsapp_template_id
-    old_auto_send = mapping.whatsapp_auto_send
-    
+
+    old_tpl_id = mapping.whatsapp_template_id
+    old_auto = mapping.whatsapp_auto_send
     mapping.whatsapp_template_id = update_in.whatsapp_template_id
-    mapping.whatsapp_auto_send = update_in.whatsapp_auto_send
+    mapping.whatsapp_auto_send = update_in.whatsapp_auto_send if update_in.whatsapp_template_id else False
     mapping.updated_by = current_user.id
-    
+
+    if old_tpl_id != mapping.whatsapp_template_id or old_auto != mapping.whatsapp_auto_send:
+        _add_change_log(
+            db,
+            mapping.id,
+            current_user.id,
+            category="whatsapp",
+            summary="WhatsApp follow-up template settings updated",
+            previous_value=f"template={old_tpl_id}, auto_send={old_auto}",
+            new_value=f"template={mapping.whatsapp_template_id}, auto_send={mapping.whatsapp_auto_send}",
+        )
+
     await db.commit()
-    
-    # Reload with template relationship
-    await db.refresh(mapping)
-    query = select(CampaignMapping).where(
-        CampaignMapping.id == mapping_id
-    ).options(
-        selectinload(CampaignMapping.sync_source),
-        selectinload(CampaignMapping.whatsapp_template),
-        selectinload(CampaignMapping.versions),
+    mapping = await _load_mapping(db, mapping_id)
+    metrics_map = await get_campaigns_metrics_map(db, {mapping.id})
+    return _build_mapping_response(mapping, metrics_map.get(mapping.id))
+
+
+# --- Spend Entries (View: all allowed viewers, Write: Super Admin only) ---
+
+@router.get("/{mapping_id}/spend", response_model=List[CampaignSpendEntryResponse])
+async def list_campaign_spend(
+    mapping_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_viewer()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    rows = (
+        await db.execute(
+            select(CampaignSpendEntry)
+            .where(CampaignSpendEntry.campaign_mapping_id == mapping.id)
+            .options(selectinload(CampaignSpendEntry.creator))
+            .order_by(CampaignSpendEntry.spend_date.desc(), CampaignSpendEntry.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        CampaignSpendEntryResponse(
+            id=r.id,
+            campaign_mapping_id=r.campaign_mapping_id,
+            spend_date=r.spend_date,
+            amount=float(r.amount),
+            currency=r.currency,
+            impressions=r.impressions,
+            clicks=r.clicks,
+            notes=r.notes,
+            created_by_name=_user_display_name(r.creator),
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/{mapping_id}/spend", response_model=CampaignSpendEntryResponse, status_code=status.HTTP_201_CREATED)
+async def create_campaign_spend(
+    mapping_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    entry_in: CampaignSpendEntryCreate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    entry = CampaignSpendEntry(
+        campaign_mapping_id=mapping.id,
+        spend_date=entry_in.spend_date,
+        amount=entry_in.amount,
+        currency=(entry_in.currency or mapping.currency or "USD").upper(),
+        impressions=entry_in.impressions,
+        clicks=entry_in.clicks,
+        notes=(entry_in.notes or "").strip() or None,
+        created_by=current_user.id,
     )
-    result = await db.execute(query)
-    mapping = result.scalar_one()
-    
-    logger.info(
-        f"Campaign WhatsApp template updated: mapping={mapping_id} "
-        f"template={old_template_id}->{mapping.whatsapp_template_id} "
-        f"auto_send={old_auto_send}->{mapping.whatsapp_auto_send} "
-        f"by {current_user.email}"
+    db.add(entry)
+    _add_change_log(
+        db,
+        mapping.id,
+        current_user.id,
+        category="budget",
+        summary=f"Logged spend of {entry.currency} {entry.amount} for {entry.spend_date}",
+        new_value=f"{entry.currency} {entry.amount}",
+        reason=entry.notes,
     )
-    
-    # Get actual lead count dynamically
-    lead_counts = await get_lead_counts_by_mapping(db, {mapping.id})
-    
-    return _build_mapping_response(mapping, lead_counts.get(mapping.id, 0))
+    await db.commit()
+    await db.refresh(entry)
+    return CampaignSpendEntryResponse(
+        id=entry.id,
+        campaign_mapping_id=entry.campaign_mapping_id,
+        spend_date=entry.spend_date,
+        amount=float(entry.amount),
+        currency=entry.currency,
+        impressions=entry.impressions,
+        clicks=entry.clicks,
+        notes=entry.notes,
+        created_by_name=_user_display_name(current_user),
+        created_at=entry.created_at,
+    )
+
+
+@router.delete("/{mapping_id}/spend/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_campaign_spend(
+    mapping_id: UUID,
+    entry_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_super_admin),
+) -> None:
+    entry = (
+        await db.execute(
+            select(CampaignSpendEntry).where(
+                CampaignSpendEntry.id == entry_id,
+                CampaignSpendEntry.campaign_mapping_id == mapping_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Spend entry not found")
+    await db.delete(entry)
+    await db.commit()
+
+
+# --- Change Logs (View: all allowed viewers, Write: Super Admin only) ---
+
+@router.get("/{mapping_id}/change-logs", response_model=List[CampaignChangeLogResponse])
+async def list_campaign_change_logs(
+    mapping_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_viewer()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    rows = (
+        await db.execute(
+            select(CampaignChangeLog)
+            .where(CampaignChangeLog.campaign_mapping_id == mapping.id)
+            .options(selectinload(CampaignChangeLog.creator))
+            .order_by(CampaignChangeLog.effective_at.desc(), CampaignChangeLog.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        CampaignChangeLogResponse(
+            id=r.id,
+            campaign_mapping_id=r.campaign_mapping_id,
+            category=r.category,
+            summary=r.summary,
+            previous_value=r.previous_value,
+            new_value=r.new_value,
+            reason=r.reason,
+            effective_at=r.effective_at,
+            review_date=r.review_date,
+            actual_outcome=r.actual_outcome,
+            is_manual=r.is_manual,
+            created_by_name=_user_display_name(r.creator),
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/{mapping_id}/change-logs", response_model=CampaignChangeLogResponse, status_code=status.HTTP_201_CREATED)
+async def create_campaign_change_log(
+    mapping_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    log_in: CampaignChangeLogCreate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    row = CampaignChangeLog(
+        campaign_mapping_id=mapping.id,
+        category=log_in.category,
+        summary=log_in.summary.strip(),
+        previous_value=(log_in.previous_value or "").strip() or None,
+        new_value=(log_in.new_value or "").strip() or None,
+        reason=(log_in.reason or "").strip() or None,
+        effective_at=log_in.effective_at or utc_now(),
+        review_date=log_in.review_date,
+        is_manual=True,
+        created_by=current_user.id,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return CampaignChangeLogResponse(
+        id=row.id,
+        campaign_mapping_id=row.campaign_mapping_id,
+        category=row.category,
+        summary=row.summary,
+        previous_value=row.previous_value,
+        new_value=row.new_value,
+        reason=row.reason,
+        effective_at=row.effective_at,
+        review_date=row.review_date,
+        actual_outcome=row.actual_outcome,
+        is_manual=row.is_manual,
+        created_by_name=_user_display_name(current_user),
+        created_at=row.created_at,
+    )
+
+
+@router.patch("/{mapping_id}/change-logs/{log_id}", response_model=CampaignChangeLogResponse)
+async def update_campaign_change_log(
+    mapping_id: UUID,
+    log_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    log_in: CampaignChangeLogUpdate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    row = (
+        await db.execute(
+            select(CampaignChangeLog)
+            .where(
+                CampaignChangeLog.id == log_id,
+                CampaignChangeLog.campaign_mapping_id == mapping_id,
+            )
+            .options(selectinload(CampaignChangeLog.creator))
+        )
+    ).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Change log entry not found")
+    if "review_date" in log_in.model_fields_set:
+        row.review_date = log_in.review_date
+    if "actual_outcome" in log_in.model_fields_set:
+        row.actual_outcome = (log_in.actual_outcome or "").strip() or None
+    if "reason" in log_in.model_fields_set:
+        row.reason = (log_in.reason or "").strip() or None
+    await db.commit()
+    await db.refresh(row)
+    return CampaignChangeLogResponse(
+        id=row.id,
+        campaign_mapping_id=row.campaign_mapping_id,
+        category=row.category,
+        summary=row.summary,
+        previous_value=row.previous_value,
+        new_value=row.new_value,
+        reason=row.reason,
+        effective_at=row.effective_at,
+        review_date=row.review_date,
+        actual_outcome=row.actual_outcome,
+        is_manual=row.is_manual,
+        created_by_name=_user_display_name(row.creator),
+        created_at=row.created_at,
+    )
+
+
+# --- Notes (View: all allowed viewers, Write: Super Admin only) ---
+
+@router.get("/{mapping_id}/notes", response_model=List[CampaignNoteResponse])
+async def list_campaign_notes(
+    mapping_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_viewer()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    rows = (
+        await db.execute(
+            select(CampaignNote)
+            .where(CampaignNote.campaign_mapping_id == mapping.id)
+            .options(selectinload(CampaignNote.creator))
+            .order_by(CampaignNote.is_pinned.desc(), CampaignNote.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        CampaignNoteResponse(
+            id=r.id,
+            campaign_mapping_id=r.campaign_mapping_id,
+            content=r.content,
+            is_pinned=r.is_pinned,
+            created_by_name=_user_display_name(r.creator),
+            created_at=r.created_at,
+            updated_at=r.updated_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/{mapping_id}/notes", response_model=CampaignNoteResponse, status_code=status.HTTP_201_CREATED)
+async def create_campaign_note(
+    mapping_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    note_in: CampaignNoteCreate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    note = CampaignNote(
+        campaign_mapping_id=mapping.id,
+        content=note_in.content.strip(),
+        is_pinned=note_in.is_pinned,
+        created_by=current_user.id,
+    )
+    db.add(note)
+    await db.commit()
+    await db.refresh(note)
+    return CampaignNoteResponse(
+        id=note.id,
+        campaign_mapping_id=note.campaign_mapping_id,
+        content=note.content,
+        is_pinned=note.is_pinned,
+        created_by_name=_user_display_name(current_user),
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+    )
+
+
+@router.patch("/{mapping_id}/notes/{note_id}", response_model=CampaignNoteResponse)
+async def update_campaign_note(
+    mapping_id: UUID,
+    note_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    note_in: CampaignNoteUpdate,
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    note = (
+        await db.execute(
+            select(CampaignNote)
+            .where(
+                CampaignNote.id == note_id,
+                CampaignNote.campaign_mapping_id == mapping_id,
+            )
+            .options(selectinload(CampaignNote.creator))
+        )
+    ).scalar_one_or_none()
+    if not note:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
+    if "content" in note_in.model_fields_set and note_in.content is not None:
+        note.content = note_in.content.strip()
+    if "is_pinned" in note_in.model_fields_set and note_in.is_pinned is not None:
+        note.is_pinned = note_in.is_pinned
+    note.updated_at = utc_now()
+    await db.commit()
+    await db.refresh(note)
+    return CampaignNoteResponse(
+        id=note.id,
+        campaign_mapping_id=note.campaign_mapping_id,
+        content=note.content,
+        is_pinned=note.is_pinned,
+        created_by_name=_user_display_name(note.creator),
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+    )
+
+
+@router.delete("/{mapping_id}/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_campaign_note(
+    mapping_id: UUID,
+    note_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_super_admin),
+) -> None:
+    note = (
+        await db.execute(
+            select(CampaignNote).where(
+                CampaignNote.id == note_id,
+                CampaignNote.campaign_mapping_id == mapping_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not note:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
+    await db.delete(note)
+    await db.commit()

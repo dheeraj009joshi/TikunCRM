@@ -204,11 +204,29 @@ def _parse_created_time(created_time_str: str) -> Optional[datetime]:
         return None
 
 
+def _extract_campaign_name(row: Dict[str, str]) -> str:
+    """Extract and truncate the raw campaign name from a sheet row."""
+    raw = (
+        row.get("campaign_name", "")
+        or row.get("Campaign", "")
+        or row.get("campaign", "")
+        or row.get("Lead Type", "")
+        or row.get("lead_type", "")
+    ).strip()
+    return _truncate(raw, 255) or ""
+
+
 def find_matching_campaign(
     campaign_name: str,
-    mappings: List[CampaignMapping]
+    mappings: List[CampaignMapping],
+    include_inactive: bool = False,
 ) -> Optional[CampaignMapping]:
-    """Find the first matching campaign mapping for a given campaign name."""
+    """Find the first matching campaign mapping for a given campaign name.
+    Active mappings are always checked first (in priority order). When
+    include_inactive=True, inactive mappings are checked as a fallback so
+    late-arriving rows stay attached to their campaign instead of creating
+    duplicate mappings.
+    """
     if not campaign_name or not mappings:
         return None
     
@@ -219,8 +237,95 @@ def find_matching_campaign(
             continue
         if mapping.matches(campaign_name):
             return mapping
+
+    if include_inactive:
+        for mapping in sorted_mappings:
+            if mapping.is_active:
+                continue
+            if mapping.matches(campaign_name):
+                return mapping
     
     return None
+
+
+async def auto_discover_campaign_mappings(
+    session: AsyncSession,
+    source: LeadSyncSource,
+    rows: List[Dict[str, str]],
+    existing_mappings: List[CampaignMapping],
+) -> tuple[List[CampaignMapping], int]:
+    """
+    Automatically create CampaignMapping records for any distinct campaign name
+    present in the sheet that does not already match an existing mapping.
+    Defaults: language='es' (Spanish), dealership=source.default_dealership_id
+    or Carvamonos, display_name=raw campaign name, is_active=True.
+    """
+    from app.core.access_scope import get_carvaminos_dealership_id
+
+    # Collect unique campaign names and their earliest created_time from the sheet
+    campaign_earliest: Dict[str, Optional[datetime]] = {}
+    for row in rows:
+        cname = _extract_campaign_name(row)
+        if not cname:
+            continue
+        created_dt = _parse_created_time(row.get("created_time", ""))
+        if cname not in campaign_earliest:
+            campaign_earliest[cname] = created_dt
+        elif created_dt is not None:
+            prev = campaign_earliest[cname]
+            if prev is None or created_dt < prev:
+                campaign_earliest[cname] = created_dt
+
+    if not campaign_earliest:
+        return existing_mappings, 0
+
+    default_dealership_id = source.default_dealership_id
+    if default_dealership_id is None:
+        default_dealership_id = await get_carvaminos_dealership_id(session)
+
+    existing_patterns_lower = {
+        (m.match_pattern or "").strip().lower() for m in existing_mappings
+    }
+    all_mappings = list(existing_mappings)
+    auto_created = 0
+
+    for cname, earliest_dt in campaign_earliest.items():
+        matched = find_matching_campaign(cname, all_mappings, include_inactive=True)
+        if matched is not None:
+            if matched.started_at is None and earliest_dt is not None:
+                matched.started_at = earliest_dt
+            continue
+
+        if cname.lower() in existing_patterns_lower:
+            continue
+
+        new_mapping = CampaignMapping(
+            sync_source_id=source.id,
+            match_pattern=cname,
+            match_type="exact",
+            display_name=cname,
+            language="es",
+            dealership_id=default_dealership_id,
+            priority=100,
+            is_active=True,
+            is_auto_mapped=True,
+            started_at=earliest_dt or utc_now(),
+        )
+        session.add(new_mapping)
+        await session.flush()
+        await ensure_current_version(session, new_mapping)
+        all_mappings.append(new_mapping)
+        existing_patterns_lower.add(cname.lower())
+        auto_created += 1
+
+    if auto_created:
+        logger.info(
+            "Auto-mapped %d new campaign(s) for sync source '%s'",
+            auto_created,
+            source.name,
+        )
+
+    return all_mappings, auto_created
 
 
 def parse_sheet_row(
@@ -294,7 +399,7 @@ def parse_sheet_row(
         target_dealership_id = None
         
         if campaign_mappings:
-            matched_mapping = find_matching_campaign(campaign_name, campaign_mappings)
+            matched_mapping = find_matching_campaign(campaign_name, campaign_mappings, include_inactive=True)
             if matched_mapping:
                 source_display = matched_mapping.display_name
                 target_dealership_id = matched_mapping.dealership_id
@@ -600,14 +705,18 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                 if not source:
                     return _empty_sync_result("Sync source not found")
                 
-                # Get campaign mappings for this source
+                # Get all campaign mappings for this source (active + inactive so late rows stay attached)
                 mappings_result = await session.execute(
                     select(CampaignMapping).where(
                         CampaignMapping.sync_source_id == source.id,
-                        CampaignMapping.is_active == True
                     ).order_by(CampaignMapping.priority)
                 )
                 campaign_mappings = list(mappings_result.scalars().all())
+
+                # Auto-map any new campaign names found in the sheet (defaults: Spanish, Carvamonos)
+                campaign_mappings, _auto_created_campaigns = await auto_discover_campaign_mappings(
+                    session, source, rows, campaign_mappings
+                )
                 
                 # Parse all rows
                 parsed_leads = []

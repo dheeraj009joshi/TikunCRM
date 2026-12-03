@@ -287,9 +287,15 @@ async def create_sync_source_with_mappings(
                 )
     
     try:
+        from app.core.access_scope import get_carvaminos_dealership_id
+
+        source_payload = source_data.model_dump()
+        if not source_payload.get("default_dealership_id"):
+            source_payload["default_dealership_id"] = await get_carvaminos_dealership_id(db)
+
         # Create sync source
         source = LeadSyncSource(
-            **source_data.model_dump(),
+            **source_payload,
             created_by=current_user.id,
         )
         db.add(source)
@@ -300,13 +306,14 @@ async def create_sync_source_with_mappings(
             mapping = CampaignMapping(
                 sync_source_id=source.id,
                 match_pattern=mapping_data.match_pattern,
-                match_type=mapping_data.match_type,
-                display_name=mapping_data.display_name,
+                match_type=mapping_data.match_type or "exact",
+                display_name=(mapping_data.display_name or mapping_data.match_pattern).strip(),
                 targeting_message=mapping_data.targeting_message,
-                language=mapping_data.language,
-                dealership_id=mapping_data.dealership_id,
+                language=mapping_data.language or "es",
+                dealership_id=mapping_data.dealership_id or source.default_dealership_id,
                 priority=mapping_data.priority,
                 is_active=mapping_data.is_active,
+                is_auto_mapped=True,
                 created_by=current_user.id,
             )
             db.add(mapping)
@@ -664,85 +671,11 @@ async def create_campaign_mapping(
     current_user: User = Depends(require_super_admin()),
 ) -> Any:
     """
-    Create a new campaign mapping for a sync source (Super Admin only).
+    Manual campaign creation is disabled: campaigns are auto-mapped from Google Sheets.
     """
-    # Verify source exists
-    source_result = await db.execute(
-        select(LeadSyncSource).where(LeadSyncSource.id == source_id)
-    )
-    source = source_result.scalar_one_or_none()
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Sync source not found"
-        )
-    
-    # Check for duplicate pattern
-    existing_result = await db.execute(
-        select(CampaignMapping).where(
-            CampaignMapping.sync_source_id == source_id,
-            CampaignMapping.match_pattern == mapping_in.match_pattern,
-        )
-    )
-    if existing_result.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A mapping with this pattern already exists for this source"
-        )
-    
-    # Validate dealership if provided
-    if mapping_in.dealership_id:
-        dealership_result = await db.execute(
-            select(Dealership).where(Dealership.id == mapping_in.dealership_id)
-        )
-        if not dealership_result.scalar_one_or_none():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Dealership not found"
-            )
-    
-    # Create mapping
-    mapping = CampaignMapping(
-        **mapping_in.model_dump(),
-        sync_source_id=source_id,
-        created_by=current_user.id,
-    )
-    
-    db.add(mapping)
-    await db.flush()
-    from app.services.campaign_version_service import ensure_current_version
-    await ensure_current_version(db, mapping, current_user.id)
-    await db.commit()
-    await db.refresh(mapping)
-    
-    # Load relationships for response
-    await db.refresh(mapping, ['dealership', 'creator', 'sync_source'])
-    
-    logger.info(f"Campaign mapping created: '{mapping.match_pattern}' -> '{mapping.display_name}' by {current_user.email}")
-    
-    # New mapping has 0 leads
-    from app.schemas.campaign_mapping import CampaignMappingResponse, DealershipBrief as CMDealershipBrief, UserBrief as CMUserBrief, SyncSourceBrief
-    
-    return CampaignMappingResponse(
-        id=mapping.id,
-        sync_source_id=mapping.sync_source_id,
-        match_pattern=mapping.match_pattern,
-        match_type=mapping.match_type,
-        display_name=mapping.display_name,
-        targeting_message=mapping.targeting_message,
-        language=(mapping.language if mapping.language in ("es", "en") else "es"),
-        dealership_id=mapping.dealership_id,
-        priority=mapping.priority,
-        is_active=mapping.is_active,
-        leads_matched=0,
-        created_by=mapping.created_by,
-        updated_by=mapping.updated_by,
-        created_at=mapping.created_at,
-        updated_at=mapping.updated_at,
-        dealership=CMDealershipBrief(id=mapping.dealership.id, name=mapping.dealership.name) if mapping.dealership else None,
-        creator=CMUserBrief(id=mapping.creator.id, email=mapping.creator.email, first_name=mapping.creator.first_name, last_name=mapping.creator.last_name) if mapping.creator else None,
-        updater=None,
-        sync_source=SyncSourceBrief(id=mapping.sync_source.id, name=mapping.sync_source.name, display_name=mapping.sync_source.display_name) if mapping.sync_source else None,
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Campaigns are automatically mapped from Google Sheets and cannot be added manually.",
     )
 
 
@@ -854,26 +787,13 @@ async def delete_campaign_mapping(
     current_user: User = Depends(require_super_admin()),
 ) -> None:
     """
-    Delete a campaign mapping (Super Admin only).
+    Manual campaign deletion is disabled: toggle the campaign Inactive instead
+    so historical attribution and analytics remain intact.
     """
-    query = select(CampaignMapping).where(
-        CampaignMapping.id == mapping_id,
-        CampaignMapping.sync_source_id == source_id,
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Campaigns cannot be deleted. Toggle the campaign to Inactive instead.",
     )
-    
-    result = await db.execute(query)
-    mapping = result.scalar_one_or_none()
-    
-    if not mapping:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Campaign mapping not found"
-        )
-    
-    logger.info(f"Deleting campaign mapping: '{mapping.match_pattern}' by {current_user.email}")
-    
-    await db.delete(mapping)
-    await db.commit()
 
 
 # ============================================================================
