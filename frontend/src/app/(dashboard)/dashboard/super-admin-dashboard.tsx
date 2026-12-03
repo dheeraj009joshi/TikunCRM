@@ -11,6 +11,8 @@ import {
     InboxIcon,
     CalendarClock,
     Timer,
+    Bell,
+    BellOff,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, MetricCard } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -21,12 +23,14 @@ import {
     LeadsBySource 
 } from "@/services/dashboard-service"
 import { AppointmentService, Appointment, getAppointmentStatusLabel } from "@/services/appointment-service"
+import { NotificationService, SystemNotificationStatus } from "@/services/notification-service"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { formatDateInTimezone } from "@/utils/timezone"
 import { DonutChart } from "@tremor/react"
 import { useStatsRefresh, useWebSocketEvent, useWebSocketResync } from "@/hooks/use-websocket"
 import { TimeTrackingService } from "@/services/time-tracking-service"
 import { formatMoney } from "@/lib/time-tracking"
+import { useToast } from "@/hooks/use-toast"
 
 export function SuperAdminDashboard() {
     const [stats, setStats] = React.useState<SuperAdminStats | null>(null)
@@ -35,7 +39,10 @@ export function SuperAdminDashboard() {
     const [isLoading, setIsLoading] = React.useState(true)
     const [bdcClockedIn, setBdcClockedIn] = React.useState<number | null>(null)
     const [bdcWeekPay, setBdcWeekPay] = React.useState<number | null>(null)
+    const [notifStatus, setNotifStatus] = React.useState<SystemNotificationStatus | null>(null)
+    const [togglingNotifs, setTogglingNotifs] = React.useState(false)
     const { timezone } = useBrowserTimezone()
+    const { toast } = useToast()
 
     const fetchStats = React.useCallback(async () => {
         try {
@@ -70,14 +77,16 @@ export function SuperAdminDashboard() {
     React.useEffect(() => {
         const fetchData = async () => {
             try {
-                const [statsData, sourceData, appointmentsData] = await Promise.all([
+                const [statsData, sourceData, appointmentsData, systemNotifData] = await Promise.all([
                     DashboardService.getSuperAdminStats(),
                     DashboardService.getLeadsBySource(),
-                    AppointmentService.list({ today_only: true, page_size: 10 }).catch(() => ({ items: [] }))
+                    AppointmentService.list({ today_only: true, page_size: 10 }).catch(() => ({ items: [] })),
+                    NotificationService.getSystemStatus().catch(() => null),
                 ])
                 setStats(statsData)
                 setLeadsBySource(sourceData)
                 setTodayAppointments(appointmentsData.items || [])
+                setNotifStatus(systemNotifData)
             } catch (error) {
                 console.error("Failed to fetch dashboard stats:", error)
             } finally {
@@ -87,6 +96,31 @@ export function SuperAdminDashboard() {
         fetchData()
         loadRoster()
     }, [loadRoster])
+
+    const handleToggleSystemNotifications = async () => {
+        if (!notifStatus || togglingNotifs) return
+        const nextPaused = !notifStatus.notifications_paused
+        setTogglingNotifs(true)
+        try {
+            const updated = await NotificationService.setSystemPaused(nextPaused)
+            setNotifStatus(updated)
+            toast({
+                title: nextPaused ? "All notifications stopped" : "Notifications reactivated",
+                description: nextPaused
+                    ? "The system will not send any in-app, push, email, or SMS notifications to any user until reactivated."
+                    : "System-wide notifications are now active again for all users.",
+            })
+        } catch (error) {
+            console.error("Failed to toggle system notifications:", error)
+            toast({
+                title: "Failed to update notification status",
+                description: "Please try again.",
+                variant: "destructive",
+            })
+        } finally {
+            setTogglingNotifs(false)
+        }
+    }
 
     useWebSocketEvent("time_clock:updated", loadRoster, [loadRoster])
     useWebSocketResync(React.useCallback(() => {
@@ -158,6 +192,83 @@ export function SuperAdminDashboard() {
                     </Link>
                 </div>
             </div>
+
+            {/* System-Wide Notifications Kill Switch */}
+            {notifStatus && (
+                <Card
+                    className={
+                        notifStatus.notifications_paused
+                            ? "border-amber-300 bg-amber-50/90 dark:border-amber-800 dark:bg-amber-950/40"
+                            : "border-border"
+                    }
+                >
+                    <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
+                        <div className="flex items-center gap-3">
+                            <div
+                                className={
+                                    notifStatus.notifications_paused
+                                        ? "rounded-full bg-amber-100 p-2.5 text-amber-700 dark:bg-amber-900/60 dark:text-amber-300"
+                                        : "rounded-full bg-emerald-100 p-2.5 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300"
+                                }
+                            >
+                                {notifStatus.notifications_paused ? (
+                                    <BellOff className="h-5 w-5" />
+                                ) : (
+                                    <Bell className="h-5 w-5" />
+                                )}
+                            </div>
+                            <div>
+                                <div className="flex items-center gap-2">
+                                    <p className="font-semibold">
+                                        {notifStatus.notifications_paused
+                                            ? "All System Notifications Stopped"
+                                            : "System Notifications Active"}
+                                    </p>
+                                    <Badge
+                                        variant={notifStatus.notifications_paused ? "destructive" : "converted"}
+                                        className="text-xs"
+                                    >
+                                        {notifStatus.notifications_paused ? "Stopped" : "Active"}
+                                    </Badge>
+                                </div>
+                                <p className="text-sm text-muted-foreground">
+                                    {notifStatus.notifications_paused
+                                        ? "No in-app, push, email, or SMS notifications are being sent to any user across the entire system."
+                                        : "In-app, push, email, and SMS notifications are enabled for all users."}
+                                    {notifStatus.updated_at && (
+                                        <>
+                                            {" · Updated "}
+                                            {formatDateInTimezone(notifStatus.updated_at, timezone, {
+                                                dateStyle: "medium",
+                                                timeStyle: "short",
+                                            })}
+                                            {notifStatus.updated_by_name ? ` by ${notifStatus.updated_by_name}` : ""}
+                                        </>
+                                    )}
+                                </p>
+                            </div>
+                        </div>
+                        <Button
+                            variant={notifStatus.notifications_paused ? "default" : "destructive"}
+                            onClick={handleToggleSystemNotifications}
+                            disabled={togglingNotifs}
+                            leftIcon={
+                                togglingNotifs ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : notifStatus.notifications_paused ? (
+                                    <Bell className="h-4 w-4" />
+                                ) : (
+                                    <BellOff className="h-4 w-4" />
+                                )
+                            }
+                        >
+                            {notifStatus.notifications_paused
+                                ? "Reactivate Notifications"
+                                : "Stop All Notifications"}
+                        </Button>
+                    </CardContent>
+                </Card>
+            )}
 
             {bdcClockedIn != null && (
                 <Link href="/time-tracking">

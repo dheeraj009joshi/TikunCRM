@@ -64,6 +64,11 @@ class PushService:
             logger.warning("FCM not configured - skipping push notification for user %s", user_id)
             return 0
 
+        from app.services.system_settings_service import is_notifications_paused
+        if await is_notifications_paused(db):
+            logger.debug("System notifications paused — skipping FCM push for user %s", user_id)
+            return 0
+
         # Own session. Committing the caller's session here expired every
         # other user still waiting in the same notification loop, so only
         # the first recipient was delivered.

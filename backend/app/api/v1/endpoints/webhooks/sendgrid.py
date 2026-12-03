@@ -214,6 +214,9 @@ async def create_notification(
 ):
     """Create an in-app notification for a user."""
     try:
+        from app.services.system_settings_service import is_notifications_paused
+        if await is_notifications_paused(db):
+            return
         notification = Notification(
             user_id=user_id,
             title=title,

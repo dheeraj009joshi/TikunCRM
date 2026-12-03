@@ -48,6 +48,13 @@ export interface NotificationStats {
     by_type: Record<string, number>;
 }
 
+export interface SystemNotificationStatus {
+    notifications_paused: boolean;
+    updated_at: string | null;
+    updated_by: string | null;
+    updated_by_name: string | null;
+}
+
 export interface NotificationListParams {
     page?: number;
     page_size?: number;
@@ -176,5 +183,23 @@ export const NotificationService = {
      */
     async deleteNotification(id: string): Promise<void> {
         await apiClient.delete(`/notifications/${id}`);
+    },
+
+    /**
+     * Super Admin: Get global system notification pause status
+     */
+    async getSystemStatus(): Promise<SystemNotificationStatus> {
+        const response = await apiClient.get<SystemNotificationStatus>("/notifications/system-status");
+        return response.data;
+    },
+
+    /**
+     * Super Admin: Pause or reactivate all system notifications for all users
+     */
+    async setSystemPaused(notificationsPaused: boolean): Promise<SystemNotificationStatus> {
+        const response = await apiClient.put<SystemNotificationStatus>("/notifications/system-status", {
+            notifications_paused: notificationsPaused,
+        });
+        return response.data;
     },
 };

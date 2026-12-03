@@ -5,10 +5,12 @@ from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import and_, select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
+from app.core.permissions import Permission
 from app.core.timezone import utc_now
 from app.db.database import get_db
 from app.models.user import User
@@ -129,6 +131,44 @@ async def get_notification_stats(
         total=total,
         unread=unread,
         by_type=by_type
+    )
+
+
+class SystemNotificationsStatusResponse(BaseModel):
+    notifications_paused: bool
+    updated_at: Optional[datetime] = None
+    updated_by: Optional[str] = None
+    updated_by_name: Optional[str] = None
+
+
+class SystemNotificationsStatusUpdate(BaseModel):
+    notifications_paused: bool
+
+
+@router.get("/system-status", response_model=SystemNotificationsStatusResponse)
+async def get_system_notifications_status(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_permission(Permission.MANAGE_SYSTEM)),
+) -> Any:
+    """Super Admin: Get whether global system notifications are currently paused."""
+    from app.services.system_settings_service import get_notifications_system_status
+
+    return await get_notifications_system_status(db)
+
+
+@router.put("/system-status", response_model=SystemNotificationsStatusResponse)
+async def update_system_notifications_status(
+    body: SystemNotificationsStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_permission(Permission.MANAGE_SYSTEM)),
+) -> Any:
+    """Super Admin: Pause or reactivate all notifications system-wide for all users."""
+    from app.services.system_settings_service import set_notifications_paused
+
+    return await set_notifications_paused(
+        db=db,
+        paused=body.notifications_paused,
+        updated_by=current_user.id,
     )
 
 

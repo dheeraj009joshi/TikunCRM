@@ -73,6 +73,7 @@ from app.models.partner_bdc_agent import PartnerBdcAgent
 from app.models.partner_portal_user import PartnerPortalUser
 from app.models.time_entry import TimeEntry
 from app.models.bdc_attention import BdcAttentionSnapshot
+from app.models.system_setting import SystemSetting
 
 __all__ = [
     "Customer",

@@ -171,6 +171,10 @@ async def email_already_exists(db: AsyncSession, message_id: str, user_id) -> bo
 
 async def create_notification(db: AsyncSession, user_id, lead_id, subject: str, from_email: str, email_id=None):
     """Create in-app notification for new email"""
+    from app.services.system_settings_service import is_notifications_paused
+    if await is_notifications_paused(db):
+        return None
+
     from app.models.notification import NotificationType
     
     notification = Notification(

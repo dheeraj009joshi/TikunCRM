@@ -44,7 +44,7 @@ class NotificationService:
         send_email: bool = True,  # Send email for all notifications by default
         send_sms: bool = False,
         push_tag: Optional[str] = None,
-    ) -> Notification:
+    ) -> Optional[Notification]:
         """
         Create a new notification for a user.
         Supports multi-channel delivery: push, email, and SMS.
@@ -63,8 +63,19 @@ class NotificationService:
             send_sms: Whether to send an SMS notification (default False)
             
         Returns:
-            The created notification
+            The created notification, or None when system-wide notifications are paused.
         """
+        from app.services.system_settings_service import is_notifications_paused
+
+        if await is_notifications_paused(self.db):
+            logger.debug(
+                "System notifications paused — suppressing %s notification for user %s (%s)",
+                notification_type.value,
+                user_id,
+                title,
+            )
+            return None
+
         notification = Notification(
             user_id=user_id,
             type=notification_type,
@@ -564,7 +575,8 @@ class NotificationService:
                     send_sms=send_sms,
                 )
                 await self.db.commit()
-                notifications.append(notification)
+                if notification is not None:
+                    notifications.append(notification)
             except Exception as e:
                 await self.db.rollback()
                 logger.error("Failed to notify user %s about new lead %s: %s", user_id, lead_id, e)
@@ -637,7 +649,8 @@ class NotificationService:
                     send_sms=False,
                 )
                 await self.db.commit()
-                notifications.append(notification)
+                if notification is not None:
+                    notifications.append(notification)
             except Exception as e:
                 await self.db.rollback()
                 logger.error(
@@ -700,7 +713,8 @@ class NotificationService:
                     send_sms=False,
                 )
                 await self.db.commit()
-                notifications.append(notification)
+                if notification is not None:
+                    notifications.append(notification)
             except Exception as e:
                 await self.db.rollback()
                 logger.error(
@@ -771,7 +785,8 @@ class NotificationService:
                     send_sms=send_sms,
                 )
                 await self.db.commit()
-                notifications.append(notification)
+                if notification is not None:
+                    notifications.append(notification)
             except Exception as e:
                 await self.db.rollback()
                 logger.warning(
@@ -986,7 +1001,8 @@ class NotificationService:
                     push_tag=push_tag,
                 )
                 await self.db.commit()
-                notifications.append(notification)
+                if notification is not None:
+                    notifications.append(notification)
             except Exception as e:
                 await self.db.rollback()
                 logger.error(f"Failed to notify user {user_id} about multi-campaign lead: {e}")
