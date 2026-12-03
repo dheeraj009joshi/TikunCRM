@@ -377,12 +377,14 @@ def _resolve_campaign_name(
     version_names: Dict[UUID, str],
     mapping_names: Dict[UUID, str],
 ) -> str:
-    if lead.campaign_version_id and lead.campaign_version_id in version_names:
-        name = version_names[lead.campaign_version_id].strip()
-        if name:
-            return name
+    # Always prefer the campaign's current display_name so renames reflect immediately
+    # in Leads Analysis and don't split one campaign into multiple rows.
     if lead.campaign_mapping_id and lead.campaign_mapping_id in mapping_names:
         name = mapping_names[lead.campaign_mapping_id].strip()
+        if name:
+            return name
+    if lead.campaign_version_id and lead.campaign_version_id in version_names:
+        name = version_names[lead.campaign_version_id].strip()
         if name:
             return name
     raw = (lead.source_campaign_raw or "").strip()

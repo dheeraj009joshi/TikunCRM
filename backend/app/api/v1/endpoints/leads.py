@@ -2188,12 +2188,16 @@ async def get_lead(
         )
         campaigns = _dedupe_lead_campaign_rows(list(campaigns_result.scalars().all()))
         def _campaign_copy(campaign: LeadCampaign) -> dict:
-            if campaign.campaign_version is not None:
+            if campaign.campaign_mapping is not None:
+                display_name = campaign.campaign_mapping.display_name
+                targeting_message = (
+                    campaign.campaign_version.targeting_message
+                    if campaign.campaign_version is not None
+                    else campaign.campaign_mapping.targeting_message
+                )
+            elif campaign.campaign_version is not None:
                 display_name = campaign.campaign_version.display_name
                 targeting_message = campaign.campaign_version.targeting_message
-            elif campaign.campaign_mapping is not None:
-                display_name = campaign.campaign_mapping.display_name
-                targeting_message = campaign.campaign_mapping.targeting_message
             else:
                 display_name = None
                 targeting_message = None
