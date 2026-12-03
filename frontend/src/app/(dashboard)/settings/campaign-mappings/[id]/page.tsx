@@ -4,41 +4,53 @@ import * as React from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import {
-    ArrowLeft,
-    Loader2,
     AlertCircle,
-    Save,
-    Eye,
-    Users,
-    TrendingUp,
-    CalendarCheck,
-    CheckCircle2,
-    BarChart3,
+    ArrowRight,
+    Calendar,
+    ChevronDown,
+    ChevronUp,
+    Clock,
     DollarSign,
-    Plus,
-    Trash2,
+    ExternalLink,
+    Info,
+    Layers,
+    Loader2,
+    MessageSquare,
     Pin,
     PinOff,
-    History,
-    StickyNote,
-    Settings2,
+    Plus,
     Search,
+    SlidersHorizontal,
     Star,
-    ExternalLink,
-    Calendar,
-    Globe,
-    Target,
-    FileText,
+    Trash2,
+    User as UserIcon,
 } from "lucide-react"
-import { format, subDays, startOfMonth, formatDistanceToNow } from "date-fns"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { format, formatDistanceToNow, parseISO, startOfMonth, subDays } from "date-fns"
+import {
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    LabelList,
+    ReferenceLine,
+    ResponsiveContainer,
+    Tooltip as RechartsTooltip,
+    XAxis,
+    YAxis,
+} from "recharts"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
-import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+    Dialog,
+    DialogContent,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog"
 import {
     Select,
     SelectContent,
@@ -56,8 +68,10 @@ import {
 } from "@/components/ui/table"
 import { useRole } from "@/hooks/use-role"
 import { useToast } from "@/hooks/use-toast"
+import apiClient from "@/lib/api-client"
+import { cn } from "@/lib/utils"
 import {
-    BudgetType,
+    CampaignChangeComparison,
     CampaignChangeLogItem,
     CampaignDetailAnalytics,
     CampaignLanguage,
@@ -78,36 +92,66 @@ import {
     updateCampaignAdvancedSettings,
     updateCampaignChangeLog,
     updateCampaignNote,
-    updateCampaignStatus,
 } from "@/services/sync-source-service"
 
-type DateRangeKey = "all" | "7d" | "30d" | "this_month" | "90d"
+type DateRangeKey = "7d" | "30d" | "this_month" | "90d" | "all"
+type TabKey = "overview" | "leads" | "analysis" | "changes" | "notes" | "settings"
+
+interface DealershipOption {
+    id: string
+    name: string
+}
 
 function getDateParams(range: DateRangeKey): { date_from?: string; date_to?: string } {
     const now = new Date()
     if (range === "all") return {}
     if (range === "7d") {
-        return { date_from: format(subDays(now, 7), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
+        return { date_from: format(subDays(now, 6), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
     }
     if (range === "30d") {
-        return { date_from: format(subDays(now, 30), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
+        return { date_from: format(subDays(now, 29), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
     }
     if (range === "this_month") {
         return { date_from: format(startOfMonth(now), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
     }
-    return { date_from: format(subDays(now, 90), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
+    return { date_from: format(subDays(now, 89), "yyyy-MM-dd"), date_to: format(now, "yyyy-MM-dd") }
+}
+
+function getDateRangeLabel(range: DateRangeKey): string {
+    const now = new Date()
+    if (range === "all") return "All time"
+    if (range === "7d") {
+        const s = subDays(now, 6)
+        return s.getMonth() === now.getMonth()
+            ? `${format(s, "MMM d")} – ${format(now, "d")}`
+            : `${format(s, "MMM d")} – ${format(now, "MMM d")}`
+    }
+    if (range === "30d") return "Last 30 days"
+    if (range === "this_month") return `This month (${format(now, "MMM")})`
+    return "Last 90 days"
 }
 
 function fmtMoney(val?: number | null, currency: string = "USD"): string {
     if (val === null || val === undefined || Number.isNaN(val)) return "—"
     try {
+        const isWhole = Math.abs(val - Math.round(val)) < 0.005
         return new Intl.NumberFormat("en-US", {
             style: "currency",
             currency,
-            maximumFractionDigits: val >= 100 ? 0 : 2,
+            minimumFractionDigits: isWhole ? 0 : 2,
+            maximumFractionDigits: isWhole ? 0 : 2,
         }).format(val)
     } catch {
         return `$${val.toFixed(2)}`
+    }
+}
+
+function fmtShortDate(iso?: string | null): string {
+    if (!iso) return ""
+    try {
+        return format(parseISO(iso), "MMM d")
+    } catch {
+        return iso.slice(0, 10)
     }
 }
 
@@ -116,13 +160,28 @@ function toDateInputValue(iso?: string | null): string {
     return iso.slice(0, 10)
 }
 
+function ChangeCategoryIcon({ category }: { category: string }) {
+    switch (category) {
+        case "budget":
+            return <Calendar className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+        case "audience":
+        case "ad_copy":
+        case "language":
+            return <MessageSquare className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+        case "status":
+            return <SlidersHorizontal className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+        default:
+            return <Calendar className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+    }
+}
+
 export default function CampaignDetailPage() {
     const params = useParams<{ id: string }>()
     const campaignId = params?.id
 
     const { isSuperAdmin, isDealershipAdmin, isDealershipOwner, isBdc } = useRole()
     const canView = isSuperAdmin || isDealershipAdmin || isDealershipOwner || isBdc
-    const canEdit = isSuperAdmin
+    const canEdit = isSuperAdmin || isBdc
     const { toast } = useToast()
 
     const [campaign, setCampaign] = React.useState<DealershipCampaignMappingResponse | null>(null)
@@ -130,15 +189,35 @@ export default function CampaignDetailPage() {
     const [spendEntries, setSpendEntries] = React.useState<CampaignSpendEntry[]>([])
     const [changeLogs, setChangeLogs] = React.useState<CampaignChangeLogItem[]>([])
     const [notes, setNotes] = React.useState<CampaignNoteItem[]>([])
+    const [dealerships, setDealerships] = React.useState<DealershipOption[]>([])
 
     const [isLoading, setIsLoading] = React.useState(true)
-    const [activeTab, setActiveTab] = React.useState("overview")
-    const [dateRange, setDateRange] = React.useState<DateRangeKey>("all")
+    const [activeTab, setActiveTab] = React.useState<TabKey>("overview")
+    const [dateRange, setDateRange] = React.useState<DateRangeKey>("30d")
     const [leadStageFilter, setLeadStageFilter] = React.useState("all")
     const [leadSearch, setLeadSearch] = React.useState("")
-    const [togglingStatus, setTogglingStatus] = React.useState(false)
 
-    // Spend form (Super Admin)
+    // Journal UI state
+    const [expandedLogIds, setExpandedLogIds] = React.useState<Record<string, boolean>>({})
+    const [previewWordingLogId, setPreviewWordingLogId] = React.useState<string | null>(null)
+    const [selectedComparisonId, setSelectedComparisonId] = React.useState<string>("")
+
+    // + Log change modal state
+    const [logModalOpen, setLogModalOpen] = React.useState(false)
+    const [changeCategory, setChangeCategory] = React.useState<ChangeCategory>("budget")
+    const [changeSummary, setChangeSummary] = React.useState("")
+    const [changePrev, setChangePrev] = React.useState("")
+    const [changeNew, setChangeNew] = React.useState("")
+    const [changeReason, setChangeReason] = React.useState("")
+    const [changeEffectiveDate, setChangeEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
+    const [changeReviewDate, setChangeReviewDate] = React.useState("")
+    const [savingChange, setSavingChange] = React.useState(false)
+
+    // Outcome inline editor on Changes tab
+    const [editingOutcomeId, setEditingOutcomeId] = React.useState<string | null>(null)
+    const [outcomeDraft, setOutcomeDraft] = React.useState("")
+
+    // Spend form
     const [spendDate, setSpendDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
     const [spendAmount, setSpendAmount] = React.useState("")
     const [spendImpressions, setSpendImpressions] = React.useState("")
@@ -146,81 +225,58 @@ export default function CampaignDetailPage() {
     const [spendNotes, setSpendNotes] = React.useState("")
     const [savingSpend, setSavingSpend] = React.useState(false)
 
-    // Manual Change Log form (Super Admin)
-    const [changeCategory, setChangeCategory] = React.useState<ChangeCategory>("budget")
-    const [changeSummary, setChangeSummary] = React.useState("")
-    const [changePrev, setChangePrev] = React.useState("")
-    const [changeNext, setChangeNext] = React.useState("")
-    const [changeReason, setChangeReason] = React.useState("")
-    const [changeReviewDate, setChangeReviewDate] = React.useState("")
-    const [savingChange, setSavingChange] = React.useState(false)
-
-    // Outcome edit state per log id
-    const [editingOutcomeId, setEditingOutcomeId] = React.useState<string | null>(null)
-    const [outcomeDraft, setOutcomeDraft] = React.useState("")
-
-    // Note form (Super Admin)
-    const [noteContent, setNoteContent] = React.useState("")
-    const [notePinned, setNotePinned] = React.useState(false)
+    // Notes form
+    const [newNoteContent, setNewNoteContent] = React.useState("")
+    const [newNotePinned, setNewNotePinned] = React.useState(false)
     const [savingNote, setSavingNote] = React.useState(false)
 
-    // Advanced Settings form (Super Admin)
-    const [advForm, setAdvForm] = React.useState({
-        display_name: "",
-        language: "es" as CampaignLanguage,
-        started_at: "",
-        ended_at: "",
-        objective: "",
-        owner_name: "",
-        currency: "USD",
-        budget_type: "daily" as BudgetType,
-        budget_amount: "",
-        planned_total_budget: "",
-        target_locations: "",
-        targeting_message: "",
-        offer_details: "",
-        landing_page_url: "",
-        ad_headline: "",
-        ad_primary_text: "",
-        form_details: "",
-        change_reason: "",
-    })
-    const [savingAdv, setSavingAdv] = React.useState(false)
+    // Update campaign details form (Settings tab)
+    const [formDisplayName, setFormDisplayName] = React.useState("")
+    const [formDealershipId, setFormDealershipId] = React.useState("")
+    const [formOwnerName, setFormOwnerName] = React.useState("")
+    const [formStatus, setFormStatus] = React.useState<"active" | "inactive">("active")
+    const [formLanguage, setFormLanguage] = React.useState<CampaignLanguage>("es")
+    const [formStartDate, setFormStartDate] = React.useState("")
+    const [formEndDate, setFormEndDate] = React.useState("")
+    const [formDailyBudget, setFormDailyBudget] = React.useState("")
+    const [formCurrency, setFormCurrency] = React.useState("USD")
+    const [formInternalNote, setFormInternalNote] = React.useState("")
+    const [formDisplayMessage, setFormDisplayMessage] = React.useState("")
+    const [formChangeReason, setFormChangeReason] = React.useState("")
+    const [formEffectiveDate, setFormEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
+    const [formReviewDate, setFormReviewDate] = React.useState("")
+    const [savingSettings, setSavingSettings] = React.useState(false)
 
-    const hydrateAdvForm = React.useCallback((c: DealershipCampaignMappingResponse) => {
-        setAdvForm({
-            display_name: c.display_name || "",
-            language: c.language === "en" ? "en" : "es",
-            started_at: toDateInputValue(c.started_at),
-            ended_at: toDateInputValue(c.ended_at),
-            objective: c.objective || "",
-            owner_name: c.owner_name || "",
-            currency: c.currency || "USD",
-            budget_type: (c.budget_type as BudgetType) || "daily",
-            budget_amount: c.budget_amount != null ? String(c.budget_amount) : "",
-            planned_total_budget: c.planned_total_budget != null ? String(c.planned_total_budget) : "",
-            target_locations: c.target_locations || "",
-            targeting_message: c.targeting_message || "",
-            offer_details: c.offer_details || "",
-            landing_page_url: c.landing_page_url || "",
-            ad_headline: c.ad_headline || "",
-            ad_primary_text: c.ad_primary_text || "",
-            form_details: c.form_details || "",
-            change_reason: "",
-        })
-    }, [])
+    const hydrateSettingsForm = React.useCallback(
+        (c: DealershipCampaignMappingResponse, notesList: CampaignNoteItem[]) => {
+            setFormDisplayName(c.display_name || "")
+            setFormDealershipId(c.dealership_id || "")
+            setFormOwnerName(c.owner_name || "")
+            setFormStatus(c.is_active ? "active" : "inactive")
+            setFormLanguage((c.language as CampaignLanguage) || "es")
+            setFormStartDate(toDateInputValue(c.started_at || c.metrics?.first_lead_at))
+            setFormEndDate(toDateInputValue(c.ended_at))
+            setFormDailyBudget(c.budget_amount != null ? String(c.budget_amount) : "")
+            setFormCurrency(c.currency || "USD")
+            setFormDisplayMessage(c.targeting_message || "")
+            const pinned = notesList.find((n) => n.is_pinned)
+            setFormInternalNote(pinned?.content || "")
+            setFormChangeReason("")
+            setFormEffectiveDate(format(new Date(), "yyyy-MM-dd"))
+            setFormReviewDate("")
+        },
+        []
+    )
 
     const loadAll = React.useCallback(async () => {
-        if (!campaignId || !canView) {
-            setIsLoading(false)
-            return
-        }
+        if (!campaignId || !canView) return
+        setIsLoading(true)
         try {
-            const dp = getDateParams(dateRange)
-            const [cData, aData, sData, chData, nData] = await Promise.all([
-                getCampaignMapping(campaignId, dp),
+            const dateParams = getDateParams(dateRange)
+            const [cData, aData, sData, lData, nData] = await Promise.all([
+                getCampaignMapping(campaignId, dateParams),
                 getCampaignAnalytics(campaignId, {
-                    ...dp,
+                    ...dateParams,
                     stage_filter: leadStageFilter !== "all" ? leadStageFilter : undefined,
                     search: leadSearch.trim() || undefined,
                     limit: 100,
@@ -230,968 +286,1271 @@ export default function CampaignDetailPage() {
                 listCampaignNotes(campaignId),
             ])
             setCampaign(cData)
-            hydrateAdvForm(cData)
             setAnalytics(aData)
             setSpendEntries(sData)
-            setChangeLogs(chData)
+            setChangeLogs(lData)
             setNotes(nData)
+            hydrateSettingsForm(cData, nData)
+
+            if (lData.length > 0) {
+                setExpandedLogIds((prev) =>
+                    Object.keys(prev).length > 0 ? prev : { [lData[0].id]: true }
+                )
+            }
+            if (aData.change_comparisons && aData.change_comparisons.length > 0) {
+                setSelectedComparisonId((prev) => prev || aData.change_comparisons![0].change_log_id)
+            }
         } catch (error) {
-            console.error("Failed to load campaign detail:", error)
+            console.error("Failed to load campaign:", error)
             toast({
-                title: "Error",
-                description: "Failed to load campaign analytics",
+                title: "Could not load campaign",
+                description: "Please try again in a moment.",
                 variant: "destructive",
             })
         } finally {
             setIsLoading(false)
         }
-    }, [campaignId, canView, dateRange, leadStageFilter, leadSearch, hydrateAdvForm, toast])
+    }, [campaignId, canView, dateRange, leadStageFilter, leadSearch, hydrateSettingsForm, toast])
 
     React.useEffect(() => {
-        loadAll()
+        void loadAll()
     }, [loadAll])
 
-    const handleToggleActive = async (nextActive: boolean) => {
-        if (!canEdit || !campaign) return
-        setTogglingStatus(true)
+    React.useEffect(() => {
+        if (!canEdit) return
+        ;(async () => {
+            try {
+                const res = await apiClient.get("/dealerships")
+                const items = Array.isArray(res.data) ? res.data : res.data?.items || []
+                setDealerships(items.map((d: { id: string; name: string }) => ({ id: d.id, name: d.name })))
+            } catch {
+                // Non-fatal; fallback uses campaign's own dealership
+            }
+        })()
+    }, [canEdit])
+
+    const handleLogChange = async (e: React.FormEvent) => {
+        e.preventDefault()
+        if (!campaignId || !changeSummary.trim()) return
+        setSavingChange(true)
         try {
-            const updated = await updateCampaignStatus(campaign.id, nextActive)
-            setCampaign(updated)
-            const logs = await listCampaignChangeLogs(campaign.id)
-            setChangeLogs(logs)
-            toast({
-                title: nextActive ? "Campaign Active" : "Campaign Inactive",
+            await createCampaignChangeLog(campaignId, {
+                category: changeCategory,
+                summary: changeSummary.trim(),
+                previous_value: changePrev.trim() || null,
+                new_value: changeNew.trim() || null,
+                reason: changeReason.trim() || null,
+                effective_at: changeEffectiveDate ? `${changeEffectiveDate}T12:00:00Z` : null,
+                review_date: changeReviewDate || null,
             })
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not update status",
-                variant: "destructive",
-            })
+            toast({ title: "Change logged to campaign journal" })
+            setLogModalOpen(false)
+            setChangeSummary("")
+            setChangePrev("")
+            setChangeNew("")
+            setChangeReason("")
+            setChangeReviewDate("")
+            await loadAll()
+        } catch {
+            toast({ title: "Could not log change", variant: "destructive" })
         } finally {
-            setTogglingStatus(false)
+            setSavingChange(false)
         }
     }
 
-    const handleSaveAdvanced = async (e: React.FormEvent) => {
+    const handleSaveSettings = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!canEdit || !campaign) return
-        setSavingAdv(true)
+        if (!campaignId || !formDisplayName.trim()) {
+            toast({ title: "Campaign name is required", variant: "destructive" })
+            return
+        }
+        setSavingSettings(true)
         try {
-            const updated = await updateCampaignAdvancedSettings(campaign.id, {
-                display_name: advForm.display_name.trim() || campaign.display_name,
-                language: advForm.language,
-                started_at: advForm.started_at ? `${advForm.started_at}T00:00:00Z` : null,
-                ended_at: advForm.ended_at ? `${advForm.ended_at}T23:59:59Z` : null,
-                objective: advForm.objective.trim() || null,
-                owner_name: advForm.owner_name.trim() || null,
-                currency: advForm.currency.trim() || "USD",
-                budget_type: advForm.budget_amount ? advForm.budget_type : null,
-                budget_amount: advForm.budget_amount ? Number(advForm.budget_amount) : null,
-                planned_total_budget: advForm.planned_total_budget ? Number(advForm.planned_total_budget) : null,
-                target_locations: advForm.target_locations.trim() || null,
-                targeting_message: advForm.targeting_message.trim() || null,
-                offer_details: advForm.offer_details.trim() || null,
-                landing_page_url: advForm.landing_page_url.trim() || null,
-                ad_headline: advForm.ad_headline.trim() || null,
-                ad_primary_text: advForm.ad_primary_text.trim() || null,
-                form_details: advForm.form_details.trim() || null,
-                change_reason: advForm.change_reason.trim() || null,
+            const parsedBudget = formDailyBudget.trim() !== "" ? Number(formDailyBudget) : null
+            if (parsedBudget !== null && (!Number.isFinite(parsedBudget) || parsedBudget < 0)) {
+                toast({ title: "Enter a valid daily budget", variant: "destructive" })
+                setSavingSettings(false)
+                return
+            }
+            await updateCampaignAdvancedSettings(campaignId, {
+                display_name: formDisplayName.trim(),
+                dealership_id: formDealershipId || null,
+                owner_name: formOwnerName.trim() || null,
+                is_active: formStatus === "active",
+                language: formLanguage,
+                started_at: formStartDate ? `${formStartDate}T00:00:00Z` : null,
+                ended_at: formEndDate ? `${formEndDate}T23:59:59Z` : null,
+                budget_type: "daily",
+                budget_amount: parsedBudget,
+                currency: formCurrency || "USD",
+                targeting_message: formDisplayMessage.trim() || null,
+                internal_note: formInternalNote.trim() || null,
+                change_reason: formChangeReason.trim() || null,
+                effective_at: formEffectiveDate ? `${formEffectiveDate}T12:00:00Z` : null,
+                review_date: formReviewDate || null,
             })
-            setCampaign(updated)
-            hydrateAdvForm(updated)
-            const logs = await listCampaignChangeLogs(campaign.id)
-            setChangeLogs(logs)
             toast({
-                title: "Campaign settings saved",
-                description: "All changes were logged to Change History.",
+                title: "Campaign updated",
+                description: "Changes have been saved and recorded in the campaign journal.",
             })
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not save settings",
-                variant: "destructive",
-            })
+            await loadAll()
+            setActiveTab("overview")
+        } catch {
+            toast({ title: "Could not save campaign details", variant: "destructive" })
         } finally {
-            setSavingAdv(false)
+            setSavingSettings(false)
         }
     }
 
     const handleAddSpend = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!canEdit || !campaign || !spendAmount) return
+        if (!campaignId || !spendAmount.trim()) return
+        const amt = Number(spendAmount)
+        if (!Number.isFinite(amt) || amt < 0) {
+            toast({ title: "Enter a valid spend amount", variant: "destructive" })
+            return
+        }
         setSavingSpend(true)
         try {
-            await createCampaignSpend(campaign.id, {
+            await createCampaignSpend(campaignId, {
                 spend_date: spendDate,
-                amount: Number(spendAmount),
-                currency: campaign.currency || "USD",
-                impressions: spendImpressions ? Number(spendImpressions) : null,
-                clicks: spendClicks ? Number(spendClicks) : null,
+                amount: amt,
+                currency: campaign?.currency || "USD",
+                impressions: spendImpressions.trim() ? Number(spendImpressions) : null,
+                clicks: spendClicks.trim() ? Number(spendClicks) : null,
                 notes: spendNotes.trim() || null,
             })
             setSpendAmount("")
             setSpendImpressions("")
             setSpendClicks("")
             setSpendNotes("")
-            toast({ title: "Spend entry logged" })
+            toast({ title: "Spend entry added" })
             await loadAll()
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not log spend",
-                variant: "destructive",
-            })
+        } catch {
+            toast({ title: "Could not add spend entry", variant: "destructive" })
         } finally {
             setSavingSpend(false)
         }
     }
 
     const handleDeleteSpend = async (entryId: string) => {
-        if (!canEdit || !campaign) return
+        if (!campaignId) return
         try {
-            await deleteCampaignSpend(campaign.id, entryId)
+            await deleteCampaignSpend(campaignId, entryId)
             toast({ title: "Spend entry removed" })
             await loadAll()
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not remove spend entry",
-                variant: "destructive",
-            })
-        }
-    }
-
-    const handleAddChangeLog = async (e: React.FormEvent) => {
-        e.preventDefault()
-        if (!canEdit || !campaign || !changeSummary.trim()) return
-        setSavingChange(true)
-        try {
-            await createCampaignChangeLog(campaign.id, {
-                category: changeCategory,
-                summary: changeSummary.trim(),
-                previous_value: changePrev.trim() || null,
-                new_value: changeNext.trim() || null,
-                reason: changeReason.trim() || null,
-                review_date: changeReviewDate || null,
-            })
-            setChangeSummary("")
-            setChangePrev("")
-            setChangeNext("")
-            setChangeReason("")
-            setChangeReviewDate("")
-            const logs = await listCampaignChangeLogs(campaign.id)
-            setChangeLogs(logs)
-            toast({ title: "Change logged" })
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not log change",
-                variant: "destructive",
-            })
-        } finally {
-            setSavingChange(false)
+        } catch {
+            toast({ title: "Could not remove spend entry", variant: "destructive" })
         }
     }
 
     const handleSaveOutcome = async (logId: string) => {
-        if (!canEdit || !campaign) return
+        if (!campaignId) return
         try {
-            const updated = await updateCampaignChangeLog(campaign.id, logId, {
+            await updateCampaignChangeLog(campaignId, logId, {
                 actual_outcome: outcomeDraft.trim() || null,
             })
-            setChangeLogs((prev) => prev.map((l) => (l.id === logId ? updated : l)))
             setEditingOutcomeId(null)
-            setOutcomeDraft("")
             toast({ title: "Outcome saved" })
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not save outcome",
-                variant: "destructive",
-            })
+            await loadAll()
+        } catch {
+            toast({ title: "Could not save outcome", variant: "destructive" })
         }
     }
 
     const handleAddNote = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!canEdit || !campaign || !noteContent.trim()) return
+        if (!campaignId || !newNoteContent.trim()) return
         setSavingNote(true)
         try {
-            const created = await createCampaignNote(campaign.id, noteContent.trim(), notePinned)
-            setNotes((prev) => [created, ...prev])
-            setNoteContent("")
-            setNotePinned(false)
+            await createCampaignNote(campaignId, newNoteContent.trim(), newNotePinned)
+            setNewNoteContent("")
+            setNewNotePinned(false)
             toast({ title: "Note added" })
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not add note",
-                variant: "destructive",
-            })
+            await loadAll()
+        } catch {
+            toast({ title: "Could not add note", variant: "destructive" })
         } finally {
             setSavingNote(false)
         }
     }
 
     const handleTogglePin = async (note: CampaignNoteItem) => {
-        if (!canEdit || !campaign) return
+        if (!campaignId) return
         try {
-            await updateCampaignNote(campaign.id, note.id, { is_pinned: !note.is_pinned })
-            const fresh = await listCampaignNotes(campaign.id)
-            setNotes(fresh)
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not update note",
-                variant: "destructive",
-            })
+            await updateCampaignNote(campaignId, note.id, { is_pinned: !note.is_pinned })
+            await loadAll()
+        } catch {
+            toast({ title: "Could not update note", variant: "destructive" })
         }
     }
 
     const handleDeleteNote = async (noteId: string) => {
-        if (!canEdit || !campaign) return
+        if (!campaignId) return
         try {
-            await deleteCampaignNote(campaign.id, noteId)
-            setNotes((prev) => prev.filter((n) => n.id !== noteId))
-        } catch (err: any) {
-            toast({
-                title: "Error",
-                description: err.response?.data?.detail || "Could not delete note",
-                variant: "destructive",
-            })
+            await deleteCampaignNote(campaignId, noteId)
+            toast({ title: "Note deleted" })
+            await loadAll()
+        } catch {
+            toast({ title: "Could not delete note", variant: "destructive" })
         }
     }
 
     if (!canView) {
         return (
-            <div className="flex h-[40vh] items-center justify-center">
-                <div className="text-center">
-                    <AlertCircle className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-                    <h2 className="text-lg font-semibold">Access Denied</h2>
-                </div>
+            <div className="p-6">
+                <Card>
+                    <CardContent className="flex flex-col items-center gap-2 py-12 text-center text-muted-foreground">
+                        <AlertCircle className="h-8 w-8" />
+                        <p className="font-medium text-foreground">Access restricted</p>
+                        <p className="text-sm">Campaign details are available to Super Admins, Managers, and BDC agents.</p>
+                    </CardContent>
+                </Card>
             </div>
         )
     }
 
-    if (isLoading || !campaign) {
+    if (isLoading && !campaign) {
         return (
-            <div className="flex h-[40vh] items-center justify-center">
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            <div className="flex h-64 items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-emerald-700" />
             </div>
         )
     }
 
-    const summary = analytics?.summary || campaign.metrics
-    const currency = campaign.currency || "USD"
-    const plannedTotal = campaign.planned_total_budget
-    const totalSpend = summary?.total_spend ?? 0
-    const remainingBudget =
-        plannedTotal != null ? Math.max(0, plannedTotal - totalSpend) : null
-    const maxDailyLeads = Math.max(
-        1,
-        ...(analytics?.daily_trend || []).map((d) => d.leads)
-    )
-
-    const jumpToLeads = (stage: string) => {
-        setLeadStageFilter(stage)
-        setActiveTab("leads")
+    if (!campaign) {
+        return (
+            <div className="p-6">
+                <Card>
+                    <CardContent className="py-12 text-center">
+                        <p className="font-medium">Campaign not found</p>
+                        <Button asChild variant="outline" className="mt-4">
+                            <Link href="/settings/campaign-mappings">Back to Campaigns</Link>
+                        </Button>
+                    </CardContent>
+                </Card>
+            </div>
+        )
     }
+
+    const currency = campaign.currency || "USD"
+    const summary = analytics?.summary || campaign.metrics
+    const comparisonsByLogId = new Map<string, CampaignChangeComparison>(
+        (analytics?.change_comparisons || []).map((c) => [c.change_log_id, c])
+    )
+    const leadIntake = analytics?.lead_intake
+    const pinnedNotes = notes.filter((n) => n.is_pinned)
+    const recentLeads = (analytics?.leads || []).slice(0, 5)
+    const dailyTrend = analytics?.daily_trend || []
+
+    // Map change logs by YYYY-MM-DD for chart annotations
+    const changesByDate = new Map<string, CampaignChangeLogItem>()
+    for (const log of changeLogs) {
+        const d = toDateInputValue(log.effective_at)
+        if (d && !changesByDate.has(d)) {
+            changesByDate.set(d, log)
+        }
+    }
+    const chartData = dailyTrend.map((pt) => {
+        const matchedChange = changesByDate.get(pt.date)
+        return {
+            ...pt,
+            label: fmtShortDate(pt.date),
+            changeSummary: matchedChange?.summary || null,
+        }
+    })
+    const annotatedChartPoint = chartData.find((d) => d.changeSummary)
+    const selectedComparison =
+        (analytics?.change_comparisons || []).find((c) => c.change_log_id === selectedComparisonId) ||
+        (analytics?.change_comparisons || [])[0] ||
+        null
+
+    const funnelRows = [
+        { label: "Leads", value: summary?.total_leads ?? 0 },
+        { label: "Contacted", value: summary?.worked ?? 0 },
+        { label: "Appointments", value: summary?.appt_set ?? 0 },
+        { label: "Showed", value: summary?.showed_up ?? 0 },
+        { label: "Sold", value: summary?.converted ?? 0 },
+    ]
+    const funnelMax = Math.max(funnelRows[0].value, 1)
+
+    const startedLabel = fmtShortDate(campaign.started_at || summary?.first_lead_at)
+    const subtitleParts = [
+        campaign.dealership_name || "Carvamonos",
+        campaign.owner_name ? `Owner ${campaign.owner_name}` : null,
+        startedLabel ? `Started ${startedLabel}` : null,
+    ].filter(Boolean)
+
+    const dealershipOptions: DealershipOption[] =
+        dealerships.length > 0
+            ? dealerships
+            : campaign.dealership_id && campaign.dealership_name
+              ? [{ id: campaign.dealership_id, name: campaign.dealership_name }]
+              : []
+
+    const TABS: { key: TabKey; label: string }[] = [
+        { key: "overview", label: "Overview" },
+        { key: "leads", label: "Leads" },
+        { key: "analysis", label: "Analysis" },
+        { key: "changes", label: "Changes" },
+        { key: "notes", label: "Notes" },
+        { key: "settings", label: "Settings" },
+    ]
 
     return (
-        <div className="space-y-6 max-w-7xl">
-            {/* Top Navigation & Header */}
-            <div className="space-y-3">
-                <Button variant="ghost" size="sm" className="-ml-2 h-8 text-muted-foreground" asChild>
-                    <Link href="/settings/campaign-mappings">
-                        <ArrowLeft className="h-4 w-4 mr-1" />
-                        Back to Campaigns
-                    </Link>
-                </Button>
+        <div className="mx-auto max-w-6xl space-y-5 p-4 pb-12 sm:p-6">
+            {/* Breadcrumb */}
+            <div className="flex items-center gap-1.5 text-sm">
+                <Link
+                    href="/settings/campaign-mappings"
+                    className="font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                >
+                    Campaigns
+                </Link>
+                <span className="text-muted-foreground">/</span>
+                <span className="text-muted-foreground">{campaign.dealership_name || "All Dealerships"}</span>
+                {activeTab === "settings" && (
+                    <>
+                        <span className="text-muted-foreground">/</span>
+                        <span className="text-muted-foreground">Update campaign details</span>
+                    </>
+                )}
+            </div>
 
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="space-y-1.5">
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-2xl font-bold tracking-tight">{campaign.display_name}</h1>
-                            <Badge variant="outline">{campaign.language === "en" ? "English (EN)" : "Spanish (ES)"}</Badge>
-                            {!canEdit && (
-                                <Badge variant="secondary" className="gap-1 font-normal">
-                                    <Eye className="h-3 w-3" /> View only
-                                </Badge>
-                            )}
-                        </div>
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-                            <span>
-                                Sheet key: <code className="font-mono text-foreground">{campaign.match_pattern}</code>
-                            </span>
-                            <span>·</span>
-                            <span>{campaign.dealership_name || "Carvamonos"}</span>
-                            <span>·</span>
-                            <span className="flex items-center gap-1">
-                                <Calendar className="h-3.5 w-3.5" />
-                                Started {campaign.started_at ? format(new Date(campaign.started_at), "MMM d, yyyy") : "—"}
-                                {campaign.ended_at ? ` → ${format(new Date(campaign.ended_at), "MMM d, yyyy")}` : " · Ongoing"}
-                            </span>
-                            {campaign.objective && (
-                                <>
-                                    <span>·</span>
-                                    <span>{campaign.objective}</span>
-                                </>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 flex-wrap">
-                        <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRangeKey)}>
-                            <SelectTrigger className="w-[145px] h-9">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">All time</SelectItem>
-                                <SelectItem value="7d">Last 7 days</SelectItem>
-                                <SelectItem value="30d">Last 30 days</SelectItem>
-                                <SelectItem value="this_month">This month</SelectItem>
-                                <SelectItem value="90d">Last 90 days</SelectItem>
-                            </SelectContent>
-                        </Select>
-
-                        {canEdit ? (
-                            <div className="flex items-center gap-2 rounded-md border px-3 py-1.5 bg-background">
-                                <Switch
-                                    checked={campaign.is_active}
-                                    disabled={togglingStatus}
-                                    onCheckedChange={handleToggleActive}
-                                />
-                                <span className="text-sm font-medium">
-                                    {campaign.is_active ? "Active" : "Inactive"}
-                                </span>
-                            </div>
-                        ) : (
-                            <Badge variant={campaign.is_active ? "default" : "secondary"}>
+            {/* Header */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                            {activeTab === "settings" ? "Update campaign details" : campaign.display_name}
+                        </h1>
+                        {activeTab !== "settings" && (
+                            <Badge
+                                variant="outline"
+                                className={cn(
+                                    "rounded-full border-0 px-2.5 py-0.5 text-xs font-medium",
+                                    campaign.is_active
+                                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                        : "bg-muted text-muted-foreground"
+                                )}
+                            >
                                 {campaign.is_active ? "Active" : "Inactive"}
                             </Badge>
                         )}
                     </div>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                        {activeTab === "settings"
+                            ? `${campaign.display_name} · ${campaign.dealership_name || "Carvamonos"}`
+                            : subtitleParts.join(" · ")}
+                    </p>
                 </div>
-            </div>
 
-            {/* Interactive Funnel Strip */}
-            <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-4 lg:grid-cols-8">
-                {[
-                    {
-                        label: "Total Leads",
-                        value: summary?.total_leads ?? 0,
-                        sub: "100%",
-                        clickStage: "all",
-                    },
-                    {
-                        label: "Worked",
-                        value: summary?.worked ?? 0,
-                        sub: `${summary?.worked_pct ?? 0}%`,
-                    },
-                    {
-                        label: "Interested",
-                        value: summary?.interested ?? 0,
-                        sub: `${summary?.interested_pct ?? 0}%`,
-                        clickStage: "interested",
-                        accent: "text-emerald-600 dark:text-emerald-400",
-                    },
-                    {
-                        label: "Stips",
-                        value: summary?.stips ?? 0,
-                        sub: `${summary?.stips_pct ?? 0}%`,
-                    },
-                    {
-                        label: "Partner Sent",
-                        value: summary?.partner_sent ?? 0,
-                        sub: summary?.total_leads
-                            ? `${((summary.partner_sent / summary.total_leads) * 100).toFixed(1)}%`
-                            : "0%",
-                    },
-                    {
-                        label: "Appt Set",
-                        value: summary?.appt_set ?? 0,
-                        sub: `${summary?.appt_set_pct ?? 0}%`,
-                    },
-                    {
-                        label: "Showed Up",
-                        value: summary?.showed_up ?? 0,
-                        sub: `${summary?.show_rate_pct ?? 0}% show`,
-                    },
-                    {
-                        label: "Sold",
-                        value: summary?.converted ?? 0,
-                        sub: `${summary?.converted_pct ?? 0}% close`,
-                        clickStage: "converted",
-                        accent: "text-emerald-600 dark:text-emerald-400",
-                    },
-                ].map((card) => (
-                    <Card
-                        key={card.label}
-                        className={card.clickStage ? "cursor-pointer hover:border-primary/50 transition-colors" : undefined}
-                        onClick={card.clickStage ? () => jumpToLeads(card.clickStage!) : undefined}
+                {canEdit && activeTab !== "settings" && (
+                    <Button
+                        className="bg-emerald-800 text-white hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                        onClick={() => setLogModalOpen(true)}
                     >
-                        <CardContent className="p-3">
-                            <div className="text-[11px] text-muted-foreground truncate">{card.label}</div>
-                            <div className={`text-xl font-bold mt-0.5 tabular-nums ${card.accent || ""}`}>
-                                {card.value.toLocaleString()}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground">{card.sub}</div>
-                        </CardContent>
-                    </Card>
-                ))}
+                        <Plus className="mr-1.5 h-4 w-4" />
+                        Log change
+                    </Button>
+                )}
             </div>
 
-            {/* 4 Focused Tabs */}
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-                <TabsList className="grid w-full grid-cols-4 max-w-2xl">
-                    <TabsTrigger value="overview" className="gap-1.5">
-                        <BarChart3 className="h-3.5 w-3.5" />
-                        Overview & Spend
-                    </TabsTrigger>
-                    <TabsTrigger value="leads" className="gap-1.5">
-                        <Users className="h-3.5 w-3.5" />
-                        Leads ({analytics?.leads_total ?? 0})
-                    </TabsTrigger>
-                    <TabsTrigger value="history" className="gap-1.5">
-                        <History className="h-3.5 w-3.5" />
-                        Changes & Notes
-                    </TabsTrigger>
-                    <TabsTrigger value="settings" className="gap-1.5">
-                        <Settings2 className="h-3.5 w-3.5" />
-                        Advanced Info
-                    </TabsTrigger>
-                </TabsList>
+            {/* Underline Navigation Tabs */}
+            <div className="border-b">
+                <nav className="-mb-px flex flex-wrap gap-6" aria-label="Campaign sections">
+                    {TABS.map((t) => {
+                        const active = activeTab === t.key
+                        return (
+                            <button
+                                key={t.key}
+                                type="button"
+                                onClick={() => setActiveTab(t.key)}
+                                className={cn(
+                                    "border-b-2 pb-2.5 text-sm font-medium transition-colors",
+                                    active
+                                        ? "border-emerald-700 text-emerald-800 dark:border-emerald-400 dark:text-emerald-300"
+                                        : "border-transparent text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                {t.label}
+                            </button>
+                        )
+                    })}
+                </nav>
+            </div>
 
-                {/* TAB 1: OVERVIEW & SPEND */}
-                <TabsContent value="overview" className="space-y-4">
-                    {/* Budget & Cost Row */}
-                    <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
-                        <Card>
-                            <CardContent className="p-4">
-                                <div className="text-xs text-muted-foreground">Configured Budget</div>
-                                <div className="text-lg font-semibold mt-1">
-                                    {campaign.budget_amount != null
-                                        ? `${fmtMoney(campaign.budget_amount, currency)}${campaign.budget_type === "daily" ? "/day" : ""}`
-                                        : "—"}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">
-                                    {campaign.budget_type ? `${campaign.budget_type} budget` : "Not set"}
-                                </div>
-                            </CardContent>
-                        </Card>
+            {/* Date range + KPI strip (shown on Overview, Leads, Analysis, Changes) */}
+            {activeTab !== "settings" && (
+                <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRangeKey)}>
+                            <SelectTrigger className="w-[180px] bg-background">
+                                <Calendar className="mr-2 h-4 w-4 text-muted-foreground" />
+                                <SelectValue>{getDateRangeLabel(dateRange)}</SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="7d">Last 7 days</SelectItem>
+                                <SelectItem value="30d">Last 30 days</SelectItem>
+                                <SelectItem value="this_month">This month</SelectItem>
+                                <SelectItem value="90d">Last 90 days</SelectItem>
+                                <SelectItem value="all">All time</SelectItem>
+                            </SelectContent>
+                        </Select>
 
-                        <Card>
-                            <CardContent className="p-4">
-                                <div className="text-xs text-muted-foreground">Actual Spend</div>
-                                <div className="text-lg font-semibold mt-1">
-                                    {totalSpend > 0 ? fmtMoney(totalSpend, currency) : "—"}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">
-                                    {spendEntries.length} logged entr{spendEntries.length === 1 ? "y" : "ies"}
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card>
-                            <CardContent className="p-4">
-                                <div className="text-xs text-muted-foreground">Remaining Planned</div>
-                                <div className="text-lg font-semibold mt-1">
-                                    {remainingBudget != null ? fmtMoney(remainingBudget, currency) : "—"}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">
-                                    Planned: {plannedTotal != null ? fmtMoney(plannedTotal, currency) : "—"}
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card>
-                            <CardContent className="p-4">
-                                <div className="text-xs text-muted-foreground">Cost / Lead (CPL)</div>
-                                <div className="text-lg font-semibold mt-1">
-                                    {fmtMoney(summary?.cpl, currency)}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">Spend / total leads</div>
-                            </CardContent>
-                        </Card>
-
-                        <Card>
-                            <CardContent className="p-4">
-                                <div className="text-xs text-muted-foreground">Cost / Appt</div>
-                                <div className="text-lg font-semibold mt-1">
-                                    {fmtMoney(summary?.cost_per_appt, currency)}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">Spend / appts set</div>
-                            </CardContent>
-                        </Card>
-
-                        <Card>
-                            <CardContent className="p-4">
-                                <div className="text-xs text-muted-foreground">Cost / Sale</div>
-                                <div className="text-lg font-semibold mt-1">
-                                    {fmtMoney(summary?.cost_per_sale, currency)}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">Spend / sold leads</div>
-                            </CardContent>
-                        </Card>
+                        {isLoading && (
+                            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Refreshing…
+                            </span>
+                        )}
                     </div>
 
-                    <div className="grid gap-4 lg:grid-cols-2">
-                        {/* Pipeline Stage Breakdown */}
+                    {/* 5-Metric KPI Strip */}
+                    <Card>
+                        <CardContent className="grid grid-cols-2 divide-y sm:grid-cols-5 sm:divide-x sm:divide-y-0 p-0">
+                            <KpiMetric label="Leads" value={String(summary?.total_leads ?? 0)} />
+                            <KpiMetric
+                                label="Actual spend"
+                                value={fmtMoney(summary?.total_spend ?? 0, currency)}
+                            />
+                            <KpiMetric
+                                label="Cost per lead"
+                                value={summary?.cpl != null ? fmtMoney(summary.cpl, currency) : "—"}
+                            />
+                            <KpiMetric
+                                label={campaign.budget_type === "lifetime" ? "Lifetime budget" : "Daily budget"}
+                                value={campaign.budget_amount != null ? fmtMoney(campaign.budget_amount, currency) : "—"}
+                            />
+                            <KpiMetric label="Appointments" value={String(summary?.appt_set ?? 0)} />
+                        </CardContent>
+                    </Card>
+                </>
+            )}
+
+            {/* ================= OVERVIEW TAB ================= */}
+            {activeTab === "overview" && (
+                <div className="grid gap-5 lg:grid-cols-12">
+                    {/* Left: Campaign Journal */}
+                    <Card className="lg:col-span-7">
+                        <CardHeader className="pb-3">
+                            <CardTitle className="text-lg">Campaign journal</CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                            {changeLogs.length === 0 ? (
+                                <div className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
+                                    No changes logged yet.
+                                    {canEdit && (
+                                        <div className="mt-3">
+                                            <Button variant="outline" size="sm" onClick={() => setLogModalOpen(true)}>
+                                                <Plus className="mr-1 h-3.5 w-3.5" />
+                                                Log first change
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="relative space-y-5 pl-2">
+                                    <div className="absolute bottom-3 left-[21px] top-3 w-px bg-border" />
+                                    {changeLogs.map((log) => {
+                                        const isExpanded = Boolean(expandedLogIds[log.id])
+                                        const comparison = comparisonsByLogId.get(log.id)
+                                        const isMessageChange =
+                                            log.category === "audience" ||
+                                            log.category === "ad_copy" ||
+                                            log.summary.toLowerCase().includes("message")
+                                        return (
+                                            <div key={log.id} className="relative flex gap-3.5">
+                                                <div className="relative z-10 mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/60">
+                                                    <ChangeCategoryIcon category={log.category} />
+                                                </div>
+                                                <div className="min-w-0 flex-1 rounded-lg border bg-card/50 p-3.5">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <p className="text-xs text-muted-foreground">
+                                                                {fmtShortDate(log.effective_at)}
+                                                                {log.created_by_name ? ` · ${log.created_by_name}` : ""}
+                                                            </p>
+                                                            <p className="mt-0.5 font-semibold leading-snug">
+                                                                {log.summary}
+                                                            </p>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setExpandedLogIds((prev) => ({
+                                                                    ...prev,
+                                                                    [log.id]: !prev[log.id],
+                                                                }))
+                                                            }
+                                                            className="rounded p-1 text-muted-foreground hover:bg-muted"
+                                                            aria-label="Toggle change details"
+                                                        >
+                                                            {isExpanded ? (
+                                                                <ChevronUp className="h-4 w-4" />
+                                                            ) : (
+                                                                <ChevronDown className="h-4 w-4" />
+                                                            )}
+                                                        </button>
+                                                    </div>
+
+                                                    {/* Value diff pills (e.g. $75 -> $90) */}
+                                                    {(log.previous_value || log.new_value) && !isMessageChange && (
+                                                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium">
+                                                            {log.previous_value && (
+                                                                <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
+                                                                    {log.previous_value}
+                                                                </span>
+                                                            )}
+                                                            {log.previous_value && log.new_value && (
+                                                                <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                                                            )}
+                                                            {log.new_value && (
+                                                                <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                                                                    {log.new_value}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
+
+                                                    {isMessageChange && log.new_value && (
+                                                        <div className="mt-1.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setPreviewWordingLogId(
+                                                                        previewWordingLogId === log.id ? null : log.id
+                                                                    )
+                                                                }
+                                                                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                                                            >
+                                                                View wording
+                                                                <ExternalLink className="h-3 w-3" />
+                                                            </button>
+                                                            {previewWordingLogId === log.id && (
+                                                                <div className="mt-2 rounded-md border bg-muted/40 p-2.5 text-xs whitespace-pre-wrap">
+                                                                    {log.new_value}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+
+                                                    {isExpanded && (
+                                                        <div className="mt-2.5 space-y-3">
+                                                            {log.reason && (
+                                                                <p className="text-sm text-muted-foreground">
+                                                                    <span className="font-medium text-foreground">Reason: </span>
+                                                                    {log.reason}
+                                                                </p>
+                                                            )}
+
+                                                            {comparison && (
+                                                                <div className="overflow-hidden rounded-md border">
+                                                                    <Table>
+                                                                        <TableHeader>
+                                                                            <TableRow className="bg-muted/40 hover:bg-muted/40">
+                                                                                <TableHead className="h-8 text-xs">Period</TableHead>
+                                                                                <TableHead className="h-8 text-xs">Spend</TableHead>
+                                                                                <TableHead className="h-8 text-xs">Leads</TableHead>
+                                                                                <TableHead className="h-8 text-xs">CPL</TableHead>
+                                                                            </TableRow>
+                                                                        </TableHeader>
+                                                                        <TableBody>
+                                                                            <TableRow>
+                                                                                <TableCell className="py-2 text-xs font-medium">
+                                                                                    {comparison.before.period_label}
+                                                                                </TableCell>
+                                                                                <TableCell className="py-2 text-xs tabular-nums">
+                                                                                    {fmtMoney(comparison.before.spend, currency)}
+                                                                                </TableCell>
+                                                                                <TableCell className="py-2 text-xs tabular-nums">
+                                                                                    {comparison.before.leads}
+                                                                                </TableCell>
+                                                                                <TableCell className="py-2 text-xs tabular-nums">
+                                                                                    {comparison.before.cpl != null
+                                                                                        ? fmtMoney(comparison.before.cpl, currency)
+                                                                                        : "—"}
+                                                                                </TableCell>
+                                                                            </TableRow>
+                                                                            <TableRow>
+                                                                                <TableCell className="py-2 text-xs font-medium">
+                                                                                    {comparison.after.period_label}
+                                                                                </TableCell>
+                                                                                <TableCell className="py-2 text-xs tabular-nums">
+                                                                                    {fmtMoney(comparison.after.spend, currency)}
+                                                                                </TableCell>
+                                                                                <TableCell className="py-2 text-xs tabular-nums">
+                                                                                    {comparison.after.leads}
+                                                                                </TableCell>
+                                                                                <TableCell className="py-2 text-xs tabular-nums">
+                                                                                    {comparison.after.cpl != null
+                                                                                        ? fmtMoney(comparison.after.cpl, currency)
+                                                                                        : "—"}
+                                                                                </TableCell>
+                                                                            </TableRow>
+                                                                        </TableBody>
+                                                                    </Table>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )
+                                    })}
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
+
+                    {/* Right Sidebar: Lead intake, Pinned note, Recent leads */}
+                    <div className="space-y-4 lg:col-span-5">
+                        {/* Lead intake */}
                         <Card>
-                            <CardHeader className="pb-3">
-                                <CardTitle className="text-base">Pipeline Stage Breakdown</CardTitle>
-                                <CardDescription>Where leads from this campaign sit right now</CardDescription>
+                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                                <CardTitle className="text-base">Lead intake</CardTitle>
+                                <Badge
+                                    variant="outline"
+                                    className={cn(
+                                        "rounded-full border-0 px-2.5 py-0.5 text-xs font-medium",
+                                        leadIntake?.is_receiving
+                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                            : leadIntake?.status_label === "Error"
+                                              ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                              : "bg-muted text-muted-foreground"
+                                    )}
+                                >
+                                    <span
+                                        className={cn(
+                                            "mr-1.5 inline-block h-1.5 w-1.5 rounded-full",
+                                            leadIntake?.is_receiving
+                                                ? "bg-emerald-600"
+                                                : leadIntake?.status_label === "Error"
+                                                  ? "bg-rose-600"
+                                                  : "bg-muted-foreground"
+                                        )}
+                                    />
+                                    {leadIntake?.status_label || (campaign.is_active ? "Receiving" : "Paused")}
+                                </Badge>
                             </CardHeader>
-                            <CardContent className="space-y-3">
-                                {(analytics?.stage_breakdown || []).length === 0 ? (
-                                    <p className="text-sm text-muted-foreground py-4 text-center">No leads in selected period.</p>
+                            <CardContent className="space-y-2.5 text-sm">
+                                <div className="flex items-center gap-2 text-muted-foreground">
+                                    <Clock className="h-4 w-4 shrink-0" />
+                                    <span>
+                                        Last lead:{" "}
+                                        <span className="font-medium text-foreground">
+                                            {leadIntake?.last_lead_at
+                                                ? formatDistanceToNow(parseISO(leadIntake.last_lead_at), {
+                                                      addSuffix: true,
+                                                  })
+                                                : "No leads yet"}
+                                        </span>
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-2 text-muted-foreground">
+                                    <Layers className="h-4 w-4 shrink-0" />
+                                    <span className="truncate">
+                                        Source:{" "}
+                                        <span className="font-medium text-foreground">
+                                            {leadIntake?.sync_source_name || campaign.sync_source_name}
+                                        </span>
+                                    </span>
+                                </div>
+                                {isSuperAdmin && (
+                                    <Link
+                                        href="/settings/sync-sources"
+                                        className="inline-flex items-center gap-1.5 pt-1 text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                                    >
+                                        View connection
+                                        <ExternalLink className="h-3.5 w-3.5" />
+                                    </Link>
+                                )}
+                            </CardContent>
+                        </Card>
+
+                        {/* Pinned note */}
+                        <Card className="border-amber-200/80 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="flex items-center gap-1.5 text-sm font-semibold">
+                                    <Pin className="h-4 w-4 text-amber-600" />
+                                    Pinned note
+                                </CardTitle>
+                            </CardHeader>
+                            <CardContent className="text-sm text-foreground/90">
+                                {pinnedNotes.length > 0 ? (
+                                    <div className="space-y-2">
+                                        {pinnedNotes.map((n) => (
+                                            <p key={n.id} className="whitespace-pre-wrap leading-relaxed">
+                                                {n.content}
+                                            </p>
+                                        ))}
+                                    </div>
                                 ) : (
-                                    analytics!.stage_breakdown.map((st) => (
-                                        <div key={st.stage_id} className="space-y-1">
-                                            <div className="flex items-center justify-between text-xs">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => jumpToLeads(st.stage_name)}
-                                                    className="font-medium hover:underline flex items-center gap-2"
-                                                >
-                                                    <span
-                                                        className="inline-block h-2.5 w-2.5 rounded-full"
-                                                        style={{ backgroundColor: st.color || "#64748b" }}
-                                                    />
-                                                    {st.display_name}
-                                                </button>
-                                                <span className="text-muted-foreground tabular-nums">
-                                                    {st.count} ({st.pct}%)
+                                    <p className="text-muted-foreground">
+                                        No pinned note yet.{" "}
+                                        {canEdit && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setActiveTab("notes")}
+                                                className="font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                                            >
+                                                Add a note
+                                            </button>
+                                        )}
+                                    </p>
+                                )}
+                            </CardContent>
+                        </Card>
+
+                        {/* Recent leads */}
+                        <Card>
+                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                                <CardTitle className="text-base">Recent leads</CardTitle>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab("leads")}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                                >
+                                    View all
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                </button>
+                            </CardHeader>
+                            <CardContent className="space-y-2.5">
+                                {recentLeads.length === 0 ? (
+                                    <p className="py-4 text-center text-sm text-muted-foreground">
+                                        No leads in this period.
+                                    </p>
+                                ) : (
+                                    recentLeads.map((lead) => (
+                                        <Link
+                                            key={lead.id}
+                                            href={`/leads/${lead.id}`}
+                                            className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-muted/60"
+                                        >
+                                            <div className="flex min-w-0 items-center gap-2.5">
+                                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                    <UserIcon className="h-3.5 w-3.5" />
+                                                </div>
+                                                <span className="truncate text-sm font-medium">
+                                                    {lead.customer_name}
                                                 </span>
                                             </div>
-                                            <div className="h-2 rounded-full bg-muted overflow-hidden">
-                                                <div
-                                                    className="h-full rounded-full transition-all"
-                                                    style={{
-                                                        width: `${Math.min(100, st.pct)}%`,
-                                                        backgroundColor: st.color || "#3b82f6",
-                                                    }}
-                                                />
-                                            </div>
-                                        </div>
+                                            <span className="shrink-0 text-xs text-muted-foreground">
+                                                {lead.created_at
+                                                    ? formatDistanceToNow(parseISO(lead.created_at), {
+                                                          addSuffix: true,
+                                                      })
+                                                    : "—"}
+                                            </span>
+                                        </Link>
                                     ))
                                 )}
                             </CardContent>
                         </Card>
+                    </div>
+                </div>
+            )}
 
-                        {/* Daily Leads & Spend Trend */}
-                        <Card>
-                            <CardHeader className="pb-3">
-                                <CardTitle className="text-base">Daily Trend (Recent 14 Days)</CardTitle>
-                                <CardDescription>Daily leads received, interested, and spend</CardDescription>
+            {/* ================= ANALYSIS TAB ================= */}
+            {activeTab === "analysis" && (
+                <div className="space-y-5">
+                    <div className="grid gap-5 lg:grid-cols-12">
+                        {/* Daily leads chart with change annotation */}
+                        <Card className="lg:col-span-7">
+                            <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
+                                <CardTitle className="text-base">Daily leads</CardTitle>
+                                {annotatedChartPoint && (
+                                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs dark:border-emerald-900 dark:bg-emerald-950/60">
+                                        <div className="font-semibold text-emerald-900 dark:text-emerald-200">
+                                            {annotatedChartPoint.label}
+                                        </div>
+                                        <div className="text-emerald-800 dark:text-emerald-300">
+                                            {annotatedChartPoint.changeSummary}
+                                        </div>
+                                    </div>
+                                )}
                             </CardHeader>
                             <CardContent>
-                                {(analytics?.daily_trend || []).length === 0 ? (
-                                    <p className="text-sm text-muted-foreground py-4 text-center">No daily activity yet.</p>
+                                {chartData.length === 0 ? (
+                                    <p className="py-12 text-center text-sm text-muted-foreground">
+                                        No daily lead data in this period.
+                                    </p>
                                 ) : (
-                                    <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
-                                        {analytics!.daily_trend.slice(-14).reverse().map((day) => (
-                                            <div key={day.date} className="grid grid-cols-[88px_1fr_95px] items-center gap-3 text-xs">
-                                                <span className="font-mono text-muted-foreground">{day.date}</span>
-                                                <div className="h-2.5 rounded-full bg-muted overflow-hidden">
-                                                    <div
-                                                        className="h-full rounded-full bg-primary"
-                                                        style={{ width: `${Math.max(4, (day.leads / maxDailyLeads) * 100)}%` }}
+                                    <div className="h-[260px] w-full">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <BarChart
+                                                data={chartData}
+                                                margin={{ top: 24, right: 12, left: -16, bottom: 0 }}
+                                            >
+                                                <CartesianGrid
+                                                    strokeDasharray="3 3"
+                                                    vertical={false}
+                                                    stroke="hsl(var(--border))"
+                                                />
+                                                <XAxis
+                                                    dataKey="label"
+                                                    tick={{ fontSize: 12 }}
+                                                    axisLine={false}
+                                                    tickLine={false}
+                                                />
+                                                <YAxis
+                                                    allowDecimals={false}
+                                                    tick={{ fontSize: 12 }}
+                                                    axisLine={false}
+                                                    tickLine={false}
+                                                />
+                                                <RechartsTooltip
+                                                    content={({ active, payload }) => {
+                                                        if (!active || !payload || !payload.length) return null
+                                                        const p = payload[0].payload
+                                                        return (
+                                                            <div className="rounded-lg border bg-popover p-2.5 text-xs shadow-md">
+                                                                <p className="font-semibold">{p.label}</p>
+                                                                <p className="mt-1">Leads: {p.leads}</p>
+                                                                {p.spend > 0 && (
+                                                                    <p>Spend: {fmtMoney(p.spend, currency)}</p>
+                                                                )}
+                                                                {p.changeSummary && (
+                                                                    <p className="mt-1 font-medium text-emerald-700 dark:text-emerald-400">
+                                                                        Change: {p.changeSummary}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        )
+                                                    }}
+                                                />
+                                                {annotatedChartPoint && (
+                                                    <ReferenceLine
+                                                        x={annotatedChartPoint.label}
+                                                        stroke="#047857"
+                                                        strokeDasharray="3 3"
                                                     />
-                                                </div>
-                                                <div className="text-right tabular-nums">
-                                                    <span className="font-medium">{day.leads}</span>
-                                                    <span className="text-muted-foreground"> leads</span>
-                                                    {day.spend > 0 && (
-                                                        <span className="text-amber-600 ml-1">· {fmtMoney(day.spend, currency)}</span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        ))}
+                                                )}
+                                                <Bar dataKey="leads" radius={[6, 6, 0, 0]} maxBarSize={42}>
+                                                    {chartData.map((entry) => (
+                                                        <Cell
+                                                            key={entry.date}
+                                                            fill={entry.changeSummary ? "#047857" : "#059669"}
+                                                        />
+                                                    ))}
+                                                    <LabelList
+                                                        dataKey="leads"
+                                                        position="top"
+                                                        style={{ fontSize: 12, fontWeight: 600 }}
+                                                    />
+                                                </Bar>
+                                            </BarChart>
+                                        </ResponsiveContainer>
                                     </div>
                                 )}
                             </CardContent>
                         </Card>
+
+                        {/* Conversion breakdown */}
+                        <Card className="lg:col-span-5">
+                            <CardHeader className="pb-3">
+                                <CardTitle className="text-base">Conversion breakdown</CardTitle>
+                            </CardHeader>
+                            <CardContent className="space-y-4">
+                                {funnelRows.map((row) => {
+                                    const widthPct = Math.max(
+                                        row.value > 0 ? 4 : 0,
+                                        Math.round((row.value / funnelMax) * 100)
+                                    )
+                                    return (
+                                        <div key={row.label} className="grid grid-cols-12 items-center gap-3">
+                                            <span className="col-span-4 text-sm text-muted-foreground">
+                                                {row.label}
+                                            </span>
+                                            <div className="col-span-6 h-3 overflow-hidden rounded-full bg-muted">
+                                                <div
+                                                    className="h-full rounded-full bg-emerald-700 transition-all dark:bg-emerald-500"
+                                                    style={{ width: `${widthPct}%` }}
+                                                />
+                                            </div>
+                                            <span className="col-span-2 text-right text-sm font-semibold tabular-nums">
+                                                {row.value}
+                                            </span>
+                                        </div>
+                                    )
+                                })}
+                            </CardContent>
+                        </Card>
                     </div>
 
-                    {/* Spend Entries Log */}
+                    {/* Change comparison table */}
                     <Card>
-                        <CardHeader className="pb-3">
-                            <CardTitle className="text-base flex items-center gap-2">
-                                <DollarSign className="h-4 w-4" />
-                                Ad Spend Log
-                            </CardTitle>
-                            <CardDescription>
-                                Optional dated spend entries so CPL and Cost per Sale calculate automatically.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            {canEdit && (
-                                <form onSubmit={handleAddSpend} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end rounded-lg border p-3 bg-muted/20">
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Date</Label>
-                                        <Input type="date" value={spendDate} onChange={(e) => setSpendDate(e.target.value)} required />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Amount ({currency})</Label>
-                                        <Input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            placeholder="150.00"
-                                            value={spendAmount}
-                                            onChange={(e) => setSpendAmount(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Impressions (opt)</Label>
-                                        <Input
-                                            type="number"
-                                            min="0"
-                                            placeholder="—"
-                                            value={spendImpressions}
-                                            onChange={(e) => setSpendImpressions(e.target.value)}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Clicks (opt)</Label>
-                                        <Input
-                                            type="number"
-                                            min="0"
-                                            placeholder="—"
-                                            value={spendClicks}
-                                            onChange={(e) => setSpendClicks(e.target.value)}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Notes (opt)</Label>
-                                        <Input
-                                            placeholder="Weekly Meta spend"
-                                            value={spendNotes}
-                                            onChange={(e) => setSpendNotes(e.target.value)}
-                                        />
-                                    </div>
-                                    <Button type="submit" disabled={savingSpend || !spendAmount}>
-                                        {savingSpend ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4 mr-1" />}
-                                        Log Spend
-                                    </Button>
-                                </form>
-                            )}
-
-                            {spendEntries.length === 0 ? (
-                                <p className="text-sm text-muted-foreground text-center py-4">
-                                    No spend logged yet. CPL and Cost per Sale appear once spend is recorded.
-                                </p>
-                            ) : (
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Date</TableHead>
-                                            <TableHead className="text-right">Amount</TableHead>
-                                            <TableHead className="text-right">Impressions</TableHead>
-                                            <TableHead className="text-right">Clicks</TableHead>
-                                            <TableHead>Notes</TableHead>
-                                            <TableHead>Logged By</TableHead>
-                                            {canEdit && <TableHead className="w-[50px]" />}
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {spendEntries.map((entry) => (
-                                            <TableRow key={entry.id}>
-                                                <TableCell className="font-mono text-xs">{entry.spend_date}</TableCell>
-                                                <TableCell className="text-right font-medium tabular-nums">
-                                                    {fmtMoney(entry.amount, entry.currency)}
-                                                </TableCell>
-                                                <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
-                                                    {entry.impressions != null ? entry.impressions.toLocaleString() : "—"}
-                                                </TableCell>
-                                                <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
-                                                    {entry.clicks != null ? entry.clicks.toLocaleString() : "—"}
-                                                </TableCell>
-                                                <TableCell className="text-xs text-muted-foreground">{entry.notes || "—"}</TableCell>
-                                                <TableCell className="text-xs text-muted-foreground">{entry.created_by_name || "—"}</TableCell>
-                                                {canEdit && (
-                                                    <TableCell>
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            className="h-7 w-7 text-destructive"
-                                                            onClick={() => handleDeleteSpend(entry.id)}
-                                                        >
-                                                            <Trash2 className="h-3.5 w-3.5" />
-                                                        </Button>
-                                                    </TableCell>
-                                                )}
-                                            </TableRow>
+                        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pb-3">
+                            <CardTitle className="text-base">Change comparison</CardTitle>
+                            {(analytics?.change_comparisons || []).length > 1 && (
+                                <Select value={selectedComparisonId} onValueChange={setSelectedComparisonId}>
+                                    <SelectTrigger className="w-[260px]">
+                                        <SelectValue placeholder="Select logged change" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {(analytics?.change_comparisons || []).map((c) => (
+                                            <SelectItem key={c.change_log_id} value={c.change_log_id}>
+                                                {fmtShortDate(c.effective_date)} · {c.summary}
+                                            </SelectItem>
                                         ))}
-                                    </TableBody>
-                                </Table>
+                                    </SelectContent>
+                                </Select>
                             )}
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-
-                {/* TAB 2: LEADS */}
-                <TabsContent value="leads" className="space-y-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="relative flex-1 max-w-sm">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                            <Input
-                                value={leadSearch}
-                                onChange={(e) => setLeadSearch(e.target.value)}
-                                placeholder="Search name, phone, email, ZIP..."
-                                className="pl-9"
-                            />
-                        </div>
-                        <Select value={leadStageFilter} onValueChange={setLeadStageFilter}>
-                            <SelectTrigger className="w-[180px]">
-                                <SelectValue placeholder="Filter stage" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">All stages</SelectItem>
-                                <SelectItem value="interested">Interested / Engaged</SelectItem>
-                                <SelectItem value="converted">Converted / Sold</SelectItem>
-                                {(analytics?.stage_breakdown || []).map((st) => (
-                                    <SelectItem key={st.stage_id} value={st.stage_name}>
-                                        {st.display_name} ({st.count})
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-
-                    <Card>
-                        <CardContent className="p-0">
-                            {(analytics?.leads || []).length === 0 ? (
-                                <p className="text-sm text-muted-foreground text-center py-12">
-                                    No leads match this filter.
+                        </CardHeader>
+                        <CardContent>
+                            {!selectedComparison ? (
+                                <p className="py-6 text-center text-sm text-muted-foreground">
+                                    Log a budget or campaign change to compare before-and-after spend, leads, and CPL.
                                 </p>
                             ) : (
-                                <div className="overflow-x-auto">
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>Customer</TableHead>
-                                                <TableHead>Phone</TableHead>
-                                                <TableHead>ZIP</TableHead>
-                                                <TableHead>Stage</TableHead>
-                                                <TableHead>Agent</TableHead>
-                                                <TableHead>Appointment</TableHead>
-                                                <TableHead>Received</TableHead>
-                                                <TableHead className="w-[60px]" />
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
-                                            {analytics!.leads.map((lead) => (
-                                                <TableRow key={lead.id}>
-                                                    <TableCell>
-                                                        <div className="flex items-center gap-1.5">
-                                                            <Link
-                                                                href={`/leads/${lead.id}`}
-                                                                className="font-medium hover:underline text-sm"
-                                                            >
-                                                                {lead.customer_name}
-                                                            </Link>
-                                                            {lead.is_multi_campaign && (
-                                                                <span title="Appeared in multiple campaigns">
-                                                                    <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
-                                                                </span>
-                                                            )}
-                                                        </div>
+                                <div className="space-y-2">
+                                    <p className="text-xs text-muted-foreground">
+                                        Comparing 3 days before vs 3 days after{" "}
+                                        <span className="font-medium text-foreground">
+                                            {selectedComparison.summary} ({fmtShortDate(selectedComparison.effective_date)})
+                                        </span>
+                                    </p>
+                                    <div className="overflow-hidden rounded-lg border">
+                                        <Table>
+                                            <TableHeader>
+                                                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                                                    <TableHead>Period</TableHead>
+                                                    <TableHead>Spend</TableHead>
+                                                    <TableHead>Leads</TableHead>
+                                                    <TableHead>CPL</TableHead>
+                                                </TableRow>
+                                            </TableHeader>
+                                            <TableBody>
+                                                <TableRow>
+                                                    <TableCell className="font-medium">
+                                                        {selectedComparison.before.period_label}
                                                     </TableCell>
-                                                    <TableCell className="text-xs font-mono">{lead.phone || "—"}</TableCell>
-                                                    <TableCell className="text-xs">{lead.postal_code || "—"}</TableCell>
-                                                    <TableCell>
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="text-xs"
-                                                            style={
-                                                                lead.stage_color
-                                                                    ? { borderColor: lead.stage_color, color: lead.stage_color }
-                                                                    : undefined
-                                                            }
-                                                        >
-                                                            {lead.stage_display_name}
-                                                        </Badge>
+                                                    <TableCell className="tabular-nums">
+                                                        {fmtMoney(selectedComparison.before.spend, currency)}
                                                     </TableCell>
-                                                    <TableCell className="text-xs text-muted-foreground">
-                                                        {lead.assigned_to_name || "Unassigned"}
+                                                    <TableCell className="tabular-nums">
+                                                        {selectedComparison.before.leads}
                                                     </TableCell>
-                                                    <TableCell className="text-xs capitalize text-muted-foreground">
-                                                        {lead.appointment_status ? lead.appointment_status.replace("_", " ") : "—"}
-                                                    </TableCell>
-                                                    <TableCell className="text-xs text-muted-foreground">
-                                                        {lead.created_at
-                                                            ? formatDistanceToNow(new Date(lead.created_at), { addSuffix: true })
+                                                    <TableCell className="tabular-nums">
+                                                        {selectedComparison.before.cpl != null
+                                                            ? fmtMoney(selectedComparison.before.cpl, currency)
                                                             : "—"}
                                                     </TableCell>
-                                                    <TableCell>
-                                                        <Button variant="ghost" size="icon" className="h-7 w-7" asChild>
-                                                            <Link href={`/leads/${lead.id}`}>
-                                                                <ExternalLink className="h-3.5 w-3.5" />
-                                                            </Link>
-                                                        </Button>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell className="font-medium">
+                                                        {selectedComparison.after.period_label}
+                                                    </TableCell>
+                                                    <TableCell className="tabular-nums">
+                                                        {fmtMoney(selectedComparison.after.spend, currency)}
+                                                    </TableCell>
+                                                    <TableCell className="tabular-nums">
+                                                        {selectedComparison.after.leads}
+                                                    </TableCell>
+                                                    <TableCell className="tabular-nums">
+                                                        {selectedComparison.after.cpl != null
+                                                            ? fmtMoney(selectedComparison.after.cpl, currency)
+                                                            : "—"}
                                                     </TableCell>
                                                 </TableRow>
-                                            ))}
-                                        </TableBody>
-                                    </Table>
+                                            </TableBody>
+                                        </Table>
+                                    </div>
                                 </div>
                             )}
                         </CardContent>
                     </Card>
-                </TabsContent>
+                </div>
+            )}
 
-                {/* TAB 3: CHANGE HISTORY & NOTES */}
-                <TabsContent value="history" className="grid gap-4 lg:grid-cols-2">
-                    {/* Change History */}
-                    <Card>
-                        <CardHeader className="pb-3">
-                            <CardTitle className="text-base flex items-center gap-2">
-                                <History className="h-4 w-4" />
-                                Change History
-                            </CardTitle>
-                            <CardDescription>
-                                CRM edits are logged automatically. Super Admin can also log changes made in Ads Manager.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
+            {/* ================= LEADS TAB ================= */}
+            {activeTab === "leads" && (
+                <Card>
+                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-3">
+                        <CardTitle className="text-base">
+                            Campaign leads ({analytics?.leads_total ?? 0})
+                        </CardTitle>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative">
+                                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                <Input
+                                    value={leadSearch}
+                                    onChange={(e) => setLeadSearch(e.target.value)}
+                                    placeholder="Search name, phone, ZIP…"
+                                    className="w-[220px] pl-8"
+                                />
+                            </div>
+                            <Select value={leadStageFilter} onValueChange={setLeadStageFilter}>
+                                <SelectTrigger className="w-[150px]">
+                                    <SelectValue placeholder="All stages" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All stages</SelectItem>
+                                    <SelectItem value="new">New</SelectItem>
+                                    <SelectItem value="contacted">Contacted</SelectItem>
+                                    <SelectItem value="interested">Interested</SelectItem>
+                                    <SelectItem value="converted">Sold</SelectItem>
+                                    <SelectItem value="lost">Lost</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="overflow-x-auto">
+                        {!analytics?.leads?.length ? (
+                            <p className="py-10 text-center text-sm text-muted-foreground">
+                                No leads match the current filters.
+                            </p>
+                        ) : (
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>Customer</TableHead>
+                                        <TableHead>Phone</TableHead>
+                                        <TableHead>Stage</TableHead>
+                                        <TableHead>Assigned</TableHead>
+                                        <TableHead>Appointment</TableHead>
+                                        <TableHead className="text-right">Created</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {analytics.leads.map((lead) => (
+                                        <TableRow key={lead.id}>
+                                            <TableCell>
+                                                <Link
+                                                    href={`/leads/${lead.id}`}
+                                                    className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                                                >
+                                                    {lead.customer_name}
+                                                    {lead.is_multi_campaign && (
+                                                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                                                    )}
+                                                </Link>
+                                            </TableCell>
+                                            <TableCell className="text-sm text-muted-foreground">
+                                                {lead.phone || "—"}
+                                            </TableCell>
+                                            <TableCell>
+                                                <Badge variant="outline">{lead.stage_display_name}</Badge>
+                                            </TableCell>
+                                            <TableCell className="text-sm text-muted-foreground">
+                                                {lead.assigned_to_name || "Unassigned"}
+                                            </TableCell>
+                                            <TableCell className="text-sm capitalize text-muted-foreground">
+                                                {lead.appointment_status
+                                                    ? lead.appointment_status.replace(/_/g, " ")
+                                                    : "—"}
+                                            </TableCell>
+                                            <TableCell className="text-right text-xs text-muted-foreground">
+                                                {lead.created_at ? fmtShortDate(lead.created_at) : "—"}
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        )}
+                    </CardContent>
+                </Card>
+            )}
+
+            {/* ================= CHANGES TAB (Journal + Spend) ================= */}
+            {activeTab === "changes" && (
+                <div className="grid gap-5 lg:grid-cols-12">
+                    <Card className="lg:col-span-7">
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                            <CardTitle className="text-base">Change history ({changeLogs.length})</CardTitle>
                             {canEdit && (
-                                <form onSubmit={handleAddChangeLog} className="space-y-2.5 rounded-lg border p-3 bg-muted/20">
-                                    <div className="grid gap-2 sm:grid-cols-2">
-                                        <Select value={changeCategory} onValueChange={(v) => setChangeCategory(v as ChangeCategory)}>
-                                            <SelectTrigger className="h-8 text-xs">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="budget">Budget</SelectItem>
-                                                <SelectItem value="audience">Audience / Location</SelectItem>
-                                                <SelectItem value="ad_copy">Ad Copy / Creative</SelectItem>
-                                                <SelectItem value="status">Status</SelectItem>
-                                                <SelectItem value="schedule">Schedule</SelectItem>
-                                                <SelectItem value="other">Other</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                        <Input
-                                            type="date"
-                                            className="h-8 text-xs"
-                                            value={changeReviewDate}
-                                            onChange={(e) => setChangeReviewDate(e.target.value)}
-                                            title="Optional review date"
-                                        />
-                                    </div>
-                                    <Input
-                                        className="h-8 text-xs"
-                                        placeholder="What changed? e.g. Daily budget increased $50 → $75"
-                                        value={changeSummary}
-                                        onChange={(e) => setChangeSummary(e.target.value)}
-                                        required
-                                    />
-                                    <div className="grid gap-2 sm:grid-cols-2">
-                                        <Input
-                                            className="h-8 text-xs"
-                                            placeholder="Previous value (opt)"
-                                            value={changePrev}
-                                            onChange={(e) => setChangePrev(e.target.value)}
-                                        />
-                                        <Input
-                                            className="h-8 text-xs"
-                                            placeholder="New value (opt)"
-                                            value={changeNext}
-                                            onChange={(e) => setChangeNext(e.target.value)}
-                                        />
-                                    </div>
-                                    <Textarea
-                                        rows={2}
-                                        className="text-xs"
-                                        placeholder="Reason / hypothesis (opt)"
-                                        value={changeReason}
-                                        onChange={(e) => setChangeReason(e.target.value)}
-                                    />
-                                    <Button type="submit" size="sm" disabled={savingChange || !changeSummary.trim()}>
-                                        {savingChange ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Plus className="h-3.5 w-3.5 mr-1" />}
-                                        Log Change
-                                    </Button>
-                                </form>
+                                <Button size="sm" variant="outline" onClick={() => setLogModalOpen(true)}>
+                                    <Plus className="mr-1 h-3.5 w-3.5" />
+                                    Log change
+                                </Button>
                             )}
-
+                        </CardHeader>
+                        <CardContent className="space-y-3">
                             {changeLogs.length === 0 ? (
-                                <p className="text-sm text-muted-foreground text-center py-6">
+                                <p className="py-8 text-center text-sm text-muted-foreground">
                                     No changes recorded yet.
                                 </p>
                             ) : (
-                                <div className="space-y-3">
-                                    {changeLogs.map((log) => (
-                                        <div key={log.id} className="rounded-lg border p-3 space-y-1.5">
-                                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                <div className="flex items-center gap-1.5">
-                                                    <Badge variant="outline" className="text-[10px] capitalize">
-                                                        {log.category.replace("_", " ")}
-                                                    </Badge>
-                                                    {log.is_manual && (
-                                                        <Badge variant="secondary" className="text-[10px]">
-                                                            Manual
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                                <span className="text-[11px] text-muted-foreground">
-                                                    {format(new Date(log.effective_at), "MMM d, yyyy · h:mm a")}
-                                                </span>
+                                changeLogs.map((log) => (
+                                    <div key={log.id} className="rounded-lg border p-3.5 space-y-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {fmtShortDate(log.effective_at)}
+                                                    {log.created_by_name ? ` · ${log.created_by_name}` : ""}
+                                                </p>
+                                                <p className="font-medium">{log.summary}</p>
                                             </div>
-                                            <div className="text-sm font-medium">{log.summary}</div>
-                                            {(log.previous_value || log.new_value) && (
-                                                <div className="text-xs text-muted-foreground">
-                                                    {log.previous_value && <span className="line-through mr-1.5">{log.previous_value}</span>}
-                                                    {log.new_value && <span className="text-foreground font-medium">→ {log.new_value}</span>}
-                                                </div>
-                                            )}
-                                            {log.reason && (
-                                                <div className="text-xs text-muted-foreground">
-                                                    <span className="font-medium text-foreground">Reason:</span> {log.reason}
-                                                </div>
-                                            )}
-                                            {log.actual_outcome && (
-                                                <div className="text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 rounded px-2 py-1">
-                                                    <span className="font-medium">Outcome:</span> {log.actual_outcome}
-                                                </div>
-                                            )}
-                                            <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
-                                                <span>{log.created_by_name || "System"}</span>
-                                                {canEdit && editingOutcomeId !== log.id && (
-                                                    <button
-                                                        type="button"
-                                                        className="text-primary hover:underline"
+                                            <Badge variant="outline" className="capitalize">
+                                                {log.category.replace(/_/g, " ")}
+                                            </Badge>
+                                        </div>
+                                        {(log.previous_value || log.new_value) && (
+                                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                                {log.previous_value && (
+                                                    <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
+                                                        {log.previous_value}
+                                                    </span>
+                                                )}
+                                                {log.previous_value && log.new_value && (
+                                                    <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                                                )}
+                                                {log.new_value && (
+                                                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                        {log.new_value}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
+                                        {log.reason && (
+                                            <p className="text-sm text-muted-foreground">Reason: {log.reason}</p>
+                                        )}
+                                        {log.review_date && (
+                                            <p className="text-xs text-muted-foreground">
+                                                Review date: {log.review_date}
+                                            </p>
+                                        )}
+                                        {editingOutcomeId === log.id ? (
+                                            <div className="flex gap-2 pt-1">
+                                                <Input
+                                                    value={outcomeDraft}
+                                                    onChange={(e) => setOutcomeDraft(e.target.value)}
+                                                    placeholder="Record actual outcome…"
+                                                    className="h-8 text-xs"
+                                                />
+                                                <Button size="sm" className="h-8" onClick={() => handleSaveOutcome(log.id)}>
+                                                    Save
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    className="h-8"
+                                                    onClick={() => setEditingOutcomeId(null)}
+                                                >
+                                                    Cancel
+                                                </Button>
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center justify-between pt-1">
+                                                <span className="text-xs text-muted-foreground">
+                                                    {log.actual_outcome ? `Outcome: ${log.actual_outcome}` : ""}
+                                                </span>
+                                                {canEdit && (
+                                                    <Button
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        className="h-7 text-xs"
                                                         onClick={() => {
                                                             setEditingOutcomeId(log.id)
                                                             setOutcomeDraft(log.actual_outcome || "")
                                                         }}
                                                     >
                                                         {log.actual_outcome ? "Edit outcome" : "Add outcome"}
-                                                    </button>
+                                                    </Button>
                                                 )}
                                             </div>
-                                            {canEdit && editingOutcomeId === log.id && (
-                                                <div className="flex gap-2 pt-1">
-                                                    <Input
-                                                        className="h-8 text-xs"
-                                                        value={outcomeDraft}
-                                                        onChange={(e) => setOutcomeDraft(e.target.value)}
-                                                        placeholder="What happened after this change?"
-                                                    />
-                                                    <Button size="sm" className="h-8" onClick={() => handleSaveOutcome(log.id)}>
-                                                        Save
-                                                    </Button>
-                                                    <Button
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        className="h-8"
-                                                        onClick={() => setEditingOutcomeId(null)}
-                                                    >
-                                                        Cancel
-                                                    </Button>
-                                                </div>
+                                        )}
+                                    </div>
+                                ))
+                            )}
+                        </CardContent>
+                    </Card>
+
+                    {/* Spend Log */}
+                    <Card className="lg:col-span-5">
+                        <CardHeader className="pb-3">
+                            <CardTitle className="flex items-center gap-1.5 text-base">
+                                <DollarSign className="h-4 w-4 text-emerald-700" />
+                                Ad spend log
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-4">
+                            {canEdit && (
+                                <form onSubmit={handleAddSpend} className="space-y-3 rounded-lg border p-3">
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div className="space-y-1">
+                                            <Label className="text-xs">Date</Label>
+                                            <Input
+                                                type="date"
+                                                value={spendDate}
+                                                onChange={(e) => setSpendDate(e.target.value)}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label className="text-xs">Amount ({currency})</Label>
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                step="0.01"
+                                                placeholder="90.00"
+                                                value={spendAmount}
+                                                onChange={(e) => setSpendAmount(e.target.value)}
+                                                required
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <Input
+                                            type="number"
+                                            min={0}
+                                            placeholder="Impressions (opt)"
+                                            value={spendImpressions}
+                                            onChange={(e) => setSpendImpressions(e.target.value)}
+                                        />
+                                        <Input
+                                            type="number"
+                                            min={0}
+                                            placeholder="Clicks (opt)"
+                                            value={spendClicks}
+                                            onChange={(e) => setSpendClicks(e.target.value)}
+                                        />
+                                    </div>
+                                    <Input
+                                        placeholder="Notes (optional)"
+                                        value={spendNotes}
+                                        onChange={(e) => setSpendNotes(e.target.value)}
+                                    />
+                                    <Button
+                                        type="submit"
+                                        size="sm"
+                                        disabled={savingSpend}
+                                        className="w-full bg-emerald-800 text-white hover:bg-emerald-900"
+                                    >
+                                        {savingSpend && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                                        Log spend
+                                    </Button>
+                                </form>
+                            )}
+
+                            {spendEntries.length === 0 ? (
+                                <p className="py-4 text-center text-sm text-muted-foreground">
+                                    No spend entries logged yet.
+                                </p>
+                            ) : (
+                                <div className="space-y-2">
+                                    {spendEntries.map((entry) => (
+                                        <div
+                                            key={entry.id}
+                                            className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
+                                        >
+                                            <div>
+                                                <p className="font-medium tabular-nums">
+                                                    {fmtMoney(entry.amount, entry.currency)} · {entry.spend_date}
+                                                </p>
+                                                {entry.notes && (
+                                                    <p className="text-xs text-muted-foreground">{entry.notes}</p>
+                                                )}
+                                            </div>
+                                            {canEdit && (
+                                                <Button
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                                    onClick={() => handleDeleteSpend(entry.id)}
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
                                             )}
                                         </div>
                                     ))}
@@ -1199,360 +1558,457 @@ export default function CampaignDetailPage() {
                             )}
                         </CardContent>
                     </Card>
+                </div>
+            )}
 
-                    {/* Campaign Notes */}
-                    <Card>
-                        <CardHeader className="pb-3">
-                            <CardTitle className="text-base flex items-center gap-2">
-                                <StickyNote className="h-4 w-4" />
-                                Campaign Notes
-                            </CardTitle>
-                            <CardDescription>
-                                Observations, BDC feedback, and next actions (separate from structured change logs).
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            {canEdit && (
-                                <form onSubmit={handleAddNote} className="space-y-2.5 rounded-lg border p-3 bg-muted/20">
+            {/* ================= NOTES TAB ================= */}
+            {activeTab === "notes" && (
+                <div className="space-y-4">
+                    {canEdit && (
+                        <Card>
+                            <CardContent className="pt-5">
+                                <form onSubmit={handleAddNote} className="space-y-3">
                                     <Textarea
                                         rows={3}
-                                        className="text-sm"
-                                        placeholder="Add a note about lead quality, dealership feedback, or next actions..."
-                                        value={noteContent}
-                                        onChange={(e) => setNoteContent(e.target.value)}
+                                        placeholder="Add an internal team note (e.g. store feedback, lead quality checks)…"
+                                        value={newNoteContent}
+                                        onChange={(e) => setNewNoteContent(e.target.value)}
                                         required
                                     />
                                     <div className="flex items-center justify-between">
-                                        <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
-                                            <Switch checked={notePinned} onCheckedChange={setNotePinned} />
-                                            Pin to top
+                                        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                                            <input
+                                                type="checkbox"
+                                                checked={newNotePinned}
+                                                onChange={(e) => setNewNotePinned(e.target.checked)}
+                                                className="rounded border"
+                                            />
+                                            Pin to Overview sidebar
                                         </label>
-                                        <Button type="submit" size="sm" disabled={savingNote || !noteContent.trim()}>
-                                            {savingNote ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Plus className="h-3.5 w-3.5 mr-1" />}
-                                            Add Note
+                                        <Button
+                                            type="submit"
+                                            size="sm"
+                                            disabled={savingNote}
+                                            className="bg-emerald-800 text-white hover:bg-emerald-900"
+                                        >
+                                            {savingNote && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                                            Add note
                                         </Button>
                                     </div>
                                 </form>
-                            )}
+                            </CardContent>
+                        </Card>
+                    )}
 
-                            {notes.length === 0 ? (
-                                <p className="text-sm text-muted-foreground text-center py-6">No notes yet.</p>
-                            ) : (
-                                <div className="space-y-2.5">
-                                    {notes.map((n) => (
-                                        <div
-                                            key={n.id}
-                                            className={`rounded-lg border p-3 space-y-1.5 ${
-                                                n.is_pinned ? "border-amber-500/40 bg-amber-500/5" : ""
-                                            }`}
-                                        >
-                                            <div className="flex items-start justify-between gap-2">
-                                                <p className="text-sm whitespace-pre-wrap">{n.content}</p>
-                                                {canEdit && (
-                                                    <div className="flex items-center gap-0.5 shrink-0">
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            className="h-7 w-7"
-                                                            title={n.is_pinned ? "Unpin" : "Pin"}
-                                                            onClick={() => handleTogglePin(n)}
-                                                        >
-                                                            {n.is_pinned ? (
-                                                                <PinOff className="h-3.5 w-3.5 text-amber-600" />
-                                                            ) : (
-                                                                <Pin className="h-3.5 w-3.5" />
-                                                            )}
-                                                        </Button>
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            className="h-7 w-7 text-destructive"
-                                                            onClick={() => handleDeleteNote(n.id)}
-                                                        >
-                                                            <Trash2 className="h-3.5 w-3.5" />
-                                                        </Button>
-                                                    </div>
-                                                )}
+                    {notes.length === 0 ? (
+                        <Card>
+                            <CardContent className="py-10 text-center text-sm text-muted-foreground">
+                                No notes yet.
+                            </CardContent>
+                        </Card>
+                    ) : (
+                        <div className="space-y-3">
+                            {notes.map((note) => (
+                                <Card
+                                    key={note.id}
+                                    className={cn(
+                                        note.is_pinned &&
+                                            "border-amber-200/80 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/20"
+                                    )}
+                                >
+                                    <CardContent className="flex items-start justify-between gap-3 p-4">
+                                        <div className="space-y-1">
+                                            <p className="whitespace-pre-wrap text-sm">{note.content}</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                {note.created_by_name || "Team"} ·{" "}
+                                                {formatDistanceToNow(parseISO(note.created_at), {
+                                                    addSuffix: true,
+                                                })}
+                                            </p>
+                                        </div>
+                                        {canEdit && (
+                                            <div className="flex shrink-0 items-center gap-1">
+                                                <Button
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    className="h-8 w-8"
+                                                    onClick={() => handleTogglePin(note)}
+                                                    title={note.is_pinned ? "Unpin" : "Pin to Overview"}
+                                                >
+                                                    {note.is_pinned ? (
+                                                        <PinOff className="h-4 w-4 text-amber-600" />
+                                                    ) : (
+                                                        <Pin className="h-4 w-4 text-muted-foreground" />
+                                                    )}
+                                                </Button>
+                                                <Button
+                                                    size="icon"
+                                                    variant="ghost"
+                                                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                                                    onClick={() => handleDeleteNote(note.id)}
+                                                >
+                                                    <Trash2 className="h-4 w-4" />
+                                                </Button>
                                             </div>
-                                            <div className="text-[11px] text-muted-foreground flex items-center gap-2">
-                                                <span>{n.created_by_name || "Admin"}</span>
-                                                <span>·</span>
-                                                <span>{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-
-                {/* TAB 4: OPTIONAL ADVANCED CAMPAIGN SETTINGS */}
-                <TabsContent value="settings">
-                    <form onSubmit={handleSaveAdvanced} className="space-y-4">
-                        <div className="grid gap-4 lg:grid-cols-2">
-                            {/* Identity & Schedule */}
-                            <Card>
-                                <CardHeader className="pb-3">
-                                    <CardTitle className="text-base flex items-center gap-2">
-                                        <Calendar className="h-4 w-4" />
-                                        Identity & Schedule (Optional)
-                                    </CardTitle>
-                                    <CardDescription>
-                                        Track when this campaign started, its objective, and who owns it.
-                                    </CardDescription>
-                                </CardHeader>
-                                <CardContent className="space-y-3">
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Display Name</Label>
-                                        <Input
-                                            disabled={!canEdit}
-                                            value={advForm.display_name}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, display_name: e.target.value }))}
-                                        />
-                                    </div>
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Lead Language</Label>
-                                            <Select
-                                                disabled={!canEdit}
-                                                value={advForm.language}
-                                                onValueChange={(v) => setAdvForm((p) => ({ ...p, language: v as CampaignLanguage }))}
-                                            >
-                                                <SelectTrigger>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="es">Spanish (ES)</SelectItem>
-                                                    <SelectItem value="en">English (EN)</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Campaign Owner</Label>
-                                            <Input
-                                                disabled={!canEdit}
-                                                placeholder="Media buyer / owner"
-                                                value={advForm.owner_name}
-                                                onChange={(e) => setAdvForm((p) => ({ ...p, owner_name: e.target.value }))}
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Start Date</Label>
-                                            <Input
-                                                type="date"
-                                                disabled={!canEdit}
-                                                value={advForm.started_at}
-                                                onChange={(e) => setAdvForm((p) => ({ ...p, started_at: e.target.value }))}
-                                            />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">End Date (blank = ongoing)</Label>
-                                            <Input
-                                                type="date"
-                                                disabled={!canEdit}
-                                                value={advForm.ended_at}
-                                                onChange={(e) => setAdvForm((p) => ({ ...p, ended_at: e.target.value }))}
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Objective</Label>
-                                        <Input
-                                            disabled={!canEdit}
-                                            placeholder="e.g. Spanish SUV Lead Gen, Subprime Financing"
-                                            value={advForm.objective}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, objective: e.target.value }))}
-                                        />
-                                    </div>
-                                </CardContent>
-                            </Card>
-
-                            {/* Budget & Spend Config */}
-                            <Card>
-                                <CardHeader className="pb-3">
-                                    <CardTitle className="text-base flex items-center gap-2">
-                                        <DollarSign className="h-4 w-4" />
-                                        Budget Configuration (Optional)
-                                    </CardTitle>
-                                    <CardDescription>
-                                        Keep planned budget separate from actual spend entries logged on the Overview tab.
-                                    </CardDescription>
-                                </CardHeader>
-                                <CardContent className="space-y-3">
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Budget Type</Label>
-                                            <Select
-                                                disabled={!canEdit}
-                                                value={advForm.budget_type}
-                                                onValueChange={(v) => setAdvForm((p) => ({ ...p, budget_type: v as BudgetType }))}
-                                            >
-                                                <SelectTrigger>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="daily">Daily</SelectItem>
-                                                    <SelectItem value="lifetime">Lifetime</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Currency</Label>
-                                            <Input
-                                                disabled={!canEdit}
-                                                value={advForm.currency}
-                                                onChange={(e) => setAdvForm((p) => ({ ...p, currency: e.target.value.toUpperCase() }))}
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Budget Amount</Label>
-                                            <Input
-                                                type="number"
-                                                step="0.01"
-                                                min="0"
-                                                disabled={!canEdit}
-                                                placeholder="e.g. 75.00"
-                                                value={advForm.budget_amount}
-                                                onChange={(e) => setAdvForm((p) => ({ ...p, budget_amount: e.target.value }))}
-                                            />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">Planned Total Budget</Label>
-                                            <Input
-                                                type="number"
-                                                step="0.01"
-                                                min="0"
-                                                disabled={!canEdit}
-                                                placeholder="e.g. 2000.00"
-                                                value={advForm.planned_total_budget}
-                                                onChange={(e) => setAdvForm((p) => ({ ...p, planned_total_budget: e.target.value }))}
-                                            />
-                                        </div>
-                                    </div>
-                                </CardContent>
-                            </Card>
-
-                            {/* Audience & Offer */}
-                            <Card>
-                                <CardHeader className="pb-3">
-                                    <CardTitle className="text-base flex items-center gap-2">
-                                        <Target className="h-4 w-4" />
-                                        Audience & Offer (Optional)
-                                    </CardTitle>
-                                    <CardDescription>
-                                        Helps BDC agents understand who saw the ad and what was promised.
-                                    </CardDescription>
-                                </CardHeader>
-                                <CardContent className="space-y-3">
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Target Locations / ZIPs / Radius</Label>
-                                        <Input
-                                            disabled={!canEdit}
-                                            placeholder="e.g. Atlanta + 25mi, 30340, 30093"
-                                            value={advForm.target_locations}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, target_locations: e.target.value }))}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Targeting Notes (shown on lead hover)</Label>
-                                        <Textarea
-                                            rows={2}
-                                            disabled={!canEdit}
-                                            value={advForm.targeting_message}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, targeting_message: e.target.value }))}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Vehicle / Offer Promoted</Label>
-                                        <Textarea
-                                            rows={2}
-                                            disabled={!canEdit}
-                                            placeholder="e.g. Low down payment SUVs, ITIN accepted"
-                                            value={advForm.offer_details}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, offer_details: e.target.value }))}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Landing Page / Destination URL</Label>
-                                        <Input
-                                            disabled={!canEdit}
-                                            placeholder="https://carvamonos.com/..."
-                                            value={advForm.landing_page_url}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, landing_page_url: e.target.value }))}
-                                        />
-                                    </div>
-                                </CardContent>
-                            </Card>
-
-                            {/* Ad Copy & Form Details */}
-                            <Card>
-                                <CardHeader className="pb-3">
-                                    <CardTitle className="text-base flex items-center gap-2">
-                                        <FileText className="h-4 w-4" />
-                                        Ad Copy & Instant Form (Optional)
-                                    </CardTitle>
-                                    <CardDescription>
-                                        Reference copy shown to customers on Facebook/Instagram and the form questions.
-                                    </CardDescription>
-                                </CardHeader>
-                                <CardContent className="space-y-3">
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Ad Headline</Label>
-                                        <Input
-                                            disabled={!canEdit}
-                                            placeholder="Headline shown under the creative"
-                                            value={advForm.ad_headline}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, ad_headline: e.target.value }))}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Ad Primary Text</Label>
-                                        <Textarea
-                                            rows={3}
-                                            disabled={!canEdit}
-                                            placeholder="Main ad copy shown on Facebook/Instagram..."
-                                            value={advForm.ad_primary_text}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, ad_primary_text: e.target.value }))}
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs">Instant Form Intro / Questions / Consent</Label>
-                                        <Textarea
-                                            rows={3}
-                                            disabled={!canEdit}
-                                            placeholder="Summary of form intro, custom questions, and SMS consent wording..."
-                                            value={advForm.form_details}
-                                            onChange={(e) => setAdvForm((p) => ({ ...p, form_details: e.target.value }))}
-                                        />
-                                    </div>
-                                </CardContent>
-                            </Card>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            ))}
                         </div>
+                    )}
+                </div>
+            )}
 
-                        {canEdit && (
-                            <Card>
-                                <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            {/* ================= SETTINGS (UPDATE CAMPAIGN DETAILS) TAB ================= */}
+            {activeTab === "settings" && (
+                <form onSubmit={handleSaveSettings} className="space-y-5">
+                    <div className="grid gap-5 lg:grid-cols-2">
+                        {/* Left column */}
+                        <Card>
+                            <CardContent className="space-y-4 pt-5">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-name">
+                                        Campaign name <span className="text-destructive">*</span>
+                                    </Label>
                                     <Input
-                                        className="max-w-md"
-                                        placeholder="Optional reason for this update (logged to Change History)..."
-                                        value={advForm.change_reason}
-                                        onChange={(e) => setAdvForm((p) => ({ ...p, change_reason: e.target.value }))}
+                                        id="camp-name"
+                                        disabled={!canEdit}
+                                        value={formDisplayName}
+                                        onChange={(e) => setFormDisplayName(e.target.value)}
+                                        required
                                     />
-                                    <Button type="submit" disabled={savingAdv}>
-                                        {savingAdv ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-                                        Save Advanced Settings
-                                    </Button>
-                                </CardContent>
-                            </Card>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-dealership">
+                                        Dealership <span className="text-destructive">*</span>
+                                    </Label>
+                                    <Select
+                                        disabled={!canEdit || dealershipOptions.length === 0}
+                                        value={formDealershipId}
+                                        onValueChange={setFormDealershipId}
+                                    >
+                                        <SelectTrigger id="camp-dealership">
+                                            <SelectValue placeholder={campaign.dealership_name || "Select dealership"} />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {dealershipOptions.map((d) => (
+                                                <SelectItem key={d.id} value={d.id}>
+                                                    {d.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-owner">Owner</Label>
+                                    <Input
+                                        id="camp-owner"
+                                        disabled={!canEdit}
+                                        placeholder="e.g. Kabir"
+                                        value={formOwnerName}
+                                        onChange={(e) => setFormOwnerName(e.target.value)}
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="camp-status">Status</Label>
+                                        <Select
+                                            disabled={!canEdit}
+                                            value={formStatus}
+                                            onValueChange={(v) => setFormStatus(v as "active" | "inactive")}
+                                        >
+                                            <SelectTrigger id="camp-status">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="active">Active</SelectItem>
+                                                <SelectItem value="inactive">Inactive</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="camp-lang">Lead language</Label>
+                                        <Select
+                                            disabled={!canEdit}
+                                            value={formLanguage}
+                                            onValueChange={(v) => setFormLanguage(v as CampaignLanguage)}
+                                        >
+                                            <SelectTrigger id="camp-lang">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="es">Spanish (ES)</SelectItem>
+                                                <SelectItem value="en">English (EN)</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="camp-start">Start date</Label>
+                                        <Input
+                                            id="camp-start"
+                                            type="date"
+                                            disabled={!canEdit}
+                                            value={formStartDate}
+                                            onChange={(e) => setFormStartDate(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="camp-end">End date (blank = Ongoing)</Label>
+                                        <Input
+                                            id="camp-end"
+                                            type="date"
+                                            disabled={!canEdit}
+                                            value={formEndDate}
+                                            onChange={(e) => setFormEndDate(e.target.value)}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-budget">Daily budget</Label>
+                                    <div className="flex gap-2">
+                                        <Input
+                                            id="camp-budget"
+                                            type="number"
+                                            min={0}
+                                            step="0.01"
+                                            disabled={!canEdit}
+                                            placeholder="90"
+                                            value={formDailyBudget}
+                                            onChange={(e) => setFormDailyBudget(e.target.value)}
+                                            className="flex-1"
+                                        />
+                                        <Select
+                                            disabled={!canEdit}
+                                            value={formCurrency}
+                                            onValueChange={setFormCurrency}
+                                        >
+                                            <SelectTrigger className="w-[95px]">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="USD">USD</SelectItem>
+                                                <SelectItem value="CAD">CAD</SelectItem>
+                                                <SelectItem value="MXN">MXN</SelectItem>
+                                                <SelectItem value="EUR">EUR</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        {/* Right column */}
+                        <Card>
+                            <CardContent className="space-y-4 pt-5">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-internal-note">Internal notes</Label>
+                                    <Textarea
+                                        id="camp-internal-note"
+                                        rows={3}
+                                        disabled={!canEdit}
+                                        placeholder="Pinned note shown on Overview sidebar…"
+                                        value={formInternalNote}
+                                        onChange={(e) => setFormInternalNote(e.target.value)}
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-display-msg">Customer display message</Label>
+                                    <Textarea
+                                        id="camp-display-msg"
+                                        rows={3}
+                                        disabled={!canEdit}
+                                        placeholder="Welcome / targeting message for leads in this campaign…"
+                                        value={formDisplayMessage}
+                                        onChange={(e) => setFormDisplayMessage(e.target.value)}
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="camp-reason">Reason for change</Label>
+                                    <Textarea
+                                        id="camp-reason"
+                                        rows={3}
+                                        disabled={!canEdit}
+                                        placeholder="Why are you updating this campaign? (Recorded in the journal)"
+                                        value={formChangeReason}
+                                        onChange={(e) => setFormChangeReason(e.target.value)}
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="camp-eff-date">Effective date</Label>
+                                        <Input
+                                            id="camp-eff-date"
+                                            type="date"
+                                            disabled={!canEdit}
+                                            value={formEffectiveDate}
+                                            onChange={(e) => setFormEffectiveDate(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="camp-review-date">Review on (optional)</Label>
+                                        <Input
+                                            id="camp-review-date"
+                                            type="date"
+                                            disabled={!canEdit}
+                                            value={formReviewDate}
+                                            onChange={(e) => setFormReviewDate(e.target.value)}
+                                        />
+                                    </div>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </div>
+
+                    {/* Footer bar */}
+                    <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Info className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                            {canEdit
+                                ? "Changes appear in the campaign journal."
+                                : "View-only access. Super Admin and BDC can update campaign details."}
+                        </p>
+                        {canEdit && (
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => {
+                                        hydrateSettingsForm(campaign, notes)
+                                        setActiveTab("overview")
+                                    }}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={savingSettings}
+                                    className="bg-emerald-800 text-white hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                                >
+                                    {savingSettings && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                                    Save changes
+                                </Button>
+                            </div>
                         )}
+                    </div>
+                </form>
+            )}
+
+            {/* + Log Change Modal */}
+            <Dialog open={logModalOpen} onOpenChange={setLogModalOpen}>
+                <DialogContent className="max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Log campaign change</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={handleLogChange} className="space-y-4">
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                                <Label>Category</Label>
+                                <Select
+                                    value={changeCategory}
+                                    onValueChange={(v) => setChangeCategory(v as ChangeCategory)}
+                                >
+                                    <SelectTrigger>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="budget">Budget</SelectItem>
+                                        <SelectItem value="audience">Audience / Message</SelectItem>
+                                        <SelectItem value="ad_copy">Ad copy</SelectItem>
+                                        <SelectItem value="status">Status</SelectItem>
+                                        <SelectItem value="schedule">Schedule</SelectItem>
+                                        <SelectItem value="other">Other</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label>Effective date</Label>
+                                <Input
+                                    type="date"
+                                    value={changeEffectiveDate}
+                                    onChange={(e) => setChangeEffectiveDate(e.target.value)}
+                                    required
+                                />
+                            </div>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label>Summary *</Label>
+                            <Input
+                                placeholder="e.g. Increased daily budget"
+                                value={changeSummary}
+                                onChange={(e) => setChangeSummary(e.target.value)}
+                                required
+                            />
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                                <Label>Previous value</Label>
+                                <Input
+                                    placeholder="e.g. $75"
+                                    value={changePrev}
+                                    onChange={(e) => setChangePrev(e.target.value)}
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label>New value</Label>
+                                <Input
+                                    placeholder="e.g. $90"
+                                    value={changeNew}
+                                    onChange={(e) => setChangeNew(e.target.value)}
+                                />
+                            </div>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label>Reason</Label>
+                            <Textarea
+                                rows={2}
+                                placeholder="Why was this change made?"
+                                value={changeReason}
+                                onChange={(e) => setChangeReason(e.target.value)}
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label>Review on (optional)</Label>
+                            <Input
+                                type="date"
+                                value={changeReviewDate}
+                                onChange={(e) => setChangeReviewDate(e.target.value)}
+                            />
+                        </div>
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setLogModalOpen(false)}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={savingChange}
+                                className="bg-emerald-800 text-white hover:bg-emerald-900"
+                            >
+                                {savingChange && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                                Save to journal
+                            </Button>
+                        </DialogFooter>
                     </form>
-                </TabsContent>
-            </Tabs>
+                </DialogContent>
+            </Dialog>
+        </div>
+    )
+}
+
+function KpiMetric({ label, value }: { label: string; value: string }) {
+    return (
+        <div className="px-5 py-4">
+            <div className="text-2xl font-bold tracking-tight tabular-nums">{value}</div>
+            <div className="mt-0.5 text-xs text-muted-foreground">{label}</div>
         </div>
     )
 }

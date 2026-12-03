@@ -301,7 +301,8 @@ async def create_sync_source_with_mappings(
         db.add(source)
         await db.flush()  # Get source ID before creating mappings
         
-        # Create all campaign mappings
+        # Create all explicitly provided campaign mappings
+        created_mappings: List[CampaignMapping] = []
         for mapping_data in mappings_data:
             mapping = CampaignMapping(
                 sync_source_id=source.id,
@@ -320,7 +321,24 @@ async def create_sync_source_with_mappings(
             await db.flush()
             from app.services.campaign_version_service import ensure_current_version
             await ensure_current_version(db, mapping, current_user.id)
-        
+            created_mappings.append(mapping)
+
+        # Auto-discover any additional distinct valid campaigns present in the Google Sheet
+        try:
+            from app.services.google_sheets_sync import (
+                fetch_sheet_data,
+                auto_discover_campaign_mappings,
+            )
+            _headers, sheet_rows = await fetch_sheet_data(source.export_url)
+            if sheet_rows:
+                await auto_discover_campaign_mappings(db, source, sheet_rows, created_mappings)
+        except Exception as discover_err:
+            logger.warning(
+                "Initial campaign auto-discovery skipped for source '%s': %s",
+                source.name,
+                discover_err,
+            )
+
         await db.commit()
         
         # Reload with relationships
@@ -401,13 +419,37 @@ async def create_sync_source(
                 detail="Dealership not found"
             )
     
+    from app.core.access_scope import get_carvaminos_dealership_id
+
+    source_payload = source_in.model_dump()
+    if not source_payload.get("default_dealership_id"):
+        source_payload["default_dealership_id"] = await get_carvaminos_dealership_id(db)
+
     # Create sync source
     source = LeadSyncSource(
-        **source_in.model_dump(),
+        **source_payload,
         created_by=current_user.id,
     )
-    
+
     db.add(source)
+    await db.flush()
+
+    # Auto-discover all distinct valid campaigns present in the Google Sheet
+    try:
+        from app.services.google_sheets_sync import (
+            fetch_sheet_data,
+            auto_discover_campaign_mappings,
+        )
+        _headers, sheet_rows = await fetch_sheet_data(source.export_url)
+        if sheet_rows:
+            await auto_discover_campaign_mappings(db, source, sheet_rows, [])
+    except Exception as discover_err:
+        logger.warning(
+            "Initial campaign auto-discovery skipped for source '%s': %s",
+            source.name,
+            discover_err,
+        )
+
     await db.commit()
     await db.refresh(source)
     

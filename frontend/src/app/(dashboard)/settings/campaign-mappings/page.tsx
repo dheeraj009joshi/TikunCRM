@@ -132,7 +132,7 @@ export default function CampaignMappingsPage() {
 
     const { isSuperAdmin, isDealershipAdmin, isDealershipOwner, isBdc } = useRole()
     const canView = isSuperAdmin || isDealershipAdmin || isDealershipOwner || isBdc
-    const canEdit = isSuperAdmin
+    const canEdit = isSuperAdmin || isBdc
     const { toast } = useToast()
 
     const loadMappings = React.useCallback(async (showSpinner = false) => {

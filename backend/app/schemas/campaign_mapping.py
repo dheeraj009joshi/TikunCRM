@@ -271,7 +271,10 @@ class CampaignAdvancedSettingsUpdate(BaseModel):
     ad_primary_text: Optional[str] = Field(None, max_length=5000)
     ad_headline: Optional[str] = Field(None, max_length=255)
     form_details: Optional[str] = Field(None, max_length=4000)
+    internal_note: Optional[str] = Field(None, max_length=5000)
     change_reason: Optional[str] = Field(None, max_length=1000)
+    effective_at: Optional[datetime] = None
+    review_date: Optional[date] = None
 
 
 class CampaignSpendEntryCreate(BaseModel):
@@ -348,9 +351,40 @@ class CampaignNoteResponse(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+class ChangeComparisonPeriod(BaseModel):
+    period_label: str
+    start_date: str
+    end_date: str
+    spend: float = 0.0
+    spend_estimated: bool = False
+    leads: int = 0
+    cpl: Optional[float] = None
+
+
+class CampaignChangeComparison(BaseModel):
+    change_log_id: UUID
+    summary: str
+    category: str
+    effective_date: str
+    before: ChangeComparisonPeriod
+    after: ChangeComparisonPeriod
+
+
+class CampaignLeadIntake(BaseModel):
+    is_receiving: bool = False
+    status_label: str = "Paused"
+    last_lead_at: Optional[datetime] = None
+    sync_source_id: Optional[UUID] = None
+    sync_source_name: str = "Unknown"
+    last_synced_at: Optional[datetime] = None
+    last_sync_error: Optional[str] = None
+
+
 class CampaignDetailAnalyticsResponse(BaseModel):
     summary: CampaignMetricsBrief
     daily_trend: List[Dict[str, Any]] = Field(default_factory=list)
     stage_breakdown: List[Dict[str, Any]] = Field(default_factory=list)
     leads: List[Dict[str, Any]] = Field(default_factory=list)
     leads_total: int = 0
+    change_comparisons: List[CampaignChangeComparison] = Field(default_factory=list)
+    lead_intake: Optional[CampaignLeadIntake] = None

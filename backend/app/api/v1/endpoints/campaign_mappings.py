@@ -10,7 +10,7 @@ Campaign Mappings & Campaign Analytics Endpoints
   Sheets sync — manual add/delete is disabled.
 """
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
@@ -82,6 +82,25 @@ def get_campaign_viewer():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only managers, BDC agents, or super admins can access campaigns",
+            )
+        return current_user
+
+    return _check_role
+
+
+def get_campaign_editor():
+    """Super Admin and BDC can edit campaign details, journal changes, spend, and notes."""
+    async def _check_role(
+        current_user: User = Depends(deps.get_current_active_user),
+    ) -> User:
+        allowed_roles = {
+            UserRole.SUPER_ADMIN,
+            UserRole.BDC,
+        }
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin or BDC can update campaign details",
             )
         return current_user
 
@@ -229,6 +248,8 @@ def _add_change_log(
     new_value: Optional[str] = None,
     reason: Optional[str] = None,
     is_manual: bool = False,
+    effective_at: Optional[datetime] = None,
+    review_date: Optional[date] = None,
 ) -> None:
     db.add(
         CampaignChangeLog(
@@ -238,7 +259,8 @@ def _add_change_log(
             previous_value=previous_value,
             new_value=new_value,
             reason=(reason or "").strip() or None,
-            effective_at=utc_now(),
+            effective_at=effective_at or utc_now(),
+            review_date=review_date,
             is_manual=is_manual,
             created_by=user_id,
         )
@@ -366,6 +388,11 @@ async def get_campaign_analytics(
     """Detailed campaign funnel, daily trend, stage breakdown, and attributed leads."""
     mapping = await _load_mapping(db, mapping_id)
     await _assert_can_view_mapping(db, current_user, mapping)
+    daily_budget = (
+        float(mapping.budget_amount)
+        if (mapping.budget_amount is not None and (mapping.budget_type or "daily") == "daily")
+        else None
+    )
     data = await get_campaign_detail_analytics(
         db,
         mapping_id=mapping.id,
@@ -375,13 +402,38 @@ async def get_campaign_analytics(
         search=search,
         limit=limit,
         offset=offset,
+        default_daily_budget=daily_budget,
     )
+    src = mapping.sync_source
+    is_receiving = bool(
+        mapping.is_active
+        and src is not None
+        and src.is_active
+        and not src.last_sync_error
+    )
+    if src is not None and src.last_sync_error:
+        status_label = "Error"
+    elif is_receiving:
+        status_label = "Receiving"
+    else:
+        status_label = "Paused"
+
     return CampaignDetailAnalyticsResponse(
         summary=CampaignMetricsBrief(**data["summary"]),
         daily_trend=data["daily_trend"],
         stage_breakdown=data["stage_breakdown"],
         leads=data["leads"],
         leads_total=data["leads_total"],
+        change_comparisons=data.get("change_comparisons", []),
+        lead_intake={
+            "is_receiving": is_receiving,
+            "status_label": status_label,
+            "last_lead_at": data["summary"].get("last_lead_at"),
+            "sync_source_id": mapping.sync_source_id,
+            "sync_source_name": (src.display_name or src.name) if src else "Unknown",
+            "last_synced_at": src.last_synced_at if src else None,
+            "last_sync_error": src.last_sync_error if src else None,
+        },
     )
 
 
@@ -391,10 +443,11 @@ async def update_campaign_display_name(
     *,
     db: AsyncSession = Depends(get_db),
     update_in: CampaignMappingDisplayNameUpdate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
-    """Update display name, targeting message, and language (Super Admin only)."""
+    """Update display name, targeting message, and language (Super Admin & BDC)."""
     mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
 
     old_display_name = mapping.display_name
     old_targeting = mapping.targeting_message
@@ -452,10 +505,11 @@ async def update_campaign_status(
     *,
     db: AsyncSession = Depends(get_db),
     status_in: CampaignStatusUpdate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
-    """Toggle campaign Active / Inactive (Super Admin only)."""
+    """Toggle campaign Active / Inactive (Super Admin & BDC)."""
     mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     old_active = mapping.is_active
     mapping.is_active = status_in.is_active
     mapping.is_auto_mapped = False
@@ -485,38 +539,68 @@ async def update_campaign_advanced_settings(
     *,
     db: AsyncSession = Depends(get_db),
     update_in: CampaignAdvancedSettingsUpdate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
-    """Update optional advanced campaign settings (Super Admin only)."""
+    """Update campaign details and log changes to the campaign journal (Super Admin & BDC)."""
     mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     fields = update_in.model_fields_set
     reason = update_in.change_reason
+    effective_at = update_in.effective_at
+    review_date = update_in.review_date
 
-    def _log_if_changed(cat: str, label: str, old_val: Any, new_val: Any) -> None:
+    def _fmt_currency(val: Any, curr: str) -> str:
+        if val is None:
+            return "None"
+        try:
+            f = float(val)
+            sym = "$" if curr.upper() == "USD" else f"{curr.upper()} "
+            return f"{sym}{int(f)}" if f.is_integer() else f"{sym}{f:.2f}"
+        except (TypeError, ValueError):
+            return str(val)
+
+    def _log_if_changed(cat: str, label: str, old_val: Any, new_val: Any, custom_summary: Optional[str] = None) -> None:
         if old_val != new_val:
             _add_change_log(
                 db,
                 mapping.id,
                 current_user.id,
                 category=cat,
-                summary=f"{label} updated",
+                summary=custom_summary or f"{label} updated",
                 previous_value=str(old_val) if old_val is not None else None,
                 new_value=str(new_val) if new_val is not None else None,
                 reason=reason,
+                effective_at=effective_at,
+                review_date=review_date,
             )
 
+    logged_any = False
     version_changed = False
     if "display_name" in fields and update_in.display_name:
-        _log_if_changed("display_name", "Display name", mapping.display_name, update_in.display_name)
-        mapping.display_name = update_in.display_name.strip()
+        new_dn = update_in.display_name.strip()
+        if mapping.display_name != new_dn:
+            _log_if_changed("display_name", "Campaign name", mapping.display_name, new_dn)
+            logged_any = True
+        mapping.display_name = new_dn
         version_changed = True
     if "targeting_message" in fields:
         new_t = (update_in.targeting_message or "").strip() or None
-        _log_if_changed("audience", "Targeting notes", mapping.targeting_message, new_t)
+        if mapping.targeting_message != new_t:
+            lang_label = "Spanish" if (update_in.language or mapping.language) == "es" else "English"
+            _log_if_changed(
+                "audience",
+                "Customer display message",
+                mapping.targeting_message,
+                new_t,
+                custom_summary=f"Updated the {lang_label} welcome message",
+            )
+            logged_any = True
         mapping.targeting_message = new_t
         version_changed = True
     if "language" in fields and update_in.language:
-        _log_if_changed("language", "Language", mapping.language, update_in.language)
+        if mapping.language != update_in.language:
+            _log_if_changed("language", "Language", mapping.language, update_in.language)
+            logged_any = True
         mapping.language = update_in.language
     if "dealership_id" in fields:
         mapping.dealership_id = update_in.dealership_id
@@ -531,51 +615,135 @@ async def update_campaign_advanced_settings(
                 previous_value="Active" if mapping.is_active else "Inactive",
                 new_value="Active" if update_in.is_active else "Inactive",
                 reason=reason,
+                effective_at=effective_at,
+                review_date=review_date,
             )
+            logged_any = True
             mapping.is_active = update_in.is_active
     if "started_at" in fields:
-        _log_if_changed("schedule", "Start date", mapping.started_at, update_in.started_at)
+        if mapping.started_at != update_in.started_at:
+            _log_if_changed("schedule", "Start date", mapping.started_at, update_in.started_at)
+            logged_any = True
         mapping.started_at = update_in.started_at
     if "ended_at" in fields:
-        _log_if_changed("schedule", "End date", mapping.ended_at, update_in.ended_at)
+        if mapping.ended_at != update_in.ended_at:
+            _log_if_changed("schedule", "End date", mapping.ended_at, update_in.ended_at)
+            logged_any = True
         mapping.ended_at = update_in.ended_at
     if "objective" in fields:
         mapping.objective = (update_in.objective or "").strip() or None
     if "owner_name" in fields:
-        mapping.owner_name = (update_in.owner_name or "").strip() or None
+        new_owner = (update_in.owner_name or "").strip() or None
+        if mapping.owner_name != new_owner:
+            _log_if_changed("other", "Owner", mapping.owner_name, new_owner)
+            logged_any = True
+        mapping.owner_name = new_owner
     if "currency" in fields and update_in.currency:
         mapping.currency = update_in.currency.strip().upper()
     if "budget_type" in fields:
-        _log_if_changed("budget", "Budget type", mapping.budget_type, update_in.budget_type)
+        if mapping.budget_type != update_in.budget_type:
+            _log_if_changed("budget", "Budget type", mapping.budget_type, update_in.budget_type)
+            logged_any = True
         mapping.budget_type = update_in.budget_type
     if "budget_amount" in fields:
-        _log_if_changed("budget", "Budget amount", mapping.budget_amount, update_in.budget_amount)
+        if mapping.budget_amount != update_in.budget_amount:
+            curr = mapping.currency or "USD"
+            btype = (mapping.budget_type or "daily").lower()
+            prev_f = float(mapping.budget_amount) if mapping.budget_amount is not None else None
+            new_f = float(update_in.budget_amount) if update_in.budget_amount is not None else None
+            if prev_f is not None and new_f is not None and new_f > prev_f:
+                summary = f"Increased {btype} budget"
+            elif prev_f is not None and new_f is not None and new_f < prev_f:
+                summary = f"Decreased {btype} budget"
+            else:
+                summary = f"Updated {btype} budget"
+            _add_change_log(
+                db,
+                mapping.id,
+                current_user.id,
+                category="budget",
+                summary=summary,
+                previous_value=_fmt_currency(mapping.budget_amount, curr) if mapping.budget_amount is not None else None,
+                new_value=_fmt_currency(update_in.budget_amount, curr) if update_in.budget_amount is not None else None,
+                reason=reason,
+                effective_at=effective_at,
+                review_date=review_date,
+            )
+            logged_any = True
         mapping.budget_amount = update_in.budget_amount
     if "planned_total_budget" in fields:
-        _log_if_changed("budget", "Planned total budget", mapping.planned_total_budget, update_in.planned_total_budget)
+        if mapping.planned_total_budget != update_in.planned_total_budget:
+            _log_if_changed("budget", "Planned total budget", mapping.planned_total_budget, update_in.planned_total_budget)
+            logged_any = True
         mapping.planned_total_budget = update_in.planned_total_budget
     if "target_locations" in fields:
         new_loc = (update_in.target_locations or "").strip() or None
-        _log_if_changed("audience", "Target locations", mapping.target_locations, new_loc)
+        if mapping.target_locations != new_loc:
+            _log_if_changed("audience", "Target locations", mapping.target_locations, new_loc)
+            logged_any = True
         mapping.target_locations = new_loc
     if "offer_details" in fields:
         new_offer = (update_in.offer_details or "").strip() or None
-        _log_if_changed("ad_copy", "Offer details", mapping.offer_details, new_offer)
+        if mapping.offer_details != new_offer:
+            _log_if_changed("ad_copy", "Offer details", mapping.offer_details, new_offer)
+            logged_any = True
         mapping.offer_details = new_offer
     if "landing_page_url" in fields:
         mapping.landing_page_url = (update_in.landing_page_url or "").strip() or None
     if "ad_primary_text" in fields:
         new_copy = (update_in.ad_primary_text or "").strip() or None
-        _log_if_changed("ad_copy", "Ad primary text", mapping.ad_primary_text, new_copy)
+        if mapping.ad_primary_text != new_copy:
+            _log_if_changed("ad_copy", "Ad primary text", mapping.ad_primary_text, new_copy)
+            logged_any = True
         mapping.ad_primary_text = new_copy
     if "ad_headline" in fields:
         new_hl = (update_in.ad_headline or "").strip() or None
-        _log_if_changed("ad_copy", "Ad headline", mapping.ad_headline, new_hl)
+        if mapping.ad_headline != new_hl:
+            _log_if_changed("ad_copy", "Ad headline", mapping.ad_headline, new_hl)
+            logged_any = True
         mapping.ad_headline = new_hl
     if "form_details" in fields:
         new_form = (update_in.form_details or "").strip() or None
-        _log_if_changed("ad_copy", "Form details", mapping.form_details, new_form)
+        if mapping.form_details != new_form:
+            _log_if_changed("ad_copy", "Form details", mapping.form_details, new_form)
+            logged_any = True
         mapping.form_details = new_form
+
+    if "internal_note" in fields and update_in.internal_note and update_in.internal_note.strip():
+        note_text = update_in.internal_note.strip()
+        existing_pinned = (
+            await db.execute(
+                select(CampaignNote)
+                .where(
+                    CampaignNote.campaign_mapping_id == mapping.id,
+                    CampaignNote.is_pinned == True,
+                )
+                .order_by(CampaignNote.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if not existing_pinned or existing_pinned.content.strip() != note_text:
+            db.add(
+                CampaignNote(
+                    campaign_mapping_id=mapping.id,
+                    content=note_text,
+                    is_pinned=True,
+                    created_by=current_user.id,
+                )
+            )
+
+    # If user supplied a change_reason without modifying a tracked field, still record it
+    if reason and reason.strip() and not logged_any:
+        _add_change_log(
+            db,
+            mapping.id,
+            current_user.id,
+            category="other",
+            summary="Campaign details updated",
+            reason=reason,
+            effective_at=effective_at,
+            review_date=review_date,
+        )
 
     mapping.is_auto_mapped = False
     mapping.updated_by = current_user.id
@@ -738,9 +906,10 @@ async def create_campaign_spend(
     *,
     db: AsyncSession = Depends(get_db),
     entry_in: CampaignSpendEntryCreate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
     mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     entry = CampaignSpendEntry(
         campaign_mapping_id=mapping.id,
         spend_date=entry_in.spend_date,
@@ -782,8 +951,10 @@ async def delete_campaign_spend(
     mapping_id: UUID,
     entry_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> None:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     entry = (
         await db.execute(
             select(CampaignSpendEntry).where(
@@ -842,9 +1013,10 @@ async def create_campaign_change_log(
     *,
     db: AsyncSession = Depends(get_db),
     log_in: CampaignChangeLogCreate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
     mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     row = CampaignChangeLog(
         campaign_mapping_id=mapping.id,
         category=log_in.category,
@@ -884,8 +1056,10 @@ async def update_campaign_change_log(
     *,
     db: AsyncSession = Depends(get_db),
     log_in: CampaignChangeLogUpdate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     row = (
         await db.execute(
             select(CampaignChangeLog)
@@ -961,9 +1135,10 @@ async def create_campaign_note(
     *,
     db: AsyncSession = Depends(get_db),
     note_in: CampaignNoteCreate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
     mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     note = CampaignNote(
         campaign_mapping_id=mapping.id,
         content=note_in.content.strip(),
@@ -991,8 +1166,10 @@ async def update_campaign_note(
     *,
     db: AsyncSession = Depends(get_db),
     note_in: CampaignNoteUpdate,
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     note = (
         await db.execute(
             select(CampaignNote)
@@ -1028,8 +1205,10 @@ async def delete_campaign_note(
     mapping_id: UUID,
     note_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_super_admin),
+    current_user: User = Depends(get_campaign_editor()),
 ) -> None:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
     note = (
         await db.execute(
             select(CampaignNote).where(

@@ -392,7 +392,10 @@ export interface CampaignAdvancedSettingsUpdate {
     ad_primary_text?: string | null;
     ad_headline?: string | null;
     form_details?: string | null;
+    internal_note?: string | null;
     change_reason?: string | null;
+    effective_at?: string | null;
+    review_date?: string | null;
 }
 
 export interface CampaignSpendEntry {
@@ -488,12 +491,43 @@ export interface CampaignLeadRow {
     created_at?: string | null;
 }
 
+export interface ChangeComparisonPeriod {
+    period_label: string;
+    start_date: string;
+    end_date: string;
+    spend: number;
+    spend_estimated: boolean;
+    leads: number;
+    cpl?: number | null;
+}
+
+export interface CampaignChangeComparison {
+    change_log_id: string;
+    summary: string;
+    category: string;
+    effective_date: string;
+    before: ChangeComparisonPeriod;
+    after: ChangeComparisonPeriod;
+}
+
+export interface CampaignLeadIntake {
+    is_receiving: boolean;
+    status_label: string;
+    last_lead_at?: string | null;
+    sync_source_id?: string | null;
+    sync_source_name: string;
+    last_synced_at?: string | null;
+    last_sync_error?: string | null;
+}
+
 export interface CampaignDetailAnalytics {
     summary: CampaignMetricsBrief;
     daily_trend: CampaignDailyTrendPoint[];
     stage_breakdown: CampaignStageBreakdownItem[];
     leads: CampaignLeadRow[];
     leads_total: number;
+    change_comparisons?: CampaignChangeComparison[];
+    lead_intake?: CampaignLeadIntake | null;
 }
 
 // WhatsApp template update for campaign

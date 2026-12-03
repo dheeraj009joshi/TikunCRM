@@ -9,8 +9,9 @@ LeadCampaign links so repeat customers appear in every campaign they entered.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
-from app.models.campaign_extensions import CampaignSpendEntry
+from app.models.campaign_extensions import CampaignChangeLog, CampaignSpendEntry
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.lead_campaign import LeadCampaign
@@ -331,6 +332,94 @@ async def get_campaigns_metrics_map(
     return out
 
 
+def _format_period_label(start_d: date, end_d: date) -> str:
+    if start_d.month == end_d.month and start_d.year == end_d.year:
+        return f"{start_d.strftime('%b')} {start_d.day} – {end_d.day}"
+    return f"{start_d.strftime('%b')} {start_d.day} – {end_d.strftime('%b')} {end_d.day}"
+
+
+def _parse_money_value(raw: Optional[str]) -> Optional[float]:
+    if not raw:
+        return None
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)", raw.replace(",", ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
+def build_change_comparisons(
+    daily_leads_by_date: Dict[date, int],
+    daily_spend_by_date: Dict[date, float],
+    change_logs: List[Any],
+    *,
+    default_daily_budget: Optional[float] = None,
+    window_days: int = 3,
+) -> List[Dict[str, Any]]:
+    """Compute symmetric Before vs After (Spend, Leads, CPL) around each logged change."""
+    comparisons: List[Dict[str, Any]] = []
+    for log in change_logs[:10]:
+        eff_at = getattr(log, "effective_at", None)
+        if not eff_at:
+            continue
+        eff_date = eff_at.date() if isinstance(eff_at, datetime) else eff_at
+        before_start = eff_date - timedelta(days=window_days)
+        before_end = eff_date - timedelta(days=1)
+        after_start = eff_date + timedelta(days=1)
+        after_end = eff_date + timedelta(days=window_days)
+
+        prev_rate = _parse_money_value(getattr(log, "previous_value", None)) if getattr(log, "category", "") == "budget" else None
+        new_rate = _parse_money_value(getattr(log, "new_value", None)) if getattr(log, "category", "") == "budget" else None
+
+        def _window_stats(start_d: date, end_d: date, fallback_daily_rate: Optional[float]) -> Dict[str, Any]:
+            leads_cnt = 0
+            logged_spend = 0.0
+            has_spend = False
+            cursor = start_d
+            days = 0
+            while cursor <= end_d:
+                days += 1
+                leads_cnt += daily_leads_by_date.get(cursor, 0)
+                if cursor in daily_spend_by_date:
+                    logged_spend += daily_spend_by_date[cursor]
+                    has_spend = True
+                cursor += timedelta(days=1)
+
+            spend_estimated = False
+            if has_spend:
+                spend_val = round(logged_spend, 2)
+            elif fallback_daily_rate is not None and fallback_daily_rate > 0:
+                spend_val = round(fallback_daily_rate * days, 2)
+                spend_estimated = True
+            else:
+                spend_val = 0.0
+
+            cpl = round(spend_val / leads_cnt, 2) if (leads_cnt > 0 and spend_val > 0) else None
+            return {
+                "period_label": _format_period_label(start_d, end_d),
+                "start_date": start_d.isoformat(),
+                "end_date": end_d.isoformat(),
+                "spend": spend_val,
+                "spend_estimated": spend_estimated,
+                "leads": leads_cnt,
+                "cpl": cpl,
+            }
+
+        comparisons.append(
+            {
+                "change_log_id": str(log.id),
+                "summary": log.summary,
+                "category": log.category,
+                "effective_date": eff_date.isoformat(),
+                "before": _window_stats(before_start, before_end, prev_rate or default_daily_budget),
+                "after": _window_stats(after_start, after_end, new_rate or default_daily_budget),
+            }
+        )
+    return comparisons
+
+
 async def get_campaign_detail_analytics(
     db: AsyncSession,
     mapping_id: UUID,
@@ -340,6 +429,7 @@ async def get_campaign_detail_analytics(
     search: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
+    default_daily_budget: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Full analytics payload for one campaign:
@@ -566,10 +656,53 @@ async def get_campaign_detail_analytics(
             }
         )
 
+    # Compute before/after change comparisons using full campaign history around each change
+    change_logs = list(
+        (
+            await db.execute(
+                select(CampaignChangeLog)
+                .where(CampaignChangeLog.campaign_mapping_id == mapping_id)
+                .order_by(CampaignChangeLog.effective_at.desc(), CampaignChangeLog.created_at.desc())
+                .limit(10)
+            )
+        ).scalars().all()
+    )
+
+    change_comparisons: List[Dict[str, Any]] = []
+    if change_logs:
+        all_links = await _load_campaign_lead_links(db, {mapping_id}, None, None)
+        all_lead_ids = all_links.get(mapping_id, set())
+        all_leads_by_date: Dict[date, int] = defaultdict(int)
+        if all_lead_ids:
+            for (c_at,) in (
+                await db.execute(
+                    select(Lead.created_at).where(Lead.id.in_(all_lead_ids))
+                )
+            ).all():
+                if c_at:
+                    all_leads_by_date[c_at.date()] += 1
+        all_spend_by_date: Dict[date, float] = {}
+        for sp_d, amt in (
+            await db.execute(
+                select(CampaignSpendEntry.spend_date, func.sum(CampaignSpendEntry.amount))
+                .where(CampaignSpendEntry.campaign_mapping_id == mapping_id)
+                .group_by(CampaignSpendEntry.spend_date)
+            )
+        ).all():
+            all_spend_by_date[sp_d] = round(float(amt or 0), 2)
+
+        change_comparisons = build_change_comparisons(
+            all_leads_by_date,
+            all_spend_by_date,
+            change_logs,
+            default_daily_budget=default_daily_budget,
+        )
+
     return {
         "summary": summary,
         "daily_trend": daily_trend,
         "stage_breakdown": stage_breakdown,
         "leads": leads_items,
         "leads_total": total_filtered_leads,
+        "change_comparisons": change_comparisons,
     }
