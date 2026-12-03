@@ -12,8 +12,10 @@ from app.services.time_tracking_service import (
     q2,
     utilization_pct,
     _call_work_from_rows,
+    _bonus_from_timestamps,
+    bonus_settings_from_user,
 )
-from app.schemas.time_tracking import HourCaps
+from app.schemas.time_tracking import BonusSettings, HourCaps
 from app.models.call_log import CallDirection, CallStatus
 
 
@@ -211,4 +213,58 @@ class TestHourCaps:
         assert totals.payable_hours == Decimal("8.00")
         assert totals.unpaid_hours == Decimal("0.00")
         assert totals.estimated_pay == Decimal("160.00")
+
+
+class TestBdcBonus:
+    def test_bonus_defaults_off(self):
+        user = SimpleNamespace(bonus_enabled=False, bonus_per_checkin=None, bonus_per_sold=None)
+        cfg = bonus_settings_from_user(user)
+        assert cfg.bonus_enabled is False
+        assert cfg.bonus_per_checkin == Decimal("0.00")
+        assert cfg.bonus_per_sold == Decimal("0.00")
+
+        start = TZ.localize(datetime(2026, 9, 7, 0, 0)).astimezone(pytz.UTC)
+        end = TZ.localize(datetime(2026, 9, 14, 0, 0)).astimezone(pytz.UTC)
+        checkins = [TZ.localize(datetime(2026, 9, 7, 11, 0)).astimezone(pytz.UTC)]
+        solds = [TZ.localize(datetime(2026, 9, 8, 15, 0)).astimezone(pytz.UTC)]
+        totals, by_day = _bonus_from_timestamps(checkins, solds, start, end, cfg, TZ)
+        assert totals.bonus_enabled is False
+        assert totals.total_bonus == Decimal("0.00")
+        assert by_day == {}
+
+    def test_bonus_per_checkin_and_per_sold_with_daily_breakdown(self):
+        cfg = BonusSettings(
+            bonus_enabled=True,
+            bonus_per_checkin=Decimal("1.00"),
+            bonus_per_sold=Decimal("5.00"),
+        )
+        start = TZ.localize(datetime(2026, 9, 7, 0, 0)).astimezone(pytz.UTC)
+        end = TZ.localize(datetime(2026, 9, 14, 0, 0)).astimezone(pytz.UTC)
+        checkins = [
+            TZ.localize(datetime(2026, 9, 6, 18, 0)).astimezone(pytz.UTC),  # outside period
+            TZ.localize(datetime(2026, 9, 7, 10, 0)).astimezone(pytz.UTC),
+            TZ.localize(datetime(2026, 9, 7, 14, 0)).astimezone(pytz.UTC),
+            TZ.localize(datetime(2026, 9, 9, 12, 0)).astimezone(pytz.UTC),
+        ]
+        solds = [
+            TZ.localize(datetime(2026, 9, 7, 16, 0)).astimezone(pytz.UTC),
+            TZ.localize(datetime(2026, 9, 10, 17, 0)).astimezone(pytz.UTC),
+            TZ.localize(datetime(2026, 9, 14, 0, 0)).astimezone(pytz.UTC),  # outside period (end exclusive)
+        ]
+        totals, by_day = _bonus_from_timestamps(checkins, solds, start, end, cfg, TZ)
+        assert totals.bonus_enabled is True
+        assert totals.checkin_count == 3
+        assert totals.sold_count == 2
+        assert totals.checkin_bonus == Decimal("3.00")
+        assert totals.sold_bonus == Decimal("10.00")
+        assert totals.total_bonus == Decimal("13.00")
+
+        mon = TZ.localize(datetime(2026, 9, 7, 0, 0)).date()
+        wed = TZ.localize(datetime(2026, 9, 9, 0, 0)).date()
+        thu = TZ.localize(datetime(2026, 9, 10, 0, 0)).date()
+        assert by_day[mon].checkin_count == 2
+        assert by_day[mon].sold_count == 1
+        assert by_day[mon].total_bonus == Decimal("7.00")
+        assert by_day[wed].total_bonus == Decimal("1.00")
+        assert by_day[thu].total_bonus == Decimal("5.00")
 

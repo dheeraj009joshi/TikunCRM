@@ -192,7 +192,7 @@ export function ClockWidget({ compact = false }: { compact?: boolean }) {
                         </div>
                     </div>
 
-                    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className={cn("mt-5 grid grid-cols-2 gap-3", clock.bonusSettings.bonus_enabled ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
                         <Stat label="Clocked today" value={formatHours(clock.today.total_hours)} />
                         <Stat label="On calls today" value={formatHours(clock.todayCalls.talk_hours)} />
                         <Stat label="Clocked this week" value={formatHours(clock.thisWeek.total_hours)} />
@@ -204,6 +204,12 @@ export function ClockWidget({ compact = false }: { compact?: boolean }) {
                                     : ""
                             }`}
                         />
+                        {clock.bonusSettings.bonus_enabled && (
+                            <Stat
+                                label="Bonus this week"
+                                value={`${formatMoney(clock.thisWeekBonus.total_bonus)} · ${clock.thisWeekBonus.checkin_count} in · ${clock.thisWeekBonus.sold_count} sold`}
+                            />
+                        )}
                     </div>
                 </CardContent>
             </Card>

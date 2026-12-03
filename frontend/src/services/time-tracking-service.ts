@@ -26,6 +26,23 @@ export interface HourCaps {
     sunday?: number | string | null
 }
 
+export interface BonusSettings {
+    bonus_enabled: boolean
+    bonus_per_checkin: number | string
+    bonus_per_sold: number | string
+}
+
+export interface BonusBreakdown {
+    bonus_enabled: boolean
+    checkin_count: number
+    sold_count: number
+    bonus_per_checkin: number | string
+    bonus_per_sold: number | string
+    checkin_bonus: number | string
+    sold_bonus: number | string
+    total_bonus: number | string
+}
+
 export interface CallWorkStats {
     talk_seconds: number
     talk_hours: number | string
@@ -89,6 +106,10 @@ export interface ClockStatus {
     current_call_seconds?: number
     hour_caps?: HourCaps
     over_cap_warning?: boolean
+    bonus_settings?: BonusSettings
+    today_bonus?: BonusBreakdown
+    this_week_bonus?: BonusBreakdown
+    this_month_bonus?: BonusBreakdown
 }
 
 export interface DailyPayoutRow {
@@ -104,6 +125,8 @@ export interface DailyPayoutRow {
     daily_cap?: number | string | null
     over_cap_approved?: boolean
     call_work?: CallWorkStats
+    bonus?: BonusBreakdown
+    total_payout?: number | string
 }
 
 export interface PayoutSummary {
@@ -117,6 +140,9 @@ export interface PayoutSummary {
     totals: HoursBreakdown
     hour_caps?: HourCaps
     call_work?: CallWorkStats
+    bonus_settings?: BonusSettings
+    bonus?: BonusBreakdown
+    total_payout?: number | string
     days: DailyPayoutRow[]
     entries: TimeEntry[]
     activities?: ShiftActivity[]
@@ -141,6 +167,7 @@ export interface AgentRosterItem {
     is_active: boolean
     hourly_rate: number | string | null
     hour_caps?: HourCaps
+    bonus_settings?: BonusSettings
     is_clocked_in: boolean
     clock_in_at?: string | null
     elapsed_seconds: number
@@ -150,6 +177,9 @@ export interface AgentRosterItem {
     today: HoursBreakdown
     today_calls?: CallWorkStats
     this_week_calls?: CallWorkStats
+    today_bonus?: BonusBreakdown
+    this_week_bonus?: BonusBreakdown
+    this_month_bonus?: BonusBreakdown
 }
 
 export interface AgentRoster {
@@ -159,6 +189,8 @@ export interface AgentRoster {
     team_week: HoursBreakdown
     team_month: HoursBreakdown
     team_week_calls?: CallWorkStats
+    team_week_bonus?: BonusBreakdown
+    team_month_bonus?: BonusBreakdown
 }
 
 export type PayoutPeriod = "today" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year"
@@ -223,6 +255,19 @@ export const TimeTrackingService = {
         const response = await apiClient.patch(
             `/time-tracking/admin/agents/${userId}/caps`,
             caps,
+            { params: timezone ? { timezone } : undefined }
+        )
+        return response.data
+    },
+
+    async setBonusSettings(
+        userId: string,
+        settings: BonusSettings,
+        timezone?: string
+    ): Promise<AgentRosterItem> {
+        const response = await apiClient.patch(
+            `/time-tracking/admin/agents/${userId}/bonus`,
+            settings,
             { params: timezone ? { timezone } : undefined }
         )
         return response.data

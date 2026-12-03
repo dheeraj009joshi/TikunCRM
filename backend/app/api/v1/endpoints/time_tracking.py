@@ -25,6 +25,7 @@ from app.schemas.time_tracking import (
     ClockOutRequest,
     ClockStatusResponse,
     PayoutSummaryResponse,
+    SetBonusSettingsRequest,
     SetHourCapsRequest,
     SetHourlyRateRequest,
     ShiftActivityListResponse,
@@ -204,6 +205,30 @@ async def admin_set_caps(
     """Set payable hour caps per weekday and per week. Extra clocked time is unpaid until approved."""
     user = await _load_bdc_user(db, user_id)
     await svc.set_hour_caps(db, user, body)
+    roster = await svc.get_roster(db, timezone)
+    for item in roster.items:
+        if item.id == user.id:
+            return item
+    raise HTTPException(status_code=404, detail="BDC agent not found")
+
+
+@router.patch("/admin/agents/{user_id}/bonus", response_model=AgentRosterItem)
+async def admin_set_bonus(
+    user_id: UUID,
+    body: SetBonusSettingsRequest,
+    timezone: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_super_admin),
+) -> Any:
+    """Activate/deactivate BDC per-check-in and per-sold bonuses and set rates (Super Admin only)."""
+    user = await _load_bdc_user(db, user_id)
+    await svc.set_bonus_settings(db, user, body)
+    await ws_manager.broadcast_all(
+        {
+            "type": "time_clock:updated",
+            "payload": {"user_id": str(user.id), "bonus_updated": True},
+        }
+    )
     roster = await svc.get_roster(db, timezone)
     for item in roster.items:
         if item.id == user.id:

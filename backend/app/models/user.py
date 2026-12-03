@@ -182,6 +182,24 @@ class User(Base):
     max_hours_friday: Mapped[Optional[Decimal]] = mapped_column(Numeric(4, 2), nullable=True)
     max_hours_saturday: Mapped[Optional[Decimal]] = mapped_column(Numeric(4, 2), nullable=True)
     max_hours_sunday: Mapped[Optional[Decimal]] = mapped_column(Numeric(4, 2), nullable=True)
+
+    # BDC Bonus System (off by default; Super Admin activates and sets rates)
+    bonus_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+        comment="Whether per-checkin / per-sold BDC bonus is enabled (Super Admin only)",
+    )
+    bonus_per_checkin: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="USD bonus per showroom check-in on leads assigned to this BDC agent",
+    )
+    bonus_per_sold: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(10, 2),
+        nullable=True,
+        comment="USD bonus per sold/converted lead assigned to this BDC agent",
+    )
     
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

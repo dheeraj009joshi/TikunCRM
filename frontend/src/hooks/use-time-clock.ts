@@ -8,7 +8,7 @@ import { useWebSocketEvent, useWebSocketResync } from "@/hooks/use-websocket"
 import { useAuthStore } from "@/stores/auth-store"
 import { ClockStatus, TimeTrackingService } from "@/services/time-tracking-service"
 import { getApiErrorMessage } from "@/lib/api-errors"
-import { emptyBreakdown, emptyCallWork } from "@/lib/time-tracking"
+import { emptyBonus, emptyBonusSettings, emptyBreakdown, emptyCallWork } from "@/lib/time-tracking"
 
 const STATUS_KEY = ["time-clock", "status"] as const
 
@@ -89,6 +89,10 @@ export function useTimeClock() {
         thisMonth: status?.this_month ?? emptyBreakdown(),
         todayCalls: status?.today_calls ?? emptyCallWork(),
         thisWeekCalls: status?.this_week_calls ?? emptyCallWork(),
+        bonusSettings: status?.bonus_settings ?? emptyBonusSettings(),
+        todayBonus: status?.today_bonus ?? emptyBonus(),
+        thisWeekBonus: status?.this_week_bonus ?? emptyBonus(),
+        thisMonthBonus: status?.this_month_bonus ?? emptyBonus(),
         onCall: Boolean(status?.on_call),
         currentCallSeconds,
         clockIn,

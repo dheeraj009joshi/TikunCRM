@@ -37,6 +37,29 @@ class SetHourCapsRequest(HourCaps):
     pass
 
 
+class BonusSettings(BaseModel):
+    """Per-agent BDC bonus settings. Off by default; only Super Admin can change."""
+    bonus_enabled: bool = False
+    bonus_per_checkin: Decimal = Field(default=Decimal("0.00"), ge=0, le=10000)
+    bonus_per_sold: Decimal = Field(default=Decimal("0.00"), ge=0, le=10000)
+
+
+class SetBonusSettingsRequest(BonusSettings):
+    pass
+
+
+class BonusBreakdown(BaseModel):
+    """Bonus earned from showroom check-ins and sold leads in a period."""
+    bonus_enabled: bool = False
+    checkin_count: int = 0
+    sold_count: int = 0
+    bonus_per_checkin: Decimal = Decimal("0.00")
+    bonus_per_sold: Decimal = Decimal("0.00")
+    checkin_bonus: Decimal = Decimal("0.00")
+    sold_bonus: Decimal = Decimal("0.00")
+    total_bonus: Decimal = Decimal("0.00")
+
+
 class ApproveOverCapRequest(BaseModel):
     approved: bool = True
 
@@ -153,6 +176,10 @@ class ClockStatusResponse(BaseModel):
     current_call_seconds: int = 0
     hour_caps: HourCaps = Field(default_factory=HourCaps)
     over_cap_warning: bool = False
+    bonus_settings: BonusSettings = Field(default_factory=BonusSettings)
+    today_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    this_week_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    this_month_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
 
 
 class DailyPayoutRow(BaseModel):
@@ -168,6 +195,8 @@ class DailyPayoutRow(BaseModel):
     daily_cap: Optional[Decimal] = None
     over_cap_approved: bool = False
     call_work: CallWorkStats = Field(default_factory=CallWorkStats)
+    bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    total_payout: Decimal = Decimal("0.00")
 
 
 class PayoutSummaryResponse(BaseModel):
@@ -181,6 +210,9 @@ class PayoutSummaryResponse(BaseModel):
     totals: HoursBreakdown
     hour_caps: HourCaps = Field(default_factory=HourCaps)
     call_work: CallWorkStats = Field(default_factory=CallWorkStats)
+    bonus_settings: BonusSettings = Field(default_factory=BonusSettings)
+    bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    total_payout: Decimal = Decimal("0.00")
     days: List[DailyPayoutRow]
     entries: List[TimeEntryResponse]
     activities: List[ShiftActivityItem] = Field(default_factory=list)
@@ -194,6 +226,7 @@ class AgentRosterItem(BaseModel):
     is_active: bool
     hourly_rate: Optional[Decimal] = None
     hour_caps: HourCaps = Field(default_factory=HourCaps)
+    bonus_settings: BonusSettings = Field(default_factory=BonusSettings)
     is_clocked_in: bool
     clock_in_at: Optional[datetime] = None
     elapsed_seconds: int = 0
@@ -203,6 +236,9 @@ class AgentRosterItem(BaseModel):
     today: HoursBreakdown
     today_calls: CallWorkStats = Field(default_factory=CallWorkStats)
     this_week_calls: CallWorkStats = Field(default_factory=CallWorkStats)
+    today_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    this_week_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    this_month_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
 
 
 class AgentRosterResponse(BaseModel):
@@ -212,3 +248,5 @@ class AgentRosterResponse(BaseModel):
     team_week: HoursBreakdown
     team_month: HoursBreakdown
     team_week_calls: CallWorkStats = Field(default_factory=CallWorkStats)
+    team_week_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)
+    team_month_bonus: BonusBreakdown = Field(default_factory=BonusBreakdown)

@@ -1,4 +1,4 @@
-import { HoursBreakdown, CallWorkStats } from "@/services/time-tracking-service"
+import { BonusBreakdown, BonusSettings, HoursBreakdown, CallWorkStats } from "@/services/time-tracking-service"
 
 export function num(value: number | string | null | undefined): number {
     if (value == null || value === "") return 0
@@ -76,5 +76,26 @@ export function emptyCallWork(): CallWorkStats {
         outbound_count: 0,
         avg_call_seconds: 0,
         utilization_pct: null,
+    }
+}
+
+export function emptyBonusSettings(): BonusSettings {
+    return {
+        bonus_enabled: false,
+        bonus_per_checkin: 0,
+        bonus_per_sold: 0,
+    }
+}
+
+export function emptyBonus(): BonusBreakdown {
+    return {
+        bonus_enabled: false,
+        checkin_count: 0,
+        sold_count: 0,
+        bonus_per_checkin: 0,
+        bonus_per_sold: 0,
+        checkin_bonus: 0,
+        sold_bonus: 0,
+        total_bonus: 0,
     }
 }

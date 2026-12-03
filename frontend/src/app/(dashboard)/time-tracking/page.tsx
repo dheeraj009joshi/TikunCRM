@@ -6,6 +6,7 @@ import { format } from "date-fns"
 import {
     AlertCircle,
     AlertTriangle,
+    Award,
     CalendarDays,
     CheckCircle,
     Clock,
@@ -27,6 +28,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import {
     Select,
@@ -187,7 +189,7 @@ function toDatetimeLocal(iso?: string | null): string {
 }
 
 export default function TimeTrackingPage() {
-    const { isBdc, isManagerOrAbove, user } = useRole()
+    const { isBdc, isManagerOrAbove, isSuperAdmin, user } = useRole()
     const isTimeAdmin = isManagerOrAbove
     const { timezone } = useBrowserTimezone()
     const { toast } = useToast()
@@ -197,6 +199,7 @@ export default function TimeTrackingPage() {
     const [roster, setRoster] = React.useState<AgentRosterItem[]>([])
     const [clockedInCount, setClockedInCount] = React.useState(0)
     const [teamWeekPay, setTeamWeekPay] = React.useState(0)
+    const [teamWeekBonus, setTeamWeekBonus] = React.useState(0)
     const [onCallCount, setOnCallCount] = React.useState(0)
     const [teamWeekCalls, setTeamWeekCalls] = React.useState(0)
     const [selectedAgentId, setSelectedAgentId] = React.useState<string>("me")
@@ -204,6 +207,9 @@ export default function TimeTrackingPage() {
     const [rateValue, setRateValue] = React.useState("")
     const [capWeek, setCapWeek] = React.useState("")
     const [capDays, setCapDays] = React.useState<Record<string, string>>({})
+    const [bonusEnabled, setBonusEnabled] = React.useState(false)
+    const [bonusPerCheckin, setBonusPerCheckin] = React.useState("1.00")
+    const [bonusPerSold, setBonusPerSold] = React.useState("5.00")
     const [savingRate, setSavingRate] = React.useState(false)
     const [approvingDay, setApprovingDay] = React.useState<string | null>(null)
     const [editEntry, setEditEntry] = React.useState<TimeEntry | null>(null)
@@ -248,6 +254,7 @@ export default function TimeTrackingPage() {
             setClockedInCount(data.clocked_in_count)
             setOnCallCount(data.on_call_count ?? 0)
             setTeamWeekPay(num(data.team_week.estimated_pay))
+            setTeamWeekBonus(num(data.team_week_bonus?.total_bonus))
             setTeamWeekCalls(num(data.team_week_calls?.talk_hours))
         } catch (err) {
             toast({
@@ -333,10 +340,19 @@ export default function TimeTrackingPage() {
 
     const saveRate = async () => {
         if (!rateAgent) return
-        const parsed = Number(rateValue)
-        if (!Number.isFinite(parsed) || parsed < 0) {
+        const hasRateInput = rateValue.trim() !== ""
+        const parsed = hasRateInput ? Number(rateValue) : null
+        if (hasRateInput && (!Number.isFinite(parsed) || (parsed ?? -1) < 0)) {
             toast({ title: "Enter a valid hourly rate", variant: "destructive" })
             return
+        }
+        const parsedCheckin = bonusPerCheckin.trim() === "" ? 0 : Number(bonusPerCheckin)
+        const parsedSold = bonusPerSold.trim() === "" ? 0 : Number(bonusPerSold)
+        if (isSuperAdmin && bonusEnabled) {
+            if (!Number.isFinite(parsedCheckin) || parsedCheckin < 0 || !Number.isFinite(parsedSold) || parsedSold < 0) {
+                toast({ title: "Enter valid bonus rates", variant: "destructive" })
+                return
+            }
         }
         const caps: HourCaps = {
             max_hours_week: parseCap(capWeek),
@@ -350,11 +366,33 @@ export default function TimeTrackingPage() {
         }
         setSavingRate(true)
         try {
-            await TimeTrackingService.setHourlyRate(rateAgent.id, parsed, timezone)
+            if (parsed !== null) {
+                await TimeTrackingService.setHourlyRate(rateAgent.id, parsed, timezone)
+            }
             await TimeTrackingService.setHourCaps(rateAgent.id, caps, timezone)
+            if (isSuperAdmin) {
+                await TimeTrackingService.setBonusSettings(
+                    rateAgent.id,
+                    {
+                        bonus_enabled: bonusEnabled,
+                        bonus_per_checkin: Number.isFinite(parsedCheckin) && parsedCheckin >= 0 ? parsedCheckin : 0,
+                        bonus_per_sold: Number.isFinite(parsedSold) && parsedSold >= 0 ? parsedSold : 0,
+                    },
+                    timezone
+                )
+            }
+            const parts: string[] = []
+            if (parsed !== null) parts.push(`Rate ${formatMoney(parsed)}/hr.`)
+            if (isSuperAdmin) {
+                parts.push(
+                    bonusEnabled
+                        ? `Bonus active (${formatMoney(parsedCheckin)}/check-in, ${formatMoney(parsedSold)}/sold).`
+                        : "Bonus is off."
+                )
+            }
             toast({
                 title: "Pay settings saved",
-                description: `${rateAgent.first_name}'s rate is ${formatMoney(parsed)}/hr. Hours over the daily/weekly caps are unpaid until you approve them.`,
+                description: parts.join(" ") || `Updated ${rateAgent.first_name}'s settings.`,
             })
             setRateAgent(null)
             await loadRoster()
@@ -452,7 +490,8 @@ export default function TimeTrackingPage() {
                     <SummaryCard
                         icon={<DollarSign className="h-4 w-4 text-amber-600" />}
                         label="Team week pay"
-                        value={formatMoney(teamWeekPay)}
+                        value={formatMoney(teamWeekPay + teamWeekBonus)}
+                        hint={teamWeekBonus > 0 ? `incl. ${formatMoney(teamWeekBonus)} bonus` : undefined}
                     />
                 </div>
             )}
@@ -475,6 +514,7 @@ export default function TimeTrackingPage() {
                                     <TableHead className="text-right">On calls week</TableHead>
                                     <TableHead className="text-right">Util.</TableHead>
                                     <TableHead className="text-right">Unpaid week</TableHead>
+                                    <TableHead className="text-right">Bonus</TableHead>
                                     <TableHead className="text-right">Week pay</TableHead>
                                     <TableHead />
                                 </TableRow>
@@ -549,7 +589,26 @@ export default function TimeTrackingPage() {
                                                 )}
                                             </TableCell>
                                             <TableCell className="text-right tabular-nums">
-                                                {formatMoney(agent.this_week.estimated_pay)}
+                                                {agent.bonus_settings?.bonus_enabled ? (
+                                                    <div>
+                                                        <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                                                            {formatMoney(agent.this_week_bonus?.total_bonus)}
+                                                        </span>
+                                                        <div className="text-[11px] text-muted-foreground">
+                                                            {formatMoney(agent.bonus_settings.bonus_per_checkin)}/in · {formatMoney(agent.bonus_settings.bonus_per_sold)}/sold
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-xs text-muted-foreground">Off</span>
+                                                )}
+                                            </TableCell>
+                                            <TableCell className="text-right tabular-nums">
+                                                {formatMoney(num(agent.this_week.estimated_pay) + num(agent.this_week_bonus?.total_bonus))}
+                                                {num(agent.this_week_bonus?.total_bonus) > 0 && (
+                                                    <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                                        +{formatMoney(agent.this_week_bonus?.total_bonus)} bonus
+                                                    </div>
+                                                )}
                                             </TableCell>
                                             <TableCell className="text-right">
                                                 <Button
@@ -564,10 +623,21 @@ export default function TimeTrackingPage() {
                                                                 WEEKDAY_CAPS.map((d) => [d.key, capInput(agent.hour_caps?.[d.key])])
                                                             )
                                                         )
+                                                        setBonusEnabled(Boolean(agent.bonus_settings?.bonus_enabled))
+                                                        setBonusPerCheckin(
+                                                            agent.bonus_settings?.bonus_per_checkin != null
+                                                                ? String(num(agent.bonus_settings.bonus_per_checkin))
+                                                                : "1"
+                                                        )
+                                                        setBonusPerSold(
+                                                            agent.bonus_settings?.bonus_per_sold != null
+                                                                ? String(num(agent.bonus_settings.bonus_per_sold))
+                                                                : "5"
+                                                        )
                                                     }}
                                                 >
                                                     <Pencil className="h-3.5 w-3.5" />
-                                                    Pay & hours
+                                                    Pay &amp; hours
                                                 </Button>
                                             </TableCell>
                                         </TableRow>
@@ -632,12 +702,27 @@ export default function TimeTrackingPage() {
                     </CardContent>
                 </Card>
             ) : (() => {
-                                    const callWork = payouts?.call_work
+                    const callWork = payouts?.call_work
                     const clockedHours = num(totals?.total_hours)
                     const talkHours = num(callWork?.talk_hours)
+                    const bonusActive = Boolean(payouts?.bonus_settings?.bonus_enabled)
+                    const bonus = payouts?.bonus
+                    const bonusTotal = num(bonus?.total_bonus)
+                    const totalPayout = payouts?.total_payout != null
+                        ? num(payouts.total_payout)
+                        : num(totals?.estimated_pay) + bonusTotal
+                    const basePayHint = formatPayHint(
+                        totals?.payable_hours ?? clockedHours,
+                        payouts?.hourly_rate,
+                        totals?.overtime_hours,
+                        payouts?.overtime_multiplier
+                    )
+                    const payoutHint = bonusActive && bonusTotal > 0
+                        ? `${basePayHint} + ${formatMoney(bonusTotal)} bonus`
+                        : basePayHint
                     return (
                 <>
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                    <div className={cn("grid gap-3 sm:grid-cols-2", bonusActive ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
                         <SummaryCard label="Clocked hours" value={formatHours(clockedHours)} />
                         <SummaryCard
                             label="Payable"
@@ -659,20 +744,26 @@ export default function TimeTrackingPage() {
                             value={formatPercent(callWork?.utilization_pct)}
                             hint="Talk time vs clocked time"
                         />
+                        {bonusActive && (
+                            <SummaryCard
+                                icon={<Award className="h-4 w-4 text-emerald-600" />}
+                                label="Bonus"
+                                value={formatMoney(bonusTotal)}
+                                hint={`${bonus?.checkin_count ?? 0} check-in (${formatMoney(bonus?.checkin_bonus)}) · ${bonus?.sold_count ?? 0} sold (${formatMoney(bonus?.sold_bonus)})`}
+                            />
+                        )}
                         <SummaryCard
                             label="Estimated payout"
-                            value={formatMoney(totals?.estimated_pay)}
+                            value={formatMoney(totalPayout)}
                             highlight
-                            hint={formatPayHint(
-                                totals?.payable_hours ?? clockedHours,
-                                payouts?.hourly_rate,
-                                totals?.overtime_hours,
-                                payouts?.overtime_multiplier
-                            )}
+                            hint={payoutHint}
                         />
                     </div>
                     <p className="text-xs text-muted-foreground">
                         Estimated pay is payable hours × the hourly rate on each punch (or the current rate if a punch has no rate saved). Overtime after 40h/week is 1.5×. Hours over the daily or weekly cap stay unpaid until a manager approves them.
+                        {bonusActive && payouts?.bonus_settings && (
+                            <> Active bonus: {formatMoney(payouts.bonus_settings.bonus_per_checkin)}/check-in and {formatMoney(payouts.bonus_settings.bonus_per_sold)}/sold.</>
+                        )}
                     </p>
 
                     {payouts?.hourly_rate == null && (
@@ -700,6 +791,9 @@ export default function TimeTrackingPage() {
                                             <TableHead className="text-right">Unpaid</TableHead>
                                             <TableHead className="text-right">On calls</TableHead>
                                             <TableHead className="text-right">OT</TableHead>
+                                            {bonusActive && <TableHead className="text-right">Check-ins</TableHead>}
+                                            {bonusActive && <TableHead className="text-right">Sold</TableHead>}
+                                            {bonusActive && <TableHead className="text-right">Bonus</TableHead>}
                                             <TableHead className="text-right">Est. pay</TableHead>
                                             {isTimeAdmin && <TableHead />}
                                         </TableRow>
@@ -727,7 +821,30 @@ export default function TimeTrackingPage() {
                                                 </TableCell>
                                                 <TableCell className="text-right tabular-nums">{formatHours(day.call_work?.talk_hours)}</TableCell>
                                                 <TableCell className="text-right tabular-nums">{formatHours(day.overtime_hours)}</TableCell>
-                                                <TableCell className="text-right tabular-nums">{formatMoney(day.estimated_pay)}</TableCell>
+                                                {bonusActive && (
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {day.bonus?.checkin_count ?? 0}
+                                                    </TableCell>
+                                                )}
+                                                {bonusActive && (
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {day.bonus?.sold_count ?? 0}
+                                                    </TableCell>
+                                                )}
+                                                {bonusActive && (
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {num(day.bonus?.total_bonus) > 0 ? (
+                                                            <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                                                                {formatMoney(day.bonus?.total_bonus)}
+                                                            </span>
+                                                        ) : (
+                                                            formatMoney(0)
+                                                        )}
+                                                    </TableCell>
+                                                )}
+                                                <TableCell className="text-right tabular-nums">
+                                                    {formatMoney(bonusActive ? (day.total_payout ?? day.estimated_pay) : day.estimated_pay)}
+                                                </TableCell>
                                                 {isTimeAdmin && (
                                                     <TableCell className="text-right">
                                                         {num(day.unpaid_hours) > 0 ? (
@@ -949,6 +1066,66 @@ export default function TimeTrackingPage() {
                                 </div>
                             ))}
                         </div>
+                    </div>
+                    <div className="space-y-3 rounded-lg border p-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                            <div>
+                                <Label htmlFor="bonus-enabled" className="flex items-center gap-1.5 text-sm font-medium">
+                                    <Award className="h-4 w-4 text-emerald-600" />
+                                    Bonus system
+                                </Label>
+                                <p className="text-xs text-muted-foreground">
+                                    {isSuperAdmin
+                                        ? "Off by default. Pay extra per showroom check-in and per sold lead."
+                                        : "Only Super Admin can activate or change bonus rates."}
+                                </p>
+                            </div>
+                            {isSuperAdmin ? (
+                                <Switch
+                                    id="bonus-enabled"
+                                    checked={bonusEnabled}
+                                    onCheckedChange={setBonusEnabled}
+                                />
+                            ) : (
+                                <Badge variant={bonusEnabled ? "interested" : "outline"}>
+                                    {bonusEnabled ? "Active" : "Off"}
+                                </Badge>
+                            )}
+                        </div>
+                        {bonusEnabled && (
+                            <div className="grid grid-cols-2 gap-3 pt-1">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="bonus-per-checkin" className="text-xs">
+                                        USD per check-in
+                                    </Label>
+                                    <Input
+                                        id="bonus-per-checkin"
+                                        type="number"
+                                        min={0}
+                                        step="0.01"
+                                        placeholder="1.00"
+                                        disabled={!isSuperAdmin}
+                                        value={bonusPerCheckin}
+                                        onChange={(e) => setBonusPerCheckin(e.target.value)}
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="bonus-per-sold" className="text-xs">
+                                        USD per sold
+                                    </Label>
+                                    <Input
+                                        id="bonus-per-sold"
+                                        type="number"
+                                        min={0}
+                                        step="0.01"
+                                        placeholder="5.00"
+                                        disabled={!isSuperAdmin}
+                                        value={bonusPerSold}
+                                        onChange={(e) => setBonusPerSold(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+                        )}
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setRateAgent(null)}>Cancel</Button>

@@ -26,6 +26,7 @@ from app.models.activity import Activity, ActivityType
 from app.models.call_log import CallDirection, CallLog, CallStatus
 from app.models.customer import Customer
 from app.models.lead import Lead
+from app.models.showroom_visit import ShowroomVisit
 from app.models.time_entry import TimeEntry
 from app.models.user import User
 
@@ -33,6 +34,8 @@ logger = logging.getLogger(__name__)
 from app.schemas.time_tracking import (
     AgentRosterItem,
     AgentRosterResponse,
+    BonusBreakdown,
+    BonusSettings,
     CallWorkStats,
     ClockStatusResponse,
     DailyPayoutRow,
@@ -96,6 +99,153 @@ def caps_from_user(user: User) -> HourCaps:
         saturday=user.max_hours_saturday,
         sunday=user.max_hours_sunday,
     )
+
+
+def bonus_settings_from_user(user: User) -> BonusSettings:
+    enabled = bool(getattr(user, "bonus_enabled", False))
+    per_checkin = getattr(user, "bonus_per_checkin", None)
+    per_sold = getattr(user, "bonus_per_sold", None)
+    return BonusSettings(
+        bonus_enabled=enabled,
+        bonus_per_checkin=q2(per_checkin) if per_checkin is not None else ZERO,
+        bonus_per_sold=q2(per_sold) if per_sold is not None else ZERO,
+    )
+
+
+def empty_bonus(settings: Optional[BonusSettings] = None) -> BonusBreakdown:
+    s = settings or BonusSettings()
+    return BonusBreakdown(
+        bonus_enabled=s.bonus_enabled,
+        checkin_count=0,
+        sold_count=0,
+        bonus_per_checkin=q2(s.bonus_per_checkin),
+        bonus_per_sold=q2(s.bonus_per_sold),
+        checkin_bonus=ZERO,
+        sold_bonus=ZERO,
+        total_bonus=ZERO,
+    )
+
+
+def _bonus_from_timestamps(
+    checkin_timestamps: Iterable[datetime],
+    sold_timestamps: Iterable[datetime],
+    period_start: datetime,
+    period_end: datetime,
+    settings: BonusSettings,
+    tz: Optional[pytz.BaseTzInfo] = None,
+) -> tuple[BonusBreakdown, dict[date, BonusBreakdown]]:
+    """Compute period and optional per-local-day bonus breakdown from timestamps."""
+    period_start = as_utc(period_start)
+    period_end = as_utc(period_end)
+    per_checkin = q2(settings.bonus_per_checkin)
+    per_sold = q2(settings.bonus_per_sold)
+
+    if not settings.bonus_enabled:
+        return empty_bonus(settings), {}
+
+    by_day: dict[date, dict[str, int]] = defaultdict(lambda: {"checkins": 0, "sold": 0})
+    checkins = 0
+    solds = 0
+
+    for ts in checkin_timestamps:
+        if ts is None:
+            continue
+        t = as_utc(ts)
+        if t < period_start or t >= period_end:
+            continue
+        checkins += 1
+        if tz is not None:
+            by_day[t.astimezone(tz).date()]["checkins"] += 1
+
+    for ts in sold_timestamps:
+        if ts is None:
+            continue
+        t = as_utc(ts)
+        if t < period_start or t >= period_end:
+            continue
+        solds += 1
+        if tz is not None:
+            by_day[t.astimezone(tz).date()]["sold"] += 1
+
+    def to_breakdown(c: int, s: int) -> BonusBreakdown:
+        c_bonus = q2(Decimal(c) * per_checkin)
+        s_bonus = q2(Decimal(s) * per_sold)
+        return BonusBreakdown(
+            bonus_enabled=True,
+            checkin_count=c,
+            sold_count=s,
+            bonus_per_checkin=per_checkin,
+            bonus_per_sold=per_sold,
+            checkin_bonus=c_bonus,
+            sold_bonus=s_bonus,
+            total_bonus=q2(c_bonus + s_bonus),
+        )
+
+    totals = to_breakdown(checkins, solds)
+    daily: dict[date, BonusBreakdown] = {}
+    if tz is not None:
+        for d, counts in by_day.items():
+            daily[d] = to_breakdown(counts["checkins"], counts["sold"])
+    return totals, daily
+
+
+async def fetch_bonus_timestamps(
+    db: AsyncSession,
+    user_id: UUID,
+    window_start: datetime,
+    window_end: datetime,
+) -> tuple[list[datetime], list[datetime]]:
+    """Fetch showroom check-in and sold timestamps for leads assigned to a BDC agent."""
+    start_utc = as_utc(window_start)
+    end_utc = as_utc(window_end)
+
+    checkin_res = await db.execute(
+        select(ShowroomVisit.checked_in_at)
+        .join(Lead, ShowroomVisit.lead_id == Lead.id)
+        .where(
+            Lead.bdc_assigned_to_id == user_id,
+            ShowroomVisit.checked_in_at >= start_utc,
+            ShowroomVisit.checked_in_at < end_utc,
+        )
+    )
+    checkin_ts = [row[0] for row in checkin_res.all() if row[0] is not None]
+
+    sold_ts_expr = func.coalesce(Lead.converted_at, Lead.closed_at)
+    sold_res = await db.execute(
+        select(sold_ts_expr).where(
+            Lead.bdc_assigned_to_id == user_id,
+            Lead.outcome == "converted",
+            sold_ts_expr.isnot(None),
+            sold_ts_expr >= start_utc,
+            sold_ts_expr < end_utc,
+        )
+    )
+    sold_ts = [row[0] for row in sold_res.all() if row[0] is not None]
+
+    return checkin_ts, sold_ts
+
+
+async def compute_bonus(
+    db: AsyncSession,
+    user_id: UUID,
+    period_start: datetime,
+    period_end: datetime,
+    settings: BonusSettings,
+    tz: Optional[pytz.BaseTzInfo] = None,
+) -> tuple[BonusBreakdown, dict[date, BonusBreakdown]]:
+    if not settings.bonus_enabled:
+        return empty_bonus(settings), {}
+    checkin_ts, sold_ts = await fetch_bonus_timestamps(db, user_id, period_start, period_end)
+    return _bonus_from_timestamps(checkin_ts, sold_ts, period_start, period_end, settings, tz)
+
+
+async def set_bonus_settings(db: AsyncSession, user: User, settings: BonusSettings) -> User:
+    user.bonus_enabled = bool(settings.bonus_enabled)
+    user.bonus_per_checkin = q2(settings.bonus_per_checkin)
+    user.bonus_per_sold = q2(settings.bonus_per_sold)
+    await db.commit()
+    await db.refresh(user)
+    return user
 
 
 def daily_cap(caps: Optional[HourCaps], day: date) -> Optional[Decimal]:
@@ -624,6 +774,7 @@ async def get_status(
     now = utc_now()
     open_entry = await get_open_entry(db, user.id)
     caps = caps_from_user(user)
+    bonus_cfg = bonus_settings_from_user(user)
 
     today_start, today_end = period_bounds("today", now, tz)
     week_start, week_end = period_bounds("this_week", now, tz)
@@ -647,6 +798,16 @@ async def get_status(
     this_month_calls, _ = await compute_call_work(
         db, user.id, month_start, month_end, now, this_month.total_hours, tz
     )
+    if bonus_cfg.bonus_enabled:
+        window_start = min(today_start, week_start, month_start)
+        c_ts, s_ts = await fetch_bonus_timestamps(db, user.id, window_start, now)
+        today_bonus, _ = _bonus_from_timestamps(c_ts, s_ts, today_start, today_end, bonus_cfg)
+        this_week_bonus, _ = _bonus_from_timestamps(c_ts, s_ts, week_start, week_end, bonus_cfg)
+        this_month_bonus, _ = _bonus_from_timestamps(c_ts, s_ts, month_start, month_end, bonus_cfg)
+    else:
+        today_bonus = empty_bonus(bonus_cfg)
+        this_week_bonus = empty_bonus(bonus_cfg)
+        this_month_bonus = empty_bonus(bonus_cfg)
     on_call, current_call_seconds = await get_active_call_seconds(db, user.id, now)
 
     elapsed = 0
@@ -676,6 +837,10 @@ async def get_status(
         current_call_seconds=current_call_seconds,
         hour_caps=caps,
         over_cap_warning=today.unpaid_hours > 0 or this_week.unpaid_hours > 0,
+        bonus_settings=bonus_cfg,
+        today_bonus=today_bonus,
+        this_week_bonus=this_week_bonus,
+        this_month_bonus=this_month_bonus,
     )
 
 
@@ -912,19 +1077,24 @@ async def get_payouts(
     week_origin = week_start_utc(period_start, tz)
     entries = await fetch_entries_overlapping(db, user.id, week_origin, period_end)
     caps = caps_from_user(user)
+    bonus_cfg = bonus_settings_from_user(user)
     totals, by_day = classify_entries(
         entries, period_start, period_end, tz, now, daily=True, caps=caps, fallback_rate=user.hourly_rate
     )
     call_work, call_by_day = await compute_call_work(
         db, user.id, period_start, period_end, now, totals.total_hours, tz
     )
+    bonus, bonus_by_day = await compute_bonus(
+        db, user.id, period_start, period_end, bonus_cfg, tz
+    )
 
     weekday_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    all_dates = set(by_day.keys()) | set(call_by_day.keys())
+    all_dates = set(by_day.keys()) | set(call_by_day.keys()) | set(bonus_by_day.keys())
     days: list[DailyPayoutRow] = []
     for d in sorted(all_dates):
         bd = by_day[d].to_breakdown() if d in by_day else empty_breakdown()
         day_calls = call_by_day.get(d, empty_call_work())
+        day_bonus = bonus_by_day.get(d, empty_bonus(bonus_cfg))
         if bd.total_hours > 0:
             day_calls = day_calls.model_copy(
                 update={"utilization_pct": utilization_pct(day_calls.talk_hours, bd.total_hours)}
@@ -963,6 +1133,8 @@ async def get_payouts(
                     or (e.clock_out_at is None and now.astimezone(tz).date() == d)
                 ),
                 call_work=day_calls,
+                bonus=day_bonus,
+                total_payout=q2(bd.estimated_pay + day_bonus.total_bonus),
             )
         )
 
@@ -987,6 +1159,9 @@ async def get_payouts(
         totals=totals,
         hour_caps=caps,
         call_work=call_work,
+        bonus_settings=bonus_cfg,
+        bonus=bonus,
+        total_payout=q2(totals.estimated_pay + bonus.total_bonus),
         days=days,
         entries=[
             to_entry_response(e, now, activity_count=activity_counts.get(e.id, 0))
@@ -1141,6 +1316,7 @@ async def get_roster(
         open_entry = await get_open_entry(db, agent.id)
         elapsed = duration_seconds(open_entry.clock_in_at, now) if open_entry else 0
         caps = caps_from_user(agent)
+        bonus_cfg = bonus_settings_from_user(agent)
         today = await compute_breakdown(
             db, agent.id, today_start, today_end, tz, now, caps, agent.hourly_rate
         )
@@ -1156,6 +1332,16 @@ async def get_roster(
         this_week_calls, _ = await compute_call_work(
             db, agent.id, week_start, week_end, now, this_week.total_hours, tz
         )
+        if bonus_cfg.bonus_enabled:
+            window_start = min(today_start, week_start, month_start)
+            c_ts, s_ts = await fetch_bonus_timestamps(db, agent.id, window_start, now)
+            today_bonus, _ = _bonus_from_timestamps(c_ts, s_ts, today_start, today_end, bonus_cfg)
+            this_week_bonus, _ = _bonus_from_timestamps(c_ts, s_ts, week_start, week_end, bonus_cfg)
+            this_month_bonus, _ = _bonus_from_timestamps(c_ts, s_ts, month_start, month_end, bonus_cfg)
+        else:
+            today_bonus = empty_bonus(bonus_cfg)
+            this_week_bonus = empty_bonus(bonus_cfg)
+            this_month_bonus = empty_bonus(bonus_cfg)
         on_call, _ = await get_active_call_seconds(db, agent.id, now)
 
         items.append(
@@ -1167,6 +1353,7 @@ async def get_roster(
                 is_active=agent.is_active,
                 hourly_rate=agent.hourly_rate,
                 hour_caps=caps,
+                bonus_settings=bonus_cfg,
                 is_clocked_in=open_entry is not None,
                 clock_in_at=open_entry.clock_in_at if open_entry else None,
                 elapsed_seconds=elapsed,
@@ -1176,6 +1363,9 @@ async def get_roster(
                 today=today,
                 today_calls=today_calls,
                 this_week_calls=this_week_calls,
+                today_bonus=today_bonus,
+                this_week_bonus=this_week_bonus,
+                this_month_bonus=this_month_bonus,
             )
         )
         if open_entry:
@@ -1210,6 +1400,23 @@ async def get_roster(
             utilization_pct=utilization_pct(hours, clocked),
         )
 
+    def sum_bonuses(rows: list[BonusBreakdown]) -> BonusBreakdown:
+        any_enabled = any(r.bonus_enabled for r in rows)
+        checkins = sum(r.checkin_count for r in rows)
+        solds = sum(r.sold_count for r in rows)
+        c_bonus = q2(sum((r.checkin_bonus for r in rows), ZERO))
+        s_bonus = q2(sum((r.sold_bonus for r in rows), ZERO))
+        return BonusBreakdown(
+            bonus_enabled=any_enabled,
+            checkin_count=checkins,
+            sold_count=solds,
+            bonus_per_checkin=ZERO,
+            bonus_per_sold=ZERO,
+            checkin_bonus=c_bonus,
+            sold_bonus=s_bonus,
+            total_bonus=q2(c_bonus + s_bonus),
+        )
+
     team_week = sum_breakdowns([i.this_week for i in items])
     return AgentRosterResponse(
         items=items,
@@ -1218,4 +1425,6 @@ async def get_roster(
         team_week=team_week,
         team_month=sum_breakdowns([i.this_month for i in items]),
         team_week_calls=sum_call_work([i.this_week_calls for i in items], team_week.total_hours),
+        team_week_bonus=sum_bonuses([i.this_week_bonus for i in items]),
+        team_month_bonus=sum_bonuses([i.this_month_bonus for i in items]),
     )
