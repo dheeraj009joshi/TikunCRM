@@ -123,6 +123,8 @@ export interface SalespersonAnalysisRow {
     outbound_calls_friday: number;
     appointments_contacted_saturday: number;
     check_ins_in_period: number;
+    calls_in_period?: number;
+    converted_in_period?: number;
 }
 
 export interface CheckInRow {

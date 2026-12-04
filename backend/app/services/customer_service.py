@@ -141,6 +141,7 @@ class CustomerService:
         source: Optional[str] = None,
         campaign_mapping_id: Optional[UUID] = None,
         partner_store_id: Optional[UUID] = None,
+        partner_store_ids: Optional[List[UUID]] = None,
         assigned_to: Optional[UUID] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
@@ -148,6 +149,12 @@ class CustomerService:
     ):
         from app.models.appointment import Appointment
         from app.models.activity import Activity, ActivityType
+
+        store_ids: List[UUID] = []
+        if partner_store_ids:
+            store_ids.extend(partner_store_ids)
+        if partner_store_id is not None and partner_store_id not in store_ids:
+            store_ids.append(partner_store_id)
 
         lead_conds = [Lead.customer_id == Customer.id]
         has_any = False
@@ -168,15 +175,15 @@ class CustomerService:
                 visit_conds.append(ShowroomVisit.checked_in_at >= date_from)
             if date_to is not None:
                 visit_conds.append(ShowroomVisit.checked_in_at <= date_to)
-            if partner_store_id is not None:
+            if store_ids:
                 visit_conds.append(
                     or_(
-                        Lead.partner_store_id == partner_store_id,
-                        Lead.sold_partner_store_id == partner_store_id,
+                        Lead.partner_store_id.in_(store_ids),
+                        Lead.sold_partner_store_id.in_(store_ids),
                         exists(
                             select(1).where(
                                 Appointment.id == ShowroomVisit.appointment_id,
-                                Appointment.partner_store_id == partner_store_id,
+                                Appointment.partner_store_id.in_(store_ids),
                             )
                         ),
                     )
@@ -199,15 +206,15 @@ class CustomerService:
                 )
             )
             has_any = True
-        if partner_store_id is not None:
+        if store_ids:
             lead_conds.append(
                 or_(
-                    Lead.partner_store_id == partner_store_id,
-                    Lead.sold_partner_store_id == partner_store_id,
+                    Lead.partner_store_id.in_(store_ids),
+                    Lead.sold_partner_store_id.in_(store_ids),
                     exists(
                         select(1).where(
                             Appointment.lead_id == Lead.id,
-                            Appointment.partner_store_id == partner_store_id,
+                            Appointment.partner_store_id.in_(store_ids),
                         )
                     ),
                 )
@@ -282,6 +289,7 @@ class CustomerService:
         source: Optional[str] = None,
         campaign_mapping_id: Optional[UUID] = None,
         partner_store_id: Optional[UUID] = None,
+        partner_store_ids: Optional[List[UUID]] = None,
         assigned_to: Optional[UUID] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
@@ -304,6 +312,7 @@ class CustomerService:
             source=source,
             campaign_mapping_id=campaign_mapping_id,
             partner_store_id=partner_store_id,
+            partner_store_ids=partner_store_ids,
             assigned_to=assigned_to,
             date_from=date_from,
             date_to=date_to,
@@ -339,6 +348,7 @@ class CustomerService:
         source: Optional[str] = None,
         campaign_mapping_id: Optional[UUID] = None,
         partner_store_id: Optional[UUID] = None,
+        partner_store_ids: Optional[List[UUID]] = None,
         assigned_to: Optional[UUID] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
@@ -355,6 +365,7 @@ class CustomerService:
             source=source,
             campaign_mapping_id=campaign_mapping_id,
             partner_store_id=partner_store_id,
+            partner_store_ids=partner_store_ids,
             assigned_to=assigned_to,
             date_from=date_from,
             date_to=date_to,

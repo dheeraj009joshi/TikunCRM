@@ -109,6 +109,7 @@ export interface PartnerStoreMapPin {
     state?: string | null;
     postal_code?: string | null;
     google_place_url?: string | null;
+    is_active?: boolean;
     latitude: number;
     longitude: number;
 }
@@ -136,6 +137,7 @@ export interface CustomerLeadFilterParams {
     source?: string;
     campaign_mapping_id?: string;
     partner_store_id?: string;
+    partner_store_ids?: string;
     assigned_to?: string;
     date_from?: string;
     date_to?: string;

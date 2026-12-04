@@ -49,11 +49,12 @@ import {
 
 interface ZipMarkerOptions extends L.MarkerOptions {
     customerCount: number
+    soldCount?: number
     zipCode: string
     totalLtv: number
 }
 
-type LayerMode = "hybrid" | "heatmap" | "cars"
+type LayerMode = "hybrid" | "heat_sold" | "heatmap" | "cars"
 type BasemapStyle = "clean" | "streets" | "satellite"
 type SortBy = "customers" | "ltv" | "zip"
 
@@ -323,6 +324,77 @@ function createCarClusterIcon(cluster: MarkerCluster): L.DivIcon {
     })
 }
 
+function createSoldCarPinIcon(soldCount: number, isSelected: boolean): L.DivIcon {
+    const border = isSelected ? "2.5px solid #fef08a" : "2px solid #ffffff"
+    const shadow = isSelected
+        ? "0 0 0 7px rgba(16, 185, 129, 0.45), 0 8px 20px rgba(0,0,0,0.4)"
+        : "0 0 0 3px rgba(16, 185, 129, 0.35), 0 3px 10px rgba(0,0,0,0.3)"
+    const scale = isSelected ? "transform:scale(1.12);" : ""
+
+    return L.divIcon({
+        className: "customer-sold-car-pin-icon",
+        html: `<div style="
+            display:inline-flex;
+            align-items:center;
+            gap:4px;
+            padding:4px 9px 4px 7px;
+            border-radius:9999px;
+            background:linear-gradient(135deg, #10b981 0%, #047857 100%);
+            color:#ffffff;
+            border:${border};
+            box-shadow:${shadow};
+            font-weight:800;
+            font-size:12px;
+            line-height:1;
+            white-space:nowrap;
+            font-variant-numeric:tabular-nums;
+            transition:transform 150ms ease, box-shadow 150ms ease;
+            ${scale}
+        ">
+            <span style="font-size:14px;line-height:1;">🚗</span>
+            <span>${soldCount}</span>
+            <span style="font-size:9px;text-transform:uppercase;letter-spacing:0.03em;opacity:0.95;background:rgba(0,0,0,0.2);padding:1px 4px;border-radius:9999px;">Sold</span>
+        </div>`,
+        iconSize: [78, 28],
+        iconAnchor: [39, 14],
+    })
+}
+
+function createSoldCarClusterIcon(cluster: MarkerCluster): L.DivIcon {
+    const childMarkers = cluster.getAllChildMarkers()
+    const totalSold = childMarkers.reduce((sum, marker) => {
+        const opts = marker.options as ZipMarkerOptions
+        return sum + (opts.soldCount ?? opts.customerCount ?? 1)
+    }, 0)
+    const zipCount = childMarkers.length
+    const size = totalSold >= 20 ? 58 : totalSold >= 5 ? 52 : 48
+
+    return L.divIcon({
+        className: "customer-sold-car-cluster-icon",
+        html: `<div title="🚗 ${totalSold} sold cars across ${zipCount} ZIP codes" style="
+            width:${size}px;
+            height:${size}px;
+            border-radius:9999px;
+            background:linear-gradient(135deg, #10b981 0%, #047857 100%);
+            color:#ffffff;
+            border:2.5px solid #ffffff;
+            box-shadow:0 0 0 6px rgba(16, 185, 129, 0.35), 0 6px 16px rgba(0,0,0,0.34);
+            display:flex;
+            flex-direction:column;
+            align-items:center;
+            justify-content:center;
+            line-height:1.05;
+            font-variant-numeric:tabular-nums;
+        ">
+            <span style="font-size:13px;line-height:1;">🚗</span>
+            <span style="font-weight:800;font-size:${size >= 54 ? 13 : 12}px;margin-top:1px;">${totalSold}</span>
+            <span style="font-size:8px;opacity:0.95;font-weight:700;text-transform:uppercase;">Sold</span>
+        </div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+    })
+}
+
 function escapeHtml(value: string): string {
     return value
         .replace(/&/g, "&amp;")
@@ -331,8 +403,13 @@ function escapeHtml(value: string): string {
         .replace(/"/g, "&quot;")
 }
 
-function createStorePinIcon(storeName: string): L.DivIcon {
+function createStorePinIcon(storeName: string, isActive = true): L.DivIcon {
     const safeName = escapeHtml(storeName)
+    const bgStyle = isActive
+        ? "linear-gradient(135deg, #1e1b4b 0%, #312e81 100%)"
+        : "linear-gradient(135deg, #475569 0%, #64748b 100%)"
+    const borderColor = isActive ? "#facc15" : "#cbd5e1"
+    const opacityStyle = isActive ? "1" : "0.68"
     return L.divIcon({
         className: "partner-store-map-pin-icon",
         html: `<div style="
@@ -341,6 +418,8 @@ function createStorePinIcon(storeName: string): L.DivIcon {
             flex-direction:column;
             align-items:center;
             transform:translate(-50%, -100%);
+            opacity:${opacityStyle};
+            ${isActive ? "" : "filter:grayscale(0.85);"}
         ">
             <div style="
                 display:inline-flex;
@@ -348,9 +427,9 @@ function createStorePinIcon(storeName: string): L.DivIcon {
                 gap:5px;
                 padding:5px 10px 5px 8px;
                 border-radius:10px;
-                background:linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
+                background:${bgStyle};
                 color:#ffffff;
-                border:2px solid #facc15;
+                border:2px solid ${borderColor};
                 box-shadow:0 4px 14px rgba(15, 23, 42, 0.45);
                 font-weight:700;
                 font-size:11.5px;
@@ -365,7 +444,7 @@ function createStorePinIcon(storeName: string): L.DivIcon {
                 height:0;
                 border-left:6px solid transparent;
                 border-right:6px solid transparent;
-                border-top:8px solid #facc15;
+                border-top:8px solid ${borderColor};
                 margin-top:-1px;
                 filter:drop-shadow(0 2px 2px rgba(0,0,0,0.35));
             "></div>
@@ -560,7 +639,10 @@ interface CustomersZipMapProps {
     error?: string | null
     onFilterByZip?: (zipCode: string) => void
     focusZipRequest?: { zip: string; seq: number } | null
+    selectedStoreIds?: string[] | null
+    onSelectedStoreIdsChange?: (ids: string[] | null) => void
     filtersSlot?: React.ReactNode
+    defaultLayerMode?: LayerMode
 }
 
 export function CustomersZipMap({
@@ -569,7 +651,10 @@ export function CustomersZipMap({
     error,
     onFilterByZip,
     focusZipRequest,
+    selectedStoreIds,
+    onSelectedStoreIdsChange,
     filtersSlot,
+    defaultLayerMode = "hybrid",
 }: CustomersZipMapProps) {
     const { resolvedTheme } = useTheme()
     const mapContainerRef = React.useRef<HTMLDivElement | null>(null)
@@ -589,8 +674,8 @@ export function CustomersZipMap({
     } | null>(null)
     const [customersMenuOpen, setCustomersMenuOpen] = React.useState(false)
     const [quickViewLeadId, setQuickViewLeadId] = React.useState<string | null>(null)
-    const [layerMode, setLayerMode] = React.useState<LayerMode>("hybrid")
-    const [visibleStoreIds, setVisibleStoreIds] = React.useState<Set<string> | null>(null)
+    const [layerMode, setLayerMode] = React.useState<LayerMode>(defaultLayerMode)
+    const [unfilteredPinMode, setUnfilteredPinMode] = React.useState<"active" | "all" | "none">("active")
     const [storesMenuOpen, setStoresMenuOpen] = React.useState(false)
     const [basemapStyle, setBasemapStyle] = React.useState<BasemapStyle>("clean")
     const [zipSearch, setZipSearch] = React.useState("")
@@ -600,25 +685,51 @@ export function CustomersZipMap({
     const clusters = React.useMemo(() => data?.clusters ?? [], [data])
     const stores = React.useMemo(() => data?.stores ?? [], [data])
 
-    // Default to showing all stores on initial load; user can toggle any individual store on/off
+    // Sync store pins with partner store filter:
+    // - When partner store filter is active (`selectedStoreIds`), only those stores are checked & pinned
+    // - When unfiltered (`null`), show active stores by default (or all/none if user clicked All/None)
     const activeStoreIds = React.useMemo(() => {
-        if (visibleStoreIds === null) {
-            return new Set(stores.map((s) => s.id))
+        if (selectedStoreIds && selectedStoreIds.length > 0) {
+            return new Set(selectedStoreIds)
         }
-        return visibleStoreIds
-    }, [visibleStoreIds, stores])
+        if (unfilteredPinMode === "none") return new Set<string>()
+        if (unfilteredPinMode === "all") return new Set(stores.map((s) => s.id))
+        return new Set(stores.filter((s) => s.is_active !== false).map((s) => s.id))
+    }, [selectedStoreIds, unfilteredPinMode, stores])
 
     const toggleStorePin = (storeId: string) => {
-        setVisibleStoreIds((prev) => {
-            const next = new Set(prev === null ? stores.map((s) => s.id) : prev)
-            if (next.has(storeId)) next.delete(storeId)
-            else next.add(storeId)
-            return next
-        })
+        const next = new Set(activeStoreIds)
+        if (next.has(storeId)) next.delete(storeId)
+        else next.add(storeId)
+
+        if (next.size === 0) {
+            setUnfilteredPinMode("none")
+            onSelectedStoreIdsChange?.(null)
+        } else if (next.size === stores.length) {
+            setUnfilteredPinMode("all")
+            onSelectedStoreIdsChange?.(null)
+        } else {
+            onSelectedStoreIdsChange?.(Array.from(next))
+        }
     }
 
-    const selectAllStores = () => setVisibleStoreIds(new Set(stores.map((s) => s.id)))
-    const clearAllStores = () => setVisibleStoreIds(new Set())
+    const selectAllStores = () => {
+        setUnfilteredPinMode("all")
+        onSelectedStoreIdsChange?.(null)
+    }
+    const clearAllStores = () => {
+        setUnfilteredPinMode("none")
+        onSelectedStoreIdsChange?.(null)
+    }
+
+    const totalSoldCars = React.useMemo(
+        () =>
+            clusters.reduce(
+                (sum, c) => sum + c.customers.filter((cu) => Boolean(cu.is_converted)).length,
+                0
+            ),
+        [clusters]
+    )
 
     const { coreBounds, allBounds, hasOutliers } = React.useMemo(
         () => computeCoreBounds(clusters),
@@ -763,6 +874,7 @@ export function CustomersZipMap({
         tileLayerRef.current = L.tileLayer(url, {
             attribution,
             maxZoom: 19,
+            crossOrigin: "anonymous",
         }).addTo(map)
 
         const tilePane = map.getPane("tilePane")
@@ -836,6 +948,18 @@ export function CustomersZipMap({
         markersByZipRef.current.clear()
 
         if (clusters.length === 0) {
+            if (selectedStoreIds && selectedStoreIds.length > 0) {
+                const pinned = stores.filter((s) => selectedStoreIds.includes(s.id))
+                if (pinned.length === 1) {
+                    map.setView([pinned[0].latitude, pinned[0].longitude], 10)
+                    return
+                }
+                if (pinned.length > 1) {
+                    const b = L.latLngBounds(pinned.map((s) => [s.latitude, s.longitude] as [number, number]))
+                    map.fitBounds(b, { padding: [56, 56], maxZoom: 11 })
+                    return
+                }
+            }
             map.setView(US_CENTER, US_ZOOM)
             return
         }
@@ -845,8 +969,8 @@ export function CustomersZipMap({
             return
         }
 
-        // 1. Add Heatmap layer in "hybrid" or "heatmap" mode
-        if (layerMode === "hybrid" || layerMode === "heatmap") {
+        // 1. Add Heatmap layer in "hybrid", "heat_sold", or "heatmap" mode
+        if (layerMode === "hybrid" || layerMode === "heat_sold" || layerMode === "heatmap") {
             const heatPoints: HeatPoint[] = clusters.map((c) => ({
                 lat: c.latitude,
                 lng: c.longitude,
@@ -857,8 +981,57 @@ export function CustomersZipMap({
             heatmapLayerRef.current = heat
         }
 
-        // 2. Add Car Emoji Markers in "hybrid" or "cars" mode
-        if (layerMode === "hybrid" || layerMode === "cars") {
+        // 2. Add Car Emoji Markers in "hybrid", "heat_sold", or "cars" mode
+        if (layerMode === "heat_sold") {
+            const clusterGroup = new MarkerClusterGroup({
+                showCoverageOnHover: false,
+                zoomToBoundsOnClick: true,
+                spiderfyOnMaxZoom: true,
+                maxClusterRadius: 56,
+                iconCreateFunction: createSoldCarClusterIcon,
+            })
+
+            for (const cluster of clusters) {
+                const soldCount = cluster.customers.filter((cu) => Boolean(cu.is_converted)).length
+                if (soldCount <= 0) continue
+
+                const opts: ZipMarkerOptions = {
+                    icon: createSoldCarPinIcon(soldCount, cluster.zip_code === selectedZip),
+                    customerCount: cluster.customer_count,
+                    soldCount,
+                    zipCode: cluster.zip_code,
+                    totalLtv: Number(cluster.total_lifetime_value || 0),
+                }
+                const marker = L.marker([cluster.latitude, cluster.longitude], opts)
+
+                const placeLabel = cluster.place ? ` · ${escapeHtml(cluster.place)}` : ""
+                const ltvLine =
+                    Number(cluster.total_lifetime_value || 0) > 0
+                        ? `<div style="color:#059669;font-weight:600;margin-top:2px;">$${Number(cluster.total_lifetime_value).toLocaleString()} LTV</div>`
+                        : ""
+
+                marker.bindTooltip(
+                    `<div style="font-size:12px;line-height:1.35;padding:1px 2px;">
+                        <div style="font-weight:700;">🚗 ${escapeHtml(cluster.zip_code)}${placeLabel}</div>
+                        <div style="color:#059669;font-weight:700;">${soldCount} sold car${soldCount === 1 ? "" : "s"}</div>
+                        <div style="opacity:0.8;">${cluster.customer_count} total lead${cluster.customer_count === 1 ? "" : "s"} in ZIP</div>
+                        ${ltvLine}
+                    </div>`,
+                    { direction: "top", offset: [0, -14] }
+                )
+
+                marker.on("click", () => {
+                    setSelectedZip(cluster.zip_code)
+                    setCustomersMenuOpen(true)
+                })
+
+                clusterGroup.addLayer(marker)
+                markersByZipRef.current.set(cluster.zip_code, { marker, cluster })
+            }
+
+            map.addLayer(clusterGroup as unknown as L.Layer)
+            clusterGroupRef.current = clusterGroup
+        } else if (layerMode === "hybrid" || layerMode === "cars") {
             const clusterGroup = new MarkerClusterGroup({
                 showCoverageOnHover: false,
                 zoomToBoundsOnClick: true,
@@ -945,9 +1118,14 @@ export function CustomersZipMap({
     // Update car marker highlight when selectedZip changes
     React.useEffect(() => {
         markersByZipRef.current.forEach(({ marker, cluster }, zipCode) => {
-            marker.setIcon(createCarPinIcon(cluster.customer_count, zipCode === selectedZip))
+            if (layerMode === "heat_sold") {
+                const soldCount = cluster.customers.filter((cu) => Boolean(cu.is_converted)).length
+                marker.setIcon(createSoldCarPinIcon(soldCount, zipCode === selectedZip))
+            } else {
+                marker.setIcon(createCarPinIcon(cluster.customer_count, zipCode === selectedZip))
+            }
         })
-    }, [selectedZip])
+    }, [selectedZip, layerMode])
 
     // Render Partner Store pin markers on top of the map
     React.useEffect(() => {
@@ -968,9 +1146,10 @@ export function CustomersZipMap({
         const group = L.layerGroup()
         for (const store of stores) {
             if (!activeStoreIds.has(store.id)) continue
+            const isStoreActive = store.is_active !== false
             const marker = L.marker([store.latitude, store.longitude], {
-                icon: createStorePinIcon(store.name),
-                zIndexOffset: 900,
+                icon: createStorePinIcon(store.name, isStoreActive),
+                zIndexOffset: isStoreActive ? 900 : 850,
             })
 
             const fullAddress = [
@@ -986,11 +1165,14 @@ export function CustomersZipMap({
             const brandBadge = store.brand
                 ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:9999px;background:#eef2ff;color:#3730a3;font-size:10px;font-weight:600;">${escapeHtml(store.brand)}</span>`
                 : ""
+            const inactiveBadge = !isStoreActive
+                ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:9999px;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;font-size:10px;font-weight:600;">Inactive</span>`
+                : ""
 
             marker.bindPopup(
                 `<div style="font-size:12px;line-height:1.4;min-width:180px;">
                     <div style="font-weight:700;font-size:13px;color:#0f172a;margin-bottom:3px;">
-                        🏬 ${escapeHtml(store.name)}${brandBadge}
+                        🏬 ${escapeHtml(store.name)}${brandBadge}${inactiveBadge}
                     </div>
                     ${fullAddress ? `<div style="color:#475569;margin-bottom:6px;">${escapeHtml(fullAddress)}</div>` : ""}
                     <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:underline;">
@@ -1075,14 +1257,18 @@ export function CustomersZipMap({
                 .filter(Boolean)
                 .join(", ")
             const mapsUrl = buildStoreMapsUrl(focusedStore)
+            const isFocusedStoreActive = focusedStore.is_active !== false
             const storeMarker = L.marker(storeLatLng, {
-                icon: createStorePinIcon(focusedStore.name),
+                icon: createStorePinIcon(focusedStore.name, isFocusedStoreActive),
                 zIndexOffset: 1050,
             })
+            const focusedInactiveBadge = !isFocusedStoreActive
+                ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:9999px;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;font-size:10px;font-weight:600;">Inactive</span>`
+                : ""
             storeMarker.bindPopup(
                 `<div style="font-size:12px;line-height:1.4;min-width:180px;">
                     <div style="font-weight:700;font-size:13px;color:#0f172a;margin-bottom:3px;">
-                        🏬 ${escapeHtml(focusedStore.name)}
+                        🏬 ${escapeHtml(focusedStore.name)}${focusedInactiveBadge}
                     </div>
                     ${fullAddress ? `<div style="color:#475569;margin-bottom:6px;">${escapeHtml(fullAddress)}</div>` : ""}
                     <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:underline;">
@@ -1545,6 +1731,19 @@ export function CustomersZipMap({
                     <div className="inline-flex items-center rounded-lg border bg-card p-0.5 shadow-xs">
                         <button
                             type="button"
+                            onClick={() => setLayerMode("heat_sold")}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                                layerMode === "heat_sold"
+                                    ? "bg-emerald-600 text-white shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            }`}
+                            title="Heatmap of all leads + sold car markers"
+                        >
+                            <Flame className="h-3 w-3" />
+                            Heat + Sold 🚗
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => setLayerMode("hybrid")}
                             className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                                 layerMode === "hybrid"
@@ -1553,7 +1752,7 @@ export function CustomersZipMap({
                             }`}
                         >
                             <Flame className="h-3 w-3" />
-                            Heat + 🚗
+                            Heat + All
                         </button>
                         <button
                             type="button"
@@ -1612,7 +1811,7 @@ export function CustomersZipMap({
                                         ? "border-indigo-700 bg-indigo-950 text-amber-300 hover:bg-indigo-900"
                                         : "bg-card text-muted-foreground hover:text-foreground hover:bg-muted/70"
                                 }`}
-                                title="Select which Partner Store reference pins to show on the map"
+                                title="Filter customers & map pins by Partner Store"
                             >
                                 <Store className="h-3.5 w-3.5" />
                                 <span>
@@ -1627,9 +1826,9 @@ export function CustomersZipMap({
                         <PopoverContent align="end" className="w-72 p-0 overflow-hidden z-[600]">
                             <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-2.5">
                                 <div>
-                                    <p className="text-xs font-semibold">Store Reference Pins</p>
+                                    <p className="text-xs font-semibold">Stores</p>
                                     <p className="text-[11px] text-muted-foreground">
-                                        Toggle stores on/off on the map
+                                        Filter customers & pins by partner store
                                     </p>
                                 </div>
                                 <div className="flex items-center gap-1">
@@ -1658,13 +1857,18 @@ export function CustomersZipMap({
                                 ) : (
                                     stores.map((store) => {
                                         const isOn = activeStoreIds.has(store.id)
+                                        const isStoreActive = store.is_active !== false
                                         const loc = [store.city, store.state]
                                             .filter(Boolean)
                                             .join(", ")
                                         return (
                                             <div
                                                 key={store.id}
-                                                className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/40 transition-colors"
+                                                className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
+                                                    isStoreActive
+                                                        ? "hover:bg-muted/40"
+                                                        : "bg-muted/30 opacity-55 hover:opacity-75 hover:bg-muted/50 grayscale"
+                                                }`}
                                             >
                                                 <button
                                                     type="button"
@@ -1674,7 +1878,9 @@ export function CustomersZipMap({
                                                     <span
                                                         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                                                             isOn
-                                                                ? "border-indigo-700 bg-indigo-900 text-amber-300"
+                                                                ? isStoreActive
+                                                                    ? "border-indigo-700 bg-indigo-900 text-amber-300"
+                                                                    : "border-slate-500 bg-slate-500 text-white"
                                                                 : "border-muted-foreground/40 bg-background"
                                                         }`}
                                                     >
@@ -1683,9 +1889,22 @@ export function CustomersZipMap({
                                                         )}
                                                     </span>
                                                     <div className="min-w-0">
-                                                        <p className="text-xs font-semibold truncate">
-                                                            🏬 {store.name}
-                                                        </p>
+                                                        <div className="flex items-center gap-1.5 min-w-0">
+                                                            <p
+                                                                className={`text-xs font-semibold truncate ${
+                                                                    !isStoreActive
+                                                                        ? "text-muted-foreground"
+                                                                        : ""
+                                                                }`}
+                                                            >
+                                                                🏬 {store.name}
+                                                            </p>
+                                                            {!isStoreActive && (
+                                                                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground border border-border/70">
+                                                                    Inactive
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                         {loc && (
                                                             <p className="text-[11px] text-muted-foreground truncate">
                                                                 {loc}
@@ -1928,6 +2147,17 @@ export function CustomersZipMap({
                         <span>20–49</span>
                         <span>50+ hot</span>
                     </div>
+                    {layerMode === "heat_sold" && (
+                        <div className="mt-1.5 pt-1.5 border-t flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                                <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" />
+                                🚗 Sold Cars
+                            </span>
+                            <span className="font-bold tabular-nums text-foreground">
+                                {totalSoldCars.toLocaleString()}
+                            </span>
+                        </div>
+                    )}
                 </div>
                 )}
             </Card>

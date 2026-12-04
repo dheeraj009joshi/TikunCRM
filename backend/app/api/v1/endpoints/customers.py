@@ -36,6 +36,21 @@ from app.services.zip_distance import locate, lookup_zips_batch, store_location_
 router = APIRouter()
 
 
+def _parse_uuid_list(raw: Optional[str]) -> Optional[list[UUID]]:
+    if not raw or not raw.strip():
+        return None
+    parsed: list[UUID] = []
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            parsed.append(UUID(token))
+        except ValueError:
+            continue
+    return parsed or None
+
+
 @router.get("/match", response_model=list[CustomerBrief])
 async def match_customers(
     db: AsyncSession = Depends(get_db),
@@ -65,6 +80,7 @@ async def list_customers(
     source: Optional[str] = Query(None),
     campaign_mapping_id: Optional[UUID] = Query(None),
     partner_store_id: Optional[UUID] = Query(None),
+    partner_store_ids: Optional[str] = Query(None),
     assigned_to: Optional[UUID] = Query(None),
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
@@ -83,6 +99,7 @@ async def list_customers(
         source=source,
         campaign_mapping_id=campaign_mapping_id,
         partner_store_id=partner_store_id,
+        partner_store_ids=_parse_uuid_list(partner_store_ids),
         assigned_to=assigned_to,
         date_from=date_from,
         date_to=date_to,
@@ -108,6 +125,7 @@ async def get_customers_map(
     source: Optional[str] = Query(None),
     campaign_mapping_id: Optional[UUID] = Query(None),
     partner_store_id: Optional[UUID] = Query(None),
+    partner_store_ids: Optional[str] = Query(None),
     assigned_to: Optional[UUID] = Query(None),
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
@@ -123,6 +141,7 @@ async def get_customers_map(
         source=source,
         campaign_mapping_id=campaign_mapping_id,
         partner_store_id=partner_store_id,
+        partner_store_ids=_parse_uuid_list(partner_store_ids),
         assigned_to=assigned_to,
         date_from=date_from,
         date_to=date_to,
@@ -275,17 +294,16 @@ async def get_customers_map(
 
     clusters.sort(key=lambda cl: (-cl.customer_count, cl.zip_code))
 
-    # Geocode active partner stores so they can be shown as dealership pins on the map
+    # Geocode partner stores (active first, then inactive) so they can be shown as dealership pins on the map
     import asyncio
     import httpx
     from app.models.partner_store import PartnerStore
 
-    active_stores = list(
+    all_stores = list(
         (
             await db.execute(
                 select(PartnerStore)
-                .where(PartnerStore.is_active.is_(True))
-                .order_by(PartnerStore.name)
+                .order_by(PartnerStore.is_active.desc(), PartnerStore.name)
             )
         )
         .scalars()
@@ -293,7 +311,7 @@ async def get_customers_map(
     )
 
     store_pins: list[PartnerStoreMapPin] = []
-    if active_stores:
+    if all_stores:
         async with httpx.AsyncClient(timeout=8) as client:
             async def _locate_store(st: PartnerStore) -> Optional[PartnerStoreMapPin]:
                 q = store_location_query(st.address, st.city, st.state, st.postal_code)
@@ -311,11 +329,12 @@ async def get_customers_map(
                     state=st.state,
                     postal_code=st.postal_code,
                     google_place_url=st.google_place_url,
+                    is_active=st.is_active,
                     latitude=loc[0],
                     longitude=loc[1],
                 )
 
-            located = await asyncio.gather(*(_locate_store(st) for st in active_stores))
+            located = await asyncio.gather(*(_locate_store(st) for st in all_stores))
             store_pins = [p for p in located if p is not None]
 
     return CustomerMapResponse(

@@ -198,6 +198,8 @@ class SalespersonAnalysisRow(BaseModel):
     outbound_calls_friday: int
     appointments_contacted_saturday: int
     check_ins_in_period: int
+    calls_in_period: int = 0
+    converted_in_period: int = 0
 
 
 class CheckInRow(BaseModel):
@@ -1397,7 +1399,7 @@ async def get_dealership_analysis(
         "appointments_total": 0, "appointments_scheduled": 0, "appointments_confirmed": 0,
         "appointments_scheduled_in_period": 0, "appointments_confirmed_in_period": 0,
         "notes_friday": 0, "outbound_calls_friday": 0, "appointments_contacted_saturday": 0,
-        "check_ins_in_period": 0,
+        "check_ins_in_period": 0, "calls_in_period": 0, "converted_in_period": 0,
     } for sp_id in sp_ids}
 
     if sp_ids and not no_matching_leads:
@@ -1628,6 +1630,76 @@ async def get_dealership_analysis(
                 if row[0]:
                     sp_data[row[0]]["check_ins_in_period"] = row[1] or 0
 
+        # Calls in period per user_id
+        call_sp_filters = [
+            CallLog.dealership_id == resolved_dealership_id,
+            CallLog.user_id.in_(sp_ids),
+        ]
+        call_sp_scope = _matching_lead_scope(CallLog.lead_id)
+        if call_sp_scope is not None:
+            call_sp_filters.append(call_sp_scope)
+        if activity_date_from is not None:
+            call_sp_filters.append(CallLog.started_at >= activity_date_from)
+        if activity_date_to is not None:
+            call_sp_filters.append(CallLog.started_at <= activity_date_to)
+        call_sp_result = await db.execute(
+            select(CallLog.user_id, func.count())
+            .select_from(CallLog)
+            .where(and_(*call_sp_filters))
+            .group_by(CallLog.user_id)
+        )
+        for row in call_sp_result.all():
+            if row[0]:
+                sp_data[row[0]]["calls_in_period"] = row[1] or 0
+
+        # Converted in period per user (same sold set as Converted card;
+        # credit user who marked Converted/Sold, falling back to checkout user or assigned_to)
+        if sold_leads_subq is not None:
+            sold_leads_res = await db.execute(
+                select(Lead.id, Lead.assigned_to)
+                .select_from(Lead)
+                .join(sold_leads_subq, sold_leads_subq.c.lead_id == Lead.id)
+            )
+            sold_lead_rows = sold_leads_res.all()
+            if sold_lead_rows:
+                sold_lead_ids = [r.id for r in sold_lead_rows]
+                conv_act_res = await db.execute(
+                    select(Activity.lead_id, Activity.user_id, Activity.meta_data)
+                    .where(
+                        Activity.lead_id.in_(sold_lead_ids),
+                        Activity.type == ActivityType.STATUS_CHANGED,
+                    )
+                    .order_by(Activity.created_at.asc())
+                )
+                last_conv_actor: dict[UUID, Optional[UUID]] = {}
+                for lid, uid, meta in conv_act_res.all():
+                    if not lid:
+                        continue
+                    m = meta if isinstance(meta, dict) else {}
+                    new_st = str(m.get("new_status") or "").strip().lower()
+                    out_st = str(m.get("outcome") or "").strip().lower()
+                    if new_st == "converted" or out_st == "sold":
+                        last_conv_actor[lid] = uid
+
+                sold_visit_res = await db.execute(
+                    select(ShowroomVisit.lead_id, ShowroomVisit.checked_out_by)
+                    .where(
+                        ShowroomVisit.lead_id.in_(sold_lead_ids),
+                        ShowroomVisit.outcome == ShowroomOutcome.SOLD,
+                        ShowroomVisit.checked_out_by.isnot(None),
+                    )
+                    .order_by(func.coalesce(ShowroomVisit.checked_out_at, ShowroomVisit.checked_in_at).asc())
+                )
+                last_visit_closer: dict[UUID, UUID] = {}
+                for lid, uid in sold_visit_res.all():
+                    if lid and uid:
+                        last_visit_closer[lid] = uid
+
+                for lid, assigned_uid in sold_lead_rows:
+                    closer = last_conv_actor.get(lid) or last_visit_closer.get(lid) or assigned_uid
+                    if closer and closer in sp_data:
+                        sp_data[closer]["converted_in_period"] += 1
+
     salespeople_rows = [
         SalespersonAnalysisRow(
             user_id=str(sp.id),
@@ -1649,6 +1721,8 @@ async def get_dealership_analysis(
             outbound_calls_friday=sp_data[sp.id]["outbound_calls_friday"],
             appointments_contacted_saturday=sp_data[sp.id]["appointments_contacted_saturday"],
             check_ins_in_period=sp_data[sp.id]["check_ins_in_period"],
+            calls_in_period=sp_data[sp.id]["calls_in_period"],
+            converted_in_period=sp_data[sp.id]["converted_in_period"],
         )
         for sp in salespersons
     ]

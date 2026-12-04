@@ -141,7 +141,7 @@ export default function CustomersPage() {
     const [hasCheckin, setHasCheckin] = React.useState(false)
     const [sourceFilter, setSourceFilter] = React.useState<string>("all")
     const [campaignFilter, setCampaignFilter] = React.useState<string>("all")
-    const [storeFilter, setStoreFilter] = React.useState<string>("all")
+    const [selectedStoreIds, setSelectedStoreIds] = React.useState<string[] | null>(null)
     const [assignedFilter, setAssignedFilter] = React.useState<string>("all")
     const [lostReasonFilter, setLostReasonFilter] = React.useState<string>("all")
     const [datePreset, setDatePreset] = React.useState<DatePreset>("all")
@@ -183,8 +183,14 @@ export default function CustomersPage() {
     React.useEffect(() => {
         LeadStageService.list().then(setStages).catch(() => {})
         LeadService.getCampaignFilterOptions().then(setCampaigns).catch(() => {})
-        PartnerStoreService.list({ active_only: true })
-            .then((res) => setStores(res.items || []))
+        PartnerStoreService.list({ active_only: false })
+            .then((res) => {
+                const items = [...(res.items || [])].sort((a, b) => {
+                    if (a.is_active !== b.is_active) return a.is_active ? -1 : 1
+                    return a.name.localeCompare(b.name)
+                })
+                setStores(items)
+            })
             .catch(() => {})
         TeamService.getSalespersons()
             .then((list) => setTeamMembers(list || []))
@@ -207,7 +213,10 @@ export default function CustomersPage() {
             has_checkin: hasCheckin || undefined,
             source: sourceFilter !== "all" ? sourceFilter : undefined,
             campaign_mapping_id: campaignFilter !== "all" ? campaignFilter : undefined,
-            partner_store_id: storeFilter !== "all" ? storeFilter : undefined,
+            partner_store_ids:
+                selectedStoreIds && selectedStoreIds.length > 0
+                    ? selectedStoreIds.join(",")
+                    : undefined,
             assigned_to: assignedFilter !== "all" ? assignedFilter : undefined,
             lost_reason: lostReasonFilter !== "all" ? lostReasonFilter : undefined,
             date_from: dateBounds.date_from,
@@ -220,7 +229,7 @@ export default function CustomersPage() {
         hasCheckin,
         sourceFilter,
         campaignFilter,
-        storeFilter,
+        selectedStoreIds,
         assignedFilter,
         lostReasonFilter,
         datePreset,
@@ -235,7 +244,7 @@ export default function CustomersPage() {
         if (hasCheckin) n++
         if (sourceFilter !== "all") n++
         if (campaignFilter !== "all") n++
-        if (storeFilter !== "all") n++
+        if (selectedStoreIds && selectedStoreIds.length > 0) n++
         if (assignedFilter !== "all") n++
         if (lostReasonFilter !== "all") n++
         if (datePreset !== "all") n++
@@ -246,7 +255,7 @@ export default function CustomersPage() {
         hasCheckin,
         sourceFilter,
         campaignFilter,
-        storeFilter,
+        selectedStoreIds,
         assignedFilter,
         lostReasonFilter,
         datePreset,
@@ -258,7 +267,7 @@ export default function CustomersPage() {
         setHasCheckin(false)
         setSourceFilter("all")
         setCampaignFilter("all")
-        setStoreFilter("all")
+        setSelectedStoreIds(null)
         setAssignedFilter("all")
         setLostReasonFilter("all")
         setDatePreset("all")
@@ -537,9 +546,19 @@ export default function CustomersPage() {
                         <div className="space-y-1">
                             <Label className="text-[11px] text-muted-foreground">Partner Store</Label>
                             <Select
-                                value={storeFilter}
+                                value={
+                                    !selectedStoreIds || selectedStoreIds.length === 0
+                                        ? "all"
+                                        : selectedStoreIds.length === 1
+                                          ? selectedStoreIds[0]
+                                          : "__multiple__"
+                                }
                                 onValueChange={(v) => {
-                                    setStoreFilter(v)
+                                    if (v === "all") {
+                                        setSelectedStoreIds(null)
+                                    } else if (v !== "__multiple__") {
+                                        setSelectedStoreIds([v])
+                                    }
                                     setPage(1)
                                 }}
                             >
@@ -548,9 +567,19 @@ export default function CustomersPage() {
                                 </SelectTrigger>
                                 <SelectContent className="z-[700]">
                                     <SelectItem value="all">All stores</SelectItem>
+                                    {selectedStoreIds && selectedStoreIds.length > 1 && (
+                                        <SelectItem value="__multiple__">
+                                            {selectedStoreIds.length} stores selected
+                                        </SelectItem>
+                                    )}
                                     {stores.map((s) => (
-                                        <SelectItem key={s.id} value={s.id}>
+                                        <SelectItem
+                                            key={s.id}
+                                            value={s.id}
+                                            className={!s.is_active ? "opacity-60 text-muted-foreground" : undefined}
+                                        >
                                             {s.name}
+                                            {!s.is_active ? " (Inactive)" : ""}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -747,13 +776,19 @@ export default function CustomersPage() {
                     </button>
                 </Badge>
             )}
-            {storeFilter !== "all" && (
+            {selectedStoreIds && selectedStoreIds.length > 0 && (
                 <Badge variant="secondary" className="gap-1 py-0.5 px-2 text-[11px]">
-                    Store: {stores.find((s) => s.id === storeFilter)?.name || "Selected"}
+                    {selectedStoreIds.length === 1
+                        ? `Store: ${stores.find((s) => s.id === selectedStoreIds[0])?.name || "Selected"}`
+                        : selectedStoreIds.length === 2
+                          ? `Stores: ${selectedStoreIds
+                                .map((id) => stores.find((s) => s.id === id)?.name || "Store")
+                                .join(", ")}`
+                          : `Stores: ${selectedStoreIds.length} selected`}
                     <button
                         type="button"
                         onClick={() => {
-                            setStoreFilter("all")
+                            setSelectedStoreIds(null)
                             setPage(1)
                         }}
                         className="ml-0.5 hover:text-foreground"
@@ -966,6 +1001,11 @@ export default function CustomersPage() {
                     error={mapError}
                     onFilterByZip={handleFilterByZip}
                     focusZipRequest={focusZipRequest}
+                    selectedStoreIds={selectedStoreIds}
+                    onSelectedStoreIdsChange={(ids) => {
+                        setSelectedStoreIds(ids)
+                        setPage(1)
+                    }}
                     filtersSlot={
                         <>
                             {renderFiltersPopover(true)}

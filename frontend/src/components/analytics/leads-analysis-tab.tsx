@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import {
     startOfDay,
     endOfDay,
@@ -34,10 +35,29 @@ import {
     History,
     Video,
     ExternalLink,
+    MapPin,
 } from "lucide-react"
-import { jsPDF } from "jspdf"
-import autoTable from "jspdf-autotable"
 import { useDealershipTimezone } from "@/hooks/use-dealership-timezone"
+import { CustomerService, type CustomerMapResponse } from "@/services/customer-service"
+import { exportAnalyticsPageToCarcamonosPdf } from "@/lib/analytics-pdf-export"
+
+const CustomersZipMap = dynamic(
+    () =>
+        import("@/components/customers/customers-zip-map").then(
+            (mod) => mod.CustomersZipMap
+        ),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="flex h-[520px] items-center justify-center rounded-lg border bg-muted/20">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading heatmap &amp; sold cars map...
+                </div>
+            </div>
+        ),
+    }
+)
 import {
     DEFAULT_TIMEZONE,
     getDateStringInTimezone,
@@ -817,120 +837,9 @@ function downloadCohortCsv(data: LeadCohortAnalysisResponse, periodLabel: string
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `leads-analysis-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `carcamonos-leads-analysis-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(url)
-}
-
-function downloadCohortPdf(data: LeadCohortAnalysisResponse, periodLabel: string) {
-    const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" })
-    const margin = 36
-    let y = 36
-
-    doc.setFontSize(16)
-    doc.setFont("helvetica", "bold")
-    doc.text("TikunCRM — Leads Cohort & BDC Productivity Report", margin, y)
-    y += 16
-    doc.setFontSize(9)
-    doc.setFont("helvetica", "normal")
-    doc.setTextColor(100, 116, 139)
-    doc.text(`Period: ${periodLabel}  |  Generated: ${format(new Date(), "MMM d, yyyy h:mm a")}`, margin, y)
-    doc.setTextColor(0, 0, 0)
-    y += 16
-
-    // Funnel table
-    autoTable(doc, {
-        startY: y,
-        head: [["Funnel Step", "Count", "% of Total", "% of Prev Step"]],
-        body: data.funnel.map((f) => [
-            f.label,
-            String(f.count),
-            `${f.pct_of_total.toFixed(1)}%`,
-            f.pct_of_prev !== null && f.pct_of_prev !== undefined ? `${f.pct_of_prev.toFixed(1)}%` : "—",
-        ]),
-        theme: "grid",
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [30, 41, 59] },
-        margin: { left: margin, right: margin },
-    })
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 14
-
-    // BDC table
-    doc.setFontSize(11)
-    doc.setFont("helvetica", "bold")
-    doc.text(`Team & BDC Productivity (${data.bdc_mode === "cohort" ? "Cohort Leads Only" : "Work Done in Period"})`, margin, y)
-    y += 8
-    autoTable(doc, {
-        startY: y,
-        head: [["Agent", "Worked", "Calls", "Connected", "Notes", "Appts Set", "Arrived", "No Show", "Sold"]],
-        body: [...data.bdc_agents, data.bdc_totals].map((b) => [
-            b.user_name,
-            String(b.leads_worked),
-            String(b.calls_made),
-            `${b.connected_calls} (${b.connect_rate_pct.toFixed(1)}%)`,
-            String(b.notes_added),
-            `${b.appts_scheduled} (${b.appt_set_rate_pct.toFixed(1)}%)`,
-            `${b.appts_arrived} (${b.show_rate_pct.toFixed(1)}%)`,
-            `${b.appts_no_show} (${b.no_show_rate_pct.toFixed(1)}%)`,
-            `${b.sold_leads} (${b.sold_rate_pct.toFixed(1)}%)`,
-        ]),
-        theme: "grid",
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [30, 41, 59] },
-        margin: { left: margin, right: margin },
-    })
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 14
-
-    // Campaign table
-    doc.setFontSize(11)
-    doc.setFont("helvetica", "bold")
-    doc.text("Campaign Performance Matrix", margin, y)
-    y += 8
-    autoTable(doc, {
-        startY: y,
-        head: [["Campaign", "Leads", "Worked", "Interested", "Stips", "Sent", "Appt Set", "Showed", "Sold"]],
-        body: data.campaigns.map((c) => [
-            c.campaign_name,
-            `${c.leads} (${c.share_pct.toFixed(1)}%)`,
-            `${c.worked} (${c.worked_pct.toFixed(1)}%)`,
-            `${c.interested} (${c.interested_pct.toFixed(1)}%)`,
-            `${c.stips} (${c.stips_pct.toFixed(1)}%)`,
-            `${c.partner_sent} (${c.partner_sent_pct.toFixed(1)}%)`,
-            `${c.appt_set} (${c.appt_set_pct.toFixed(1)}%)`,
-            `${c.showed_up} (${c.show_rate_pct.toFixed(1)}%)`,
-            `${c.converted} (${c.converted_pct.toFixed(1)}%)`,
-        ]),
-        theme: "grid",
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [30, 41, 59] },
-        margin: { left: margin, right: margin },
-    })
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 14
-
-    // Partner store table
-    doc.setFontSize(11)
-    doc.setFont("helvetica", "bold")
-    doc.text("Partner Store Matrix", margin, y)
-    y += 8
-    autoTable(doc, {
-        startY: y,
-        head: [["Partner Store", "Sent", "Appts Set", "Showed Up", "No Show", "Cancelled", "Sold (Close % / Sent %)"]],
-        body: data.partner_stores.map((p) => [
-            p.partner_store_name,
-            `${p.leads_sent} (${p.share_pct.toFixed(1)}%)`,
-            `${p.appt_set} (${p.appt_set_pct.toFixed(1)}%)`,
-            `${p.showed_up} (${p.show_rate_pct.toFixed(1)}%)`,
-            `${p.no_show} (${p.no_show_pct.toFixed(1)}%)`,
-            String(p.cancelled),
-            `${p.sold} (${p.close_rate_of_showed_pct.toFixed(1)}% / ${p.sold_of_sent_pct.toFixed(1)}%)`,
-        ]),
-        theme: "grid",
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [30, 41, 59] },
-        margin: { left: margin, right: margin },
-    })
-
-    doc.save(`leads-analysis-${new Date().toISOString().slice(0, 10)}.pdf`)
 }
 
 export interface LeadsAnalysisTabProps {
@@ -991,6 +900,11 @@ export function LeadsAnalysisTab({
     const [data, setData] = React.useState<LeadCohortAnalysisResponse | null>(null)
     const [loading, setLoading] = React.useState<boolean>(true)
     const [error, setError] = React.useState<string | null>(null)
+    const [mapData, setMapData] = React.useState<CustomerMapResponse | null>(null)
+    const [mapLoading, setMapLoading] = React.useState<boolean>(false)
+    const [mapError, setMapError] = React.useState<string | null>(null)
+    const [exportingPdf, setExportingPdf] = React.useState<boolean>(false)
+    const cohortReportRef = React.useRef<HTMLDivElement | null>(null)
 
     const handleDateModeChange = (mode: CohortDateMode) => {
         setDateMode(mode)
@@ -1047,19 +961,42 @@ export function LeadsAnalysisTab({
     const fetchData = React.useCallback(async () => {
         setLoading(true)
         setError(null)
+        setMapLoading(true)
+        setMapError(null)
+        const cohortFilters = buildQueryFilters()
+        const mapParams = {
+            date_from: cohortFilters.date_from,
+            date_to: cohortFilters.date_to,
+            partner_store_ids: partnerStoreIds.length > 0 ? partnerStoreIds.join(",") : undefined,
+            assigned_to: assignedToIds.length === 1 ? assignedToIds[0] : undefined,
+            source: sources.length === 1 ? sources[0] : undefined,
+            stage_id: stageIds.length === 1 ? stageIds[0] : undefined,
+        }
         try {
-            const res = await ReportsService.getLeadsCohortAnalysis(buildQueryFilters())
-            setData(res)
-        } catch (e: unknown) {
-            const msg =
-                e && typeof e === "object" && "response" in e
-                    ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
-                    : "Failed to load leads analysis"
-            setError(typeof msg === "string" ? msg : "Failed to load leads analysis")
+            const [cohortRes, mapRes] = await Promise.allSettled([
+                ReportsService.getLeadsCohortAnalysis(cohortFilters),
+                CustomerService.getMap(mapParams),
+            ])
+            if (cohortRes.status === "fulfilled") {
+                setData(cohortRes.value)
+            } else {
+                const e = cohortRes.reason
+                const msg =
+                    e && typeof e === "object" && "response" in e
+                        ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
+                        : "Failed to load leads analysis"
+                setError(typeof msg === "string" ? msg : "Failed to load leads analysis")
+            }
+            if (mapRes.status === "fulfilled") {
+                setMapData(mapRes.value)
+            } else {
+                setMapError("Failed to load map data for the selected filters")
+            }
         } finally {
             setLoading(false)
+            setMapLoading(false)
         }
-    }, [buildQueryFilters])
+    }, [buildQueryFilters, partnerStoreIds, assignedToIds, sources, stageIds])
 
     React.useEffect(() => {
         fetchData()
@@ -1178,6 +1115,58 @@ export function LeadsAnalysisTab({
 
     const hiddenBdcCount = (data?.bdc_agents.length ?? 0) - visibleBdcAgents.length
 
+    const mapSoldCount = React.useMemo(
+        () =>
+            (mapData?.clusters ?? []).reduce(
+                (sum, c) => sum + c.customers.filter((cu) => Boolean(cu.is_converted)).length,
+                0
+            ),
+        [mapData]
+    )
+
+    const selectedStoreNames = React.useMemo(
+        () =>
+            partnerStoreIds
+                .map((id) => partnerStores.find((s) => s.id === id))
+                .filter((s): s is PartnerStore => Boolean(s))
+                .map((s) => (s.brand ? `${s.name} (${s.brand})` : s.name)),
+        [partnerStoreIds, partnerStores]
+    )
+
+    const handleExportCohortPdf = React.useCallback(async () => {
+        if (!cohortReportRef.current || exportingPdf) return
+        setExportingPdf(true)
+        try {
+            const filterTags: string[] = [
+                selectedStoreNames.length > 0
+                    ? `Store: ${selectedStoreNames.join(", ")}`
+                    : "Store: All Stores",
+            ]
+            if (campaigns.length > 0) filterTags.push(`Campaigns: ${campaigns.length} selected`)
+            if (sources.length > 0) filterTags.push(`Source: ${sources.join(", ")}`)
+            if (assignedToIds.length > 0) filterTags.push(`Assigned: ${assignedToIds.length} selected`)
+            if (bdcAgentIds.length > 0) filterTags.push(`BDC: ${bdcAgentIds.length} selected`)
+
+            await exportAnalyticsPageToCarcamonosPdf({
+                container: cohortReportRef.current,
+                reportTitle: "Leads Cohort, BDC & Market Map Report",
+                dateRangeLabel: periodLabel,
+                filterTags,
+                fileSlug: selectedStoreNames.length === 1 ? selectedStoreNames[0] : "leads-analysis",
+            })
+        } finally {
+            setExportingPdf(false)
+        }
+    }, [
+        exportingPdf,
+        selectedStoreNames,
+        campaigns,
+        sources,
+        assignedToIds,
+        bdcAgentIds,
+        periodLabel,
+    ])
+
     return (
         <div className="space-y-6">
             {/* Filters Card */}
@@ -1204,9 +1193,13 @@ export function LeadsAnalysisTab({
                                         <Download className="h-3.5 w-3.5 mr-1.5" />
                                         CSV
                                     </Button>
-                                    <Button variant="outline" size="sm" onClick={() => downloadCohortPdf(data, periodLabel)}>
-                                        <Download className="h-3.5 w-3.5 mr-1.5" />
-                                        PDF
+                                    <Button variant="outline" size="sm" onClick={handleExportCohortPdf} disabled={exportingPdf}>
+                                        {exportingPdf ? (
+                                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                        ) : (
+                                            <Download className="h-3.5 w-3.5 mr-1.5" />
+                                        )}
+                                        {exportingPdf ? "Exporting..." : "Carcamonos PDF"}
                                     </Button>
                                 </>
                             )}
@@ -1420,8 +1413,10 @@ export function LeadsAnalysisTab({
                 </div>
             ) : data ? (
                 <>
+                    <div ref={cohortReportRef} className="space-y-6">
                     {/* Section 1: Lead Cohort KPI Strip */}
                     <div className="space-y-3">
+                        <div data-pdf-section className="space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <h2 className="text-lg font-semibold">Lead Cohort Overview</h2>
@@ -1540,9 +1535,10 @@ export function LeadsAnalysisTab({
                                 onClick={() => openDrill("untouched", "Untouched Leads")}
                             />
                         </div>
+                        </div>
 
                         {/* Visual Cohort Funnel */}
-                        <Card>
+                        <Card data-pdf-section>
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base">Conversion Funnel</CardTitle>
                                 <CardDescription>
@@ -1592,7 +1588,7 @@ export function LeadsAnalysisTab({
                         </Card>
 
                         {/* Visual Cohort Charts — Campaigns, Brand Mix, Stages & Appointment Outcomes */}
-                        <div className="grid gap-4 lg:grid-cols-2">
+                        <div data-pdf-section className="grid gap-4 lg:grid-cols-2">
                             <Card className="border-border/70 shadow-sm">
                                 <CardHeader className="pb-2">
                                     <CardTitle className="text-base">Top Campaigns Performance</CardTitle>
@@ -1687,8 +1683,55 @@ export function LeadsAnalysisTab({
                         </div>
                     </div>
 
+                    {/* Linked Customer Heatmap & Sold Cars Map */}
+                    <Card data-pdf-section>
+                        <CardHeader className="pb-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <CardTitle className="text-base flex items-center gap-2">
+                                        <MapPin className="h-4 w-4 text-primary" />
+                                        Customer Heatmap &amp; Sold Cars Map
+                                        {selectedStoreNames.length > 0 && (
+                                            <Badge variant="secondary" className="text-xs font-medium">
+                                                {selectedStoreNames.join(", ")}
+                                            </Badge>
+                                        )}
+                                    </CardTitle>
+                                    <CardDescription>
+                                        Linked to active filters — plots customer demand heatmap and sold cars across ZIP codes.
+                                    </CardDescription>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <Badge variant="outline" className="tabular-nums">
+                                        Mapped: {(mapData?.mapped_customers ?? 0).toLocaleString()}
+                                    </Badge>
+                                    <Badge
+                                        variant="outline"
+                                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
+                                    >
+                                        🚗 Sold Cars: {mapSoldCount.toLocaleString()}
+                                    </Badge>
+                                </div>
+                            </div>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="flex flex-col h-[520px]">
+                                <CustomersZipMap
+                                    data={mapData}
+                                    isLoading={mapLoading}
+                                    error={mapError}
+                                    defaultLayerMode="heat_sold"
+                                    selectedStoreIds={partnerStoreIds.length > 0 ? partnerStoreIds : null}
+                                    onSelectedStoreIdsChange={(ids) => {
+                                        setPartnerStoreIds(ids ?? [])
+                                    }}
+                                />
+                            </div>
+                        </CardContent>
+                    </Card>
+
                     {/* Section 2: Team & BDC Productivity Matrix */}
-                    <Card>
+                    <Card data-pdf-section>
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div>
@@ -1920,7 +1963,7 @@ export function LeadsAnalysisTab({
                     </Card>
 
                     {/* Section 3: Campaign Performance Matrix */}
-                    <Card>
+                    <Card data-pdf-section>
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
@@ -2653,7 +2696,7 @@ export function LeadsAnalysisTab({
                     </Card>
 
                     {/* Section 4: Pipeline Stage Breakdown & Appointments / Show-Up Matrix */}
-                    <div className="grid gap-4 lg:grid-cols-2">
+                    <div data-pdf-section className="grid gap-4 lg:grid-cols-2">
                         {/* Stage Breakdown */}
                         <Card>
                             <CardHeader className="pb-3">
@@ -2815,7 +2858,7 @@ export function LeadsAnalysisTab({
                     </div>
 
                     {/* Section 5: Partner Store Matrix */}
-                    <Card>
+                    <Card data-pdf-section>
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
@@ -2919,6 +2962,7 @@ export function LeadsAnalysisTab({
                             </div>
                         </CardContent>
                     </Card>
+                    </div>
                     <CohortDrillDialog
                         metric={drill?.metric ?? null}
                         label={drill?.label ?? ""}

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import dynamic from "next/dynamic"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
     startOfDay,
@@ -52,6 +53,7 @@ import {
     Flame,
     TrendingUp,
     Phone,
+    MapPin,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { useRole } from "@/hooks/use-role"
@@ -78,8 +80,26 @@ import {
     getDayEndIsoInTimezone,
     shiftDateString,
 } from "@/utils/timezone"
-import { jsPDF } from "jspdf"
-import autoTable from "jspdf-autotable"
+import { CustomerService, type CustomerMapResponse } from "@/services/customer-service"
+import { exportAnalyticsPageToCarcamonosPdf } from "@/lib/analytics-pdf-export"
+
+const CustomersZipMap = dynamic(
+    () =>
+        import("@/components/customers/customers-zip-map").then(
+            (mod) => mod.CustomersZipMap
+        ),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="flex h-[520px] items-center justify-center rounded-lg border bg-muted/20">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading heatmap &amp; sold cars map...
+                </div>
+            </div>
+        ),
+    }
+)
 
 const LEAD_SOURCES = [
     { value: "manual", label: "Manual" },
@@ -291,10 +311,11 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
         ],
         [],
         [
-            "Salesperson",
+            "BDC Rep",
             "Leads",
             "Last note",
             "Notes",
+            "Calls",
             "FU scheduled",
             "FU completed",
             "Appts set",
@@ -303,12 +324,14 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
             "Calls Fri",
             "Appts Sat",
             "Check-ins",
+            "Converted",
         ],
         ...analysis.salespeople.map((r) => [
             r.user_name,
             String(r.leads_assigned),
             (r.last_note_content ?? "").replace(/"/g, '""'),
             String(r.notes_added),
+            String(r.calls_in_period ?? 0),
             String(r.follow_ups_scheduled_in_period),
             String(r.follow_ups_completed_in_period),
             String(r.appointments_scheduled_in_period),
@@ -317,6 +340,7 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
             String(r.outbound_calls_friday),
             String(r.appointments_contacted_saturday),
             String(r.check_ins_in_period),
+            String(r.converted_in_period ?? 0),
         ]),
         [],
         ["Partner store", "Sold"],
@@ -340,132 +364,9 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `analytics-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `carcamonos-analytics-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(url)
-}
-
-function downloadAnalysisPdf(
-    analysis: DealershipAnalysisResponse,
-    options: { dateRangeLabel: string; salespersonName: string }
-) {
-    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" })
-    const pageW = doc.internal.pageSize.getWidth()
-    const margin = 14
-    let y = margin
-
-    doc.setFontSize(18)
-    doc.setFont("helvetica", "bold")
-    doc.text("Carvamonos Analytics Report", margin, y)
-    y += 10
-
-    doc.setFontSize(10)
-    doc.setFont("helvetica", "normal")
-    doc.text(`Date range: ${options.dateRangeLabel}`, margin, y)
-    y += 6
-    doc.text(`Assigned to: ${options.salespersonName}`, margin, y)
-    y += 12
-
-    autoTable(doc, {
-        startY: y,
-        head: [["Metric", "Value"]],
-        body: [
-            ["Total leads", String(analysis.summary.total_leads)],
-            ["Active leads", String(analysis.summary.active_leads)],
-            ["Converted leads (sold in period)", String(analysis.summary.converted_leads)],
-            [
-                "Conversion %",
-                analysis.summary.total_leads > 0
-                    ? `${((analysis.summary.converted_leads / analysis.summary.total_leads) * 100).toFixed(1)}%`
-                    : "—",
-            ],
-            ["Notes (in period)", String(analysis.summary.total_notes)],
-            ["Follow-ups scheduled (in period)", String(analysis.summary.total_follow_ups_scheduled_in_period)],
-            ["Follow-ups completed (in period)", String(analysis.summary.total_follow_ups_completed_in_period)],
-            ["Appointments set (in period)", String(analysis.summary.total_appointments)],
-            ["Appointments still confirmed (in period)", String(analysis.summary.total_appointments_confirmed_in_period)],
-            ["Notes (Friday)", String(analysis.summary.notes_friday)],
-            ["Outbound calls (Friday)", String(analysis.summary.outbound_calls_friday)],
-            ["Appointments (Saturday)", String(analysis.summary.appointments_contacted_saturday)],
-            ["Check-ins (in period)", String(analysis.summary.total_check_ins_in_period)],
-        ],
-        margin: { left: margin },
-        theme: "grid",
-        headStyles: { fillColor: [59, 130, 246] },
-    })
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 12
-
-    autoTable(doc, {
-        startY: y,
-        head: [["Name", "Leads", "Notes", "FU sched.", "FU done", "Appts set", "Appts conf.", "Notes Fri", "Calls Fri", "Appts Sat", "Check-ins"]],
-        body: analysis.salespeople.map((r) => [
-            r.user_name,
-            String(r.leads_assigned),
-            String(r.notes_added),
-            String(r.follow_ups_scheduled_in_period),
-            String(r.follow_ups_completed_in_period),
-            String(r.appointments_scheduled_in_period),
-            String(r.appointments_confirmed_in_period),
-            String(r.notes_friday),
-            String(r.outbound_calls_friday),
-            String(r.appointments_contacted_saturday),
-            String(r.check_ins_in_period),
-        ]),
-        margin: { left: margin },
-        theme: "grid",
-        headStyles: { fillColor: [59, 130, 246] },
-        styles: { fontSize: 8 },
-    })
-    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10
-
-    if (analysis.sold_by_partner_store && analysis.sold_by_partner_store.length > 0) {
-        doc.setFontSize(11)
-        doc.setFont("helvetica", "bold")
-        doc.text("Sold by partner store", margin, y)
-        y += 8
-        autoTable(doc, {
-            startY: y,
-            head: [["Partner store", "Sold"]],
-            body: analysis.sold_by_partner_store.map((r) => [r.partner_store_name, String(r.sold_count)]),
-            margin: { left: margin },
-            theme: "grid",
-            headStyles: { fillColor: [59, 130, 246] },
-            styles: { fontSize: 8 },
-        })
-        y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10
-    }
-
-    if (analysis.check_ins && analysis.check_ins.length > 0) {
-        doc.setFontSize(11)
-        doc.setFont("helvetica", "bold")
-        doc.text("Check-ins (in period)", margin, y)
-        y += 8
-        autoTable(doc, {
-            startY: y,
-            head: [["Lead", "Assigned to", "Checked in at", "Checked in by", "Partner store", "Outcome"]],
-            body: analysis.check_ins.map((r) => [
-                r.lead_name,
-                r.assigned_to_name ?? "—",
-                r.checked_in_at ? new Date(r.checked_in_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "—",
-                r.checked_in_by_name ?? "—",
-                r.partner_store_name ?? "—",
-                r.outcome ?? "—",
-            ]),
-            margin: { left: margin },
-            theme: "grid",
-            headStyles: { fillColor: [59, 130, 246] },
-            styles: { fontSize: 8 },
-        })
-        y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 12
-    }
-
-    const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
-    doc.setFontSize(8)
-    doc.setTextColor(128, 128, 128)
-    doc.text(`Generated at ${new Date().toISOString()}`, margin, finalY + 10)
-    doc.text("Leeds CRM — Analytics", pageW - margin, finalY + 10, { align: "right" })
-
-    doc.save(`analytics-report-${new Date().toISOString().slice(0, 10)}.pdf`)
 }
 
 function AnalyticsPageContent() {
@@ -498,6 +399,11 @@ function AnalyticsPageContent() {
     const [analysis, setAnalysis] = React.useState<DealershipAnalysisResponse | null>(null)
     const [loading, setLoading] = React.useState(true)
     const [error, setError] = React.useState<string | null>(null)
+    const [mapData, setMapData] = React.useState<CustomerMapResponse | null>(null)
+    const [mapLoading, setMapLoading] = React.useState(false)
+    const [mapError, setMapError] = React.useState<string | null>(null)
+    const [exportingPdf, setExportingPdf] = React.useState(false)
+    const overviewReportRef = React.useRef<HTMLDivElement | null>(null)
 
     const recentMonths = React.useMemo(() => getRecentMonths(6), [])
     const [dateMode, setDateMode] = React.useState<DateMode>("mtd")
@@ -579,18 +485,40 @@ function AnalyticsPageContent() {
         const effectiveDealershipId = dealershipId || orgDealershipId || null
         setLoading(true)
         setError(null)
+        setMapLoading(true)
+        setMapError(null)
         const filters = buildFilters(dateFrom, dateTo, singleDate, dateMode, effectiveDealershipId, assignedTo, bdcAgentId, source, stageId, partnerStoreId)
+        const mapParams = {
+            date_from: filters.date_from,
+            date_to: filters.date_to,
+            partner_store_id: partnerStoreId ?? undefined,
+            assigned_to: assignedTo ?? undefined,
+            source: source ?? undefined,
+            stage_id: stageId ?? undefined,
+        }
         try {
-            const analysisRes = await ReportsService.getDealershipAnalysis(filters)
-            setAnalysis(analysisRes)
-        } catch (e: unknown) {
-            const message =
-                e && typeof e === "object" && "response" in e
-                    ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
-                    : "Failed to load analytics"
-            setError(typeof message === "string" ? message : "Failed to load analytics")
+            const [analysisResult, mapResult] = await Promise.allSettled([
+                ReportsService.getDealershipAnalysis(filters),
+                CustomerService.getMap(mapParams),
+            ])
+            if (analysisResult.status === "fulfilled") {
+                setAnalysis(analysisResult.value)
+            } else {
+                const e = analysisResult.reason
+                const message =
+                    e && typeof e === "object" && "response" in e
+                        ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
+                        : "Failed to load analytics"
+                setError(typeof message === "string" ? message : "Failed to load analytics")
+            }
+            if (mapResult.status === "fulfilled") {
+                setMapData(mapResult.value)
+            } else {
+                setMapError("Failed to load map data for the selected filters")
+            }
         } finally {
             setLoading(false)
+            setMapLoading(false)
         }
     }, [canView, isBdc, orgDealershipId, dateFrom, dateTo, singleDate, dateMode, dealershipId, assignedTo, bdcAgentId, source, stageId, partnerStoreId])
 
@@ -618,6 +546,69 @@ function AnalyticsPageContent() {
         () => (partnerStoreId ? partnerStores.find((s) => s.id === partnerStoreId) ?? null : null),
         [partnerStoreId, partnerStores]
     )
+
+    const mapSoldCount = React.useMemo(
+        () =>
+            (mapData?.clusters ?? []).reduce(
+                (sum, c) => sum + c.customers.filter((cu) => Boolean(cu.is_converted)).length,
+                0
+            ),
+        [mapData]
+    )
+
+    const handleExportOverviewPdf = React.useCallback(async () => {
+        if (!overviewReportRef.current || exportingPdf) return
+        setExportingPdf(true)
+        try {
+            const sp = assignedTo ? salespersons.find((s) => s.id === assignedTo) : null
+            const bdc = bdcAgentId ? bdcAgents.find((b) => b.id === bdcAgentId) : null
+            const stg = stageId ? stages.find((s) => s.id === stageId) : null
+            const srcObj = source ? LEAD_SOURCES.find((s) => s.value === source) : null
+
+            const dateRangeLabel =
+                dateMode === "single"
+                    ? singleDate
+                    : dateMode === "mtd"
+                        ? `This Month (MTD): ${dateFrom} to ${dateTo}`
+                        : dateMode === "last_month"
+                            ? `Last Month: ${dateFrom} to ${dateTo}`
+                            : `${dateFrom} to ${dateTo}`
+
+            const filterTags: string[] = [
+                selectedStoreObj
+                    ? `Store: ${selectedStoreObj.brand ? `${selectedStoreObj.name} (${selectedStoreObj.brand})` : selectedStoreObj.name}`
+                    : "Store: All Stores",
+            ]
+            if (sp) filterTags.push(`Assigned: ${sp.first_name} ${sp.last_name}`)
+            if (bdc) filterTags.push(`BDC: ${bdc.first_name} ${bdc.last_name}`)
+            if (srcObj) filterTags.push(`Source: ${srcObj.label}`)
+            if (stg) filterTags.push(`Stage: ${stg.display_name}`)
+
+            await exportAnalyticsPageToCarcamonosPdf({
+                container: overviewReportRef.current,
+                reportTitle: "Analytics Overview & Market Map Report",
+                dateRangeLabel,
+                filterTags,
+                fileSlug: selectedStoreObj ? selectedStoreObj.name : "overview",
+            })
+        } finally {
+            setExportingPdf(false)
+        }
+    }, [
+        exportingPdf,
+        assignedTo,
+        salespersons,
+        bdcAgentId,
+        bdcAgents,
+        stageId,
+        stages,
+        source,
+        dateMode,
+        singleDate,
+        dateFrom,
+        dateTo,
+        selectedStoreObj,
+    ])
 
     return (
         <div className="space-y-6">
@@ -878,23 +869,15 @@ function AnalyticsPageContent() {
                             </Button>
                             <Button
                                 variant="outline"
-                                onClick={() => {
-                                    const sp = assignedTo ? salespersons.find((s) => s.id === assignedTo) : null
-                                    downloadAnalysisPdf(analysis, {
-                                        dateRangeLabel:
-                                            dateMode === "single"
-                                                ? singleDate
-                                                : dateMode === "mtd"
-                                                    ? `This month (MTD): ${dateFrom} to ${dateTo}`
-                                                    : dateMode === "last_month"
-                                                        ? `Last month: ${dateFrom} to ${dateTo}`
-                                                        : `${dateFrom} to ${dateTo}`,
-                                        salespersonName: sp ? `${sp.first_name} ${sp.last_name}` : "Everyone",
-                                    })
-                                }}
+                                onClick={handleExportOverviewPdf}
+                                disabled={exportingPdf}
                             >
-                                <Download className="h-4 w-4 mr-2" />
-                                Export PDF
+                                {exportingPdf ? (
+                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                ) : (
+                                    <Download className="h-4 w-4 mr-2" />
+                                )}
+                                {exportingPdf ? "Exporting PDF..." : "Export Carcamonos PDF"}
                             </Button>
                         </>
                     )}
@@ -917,10 +900,11 @@ function AnalyticsPageContent() {
             )}
 
             {!loading && analysis && (
-                <>
+                <div ref={overviewReportRef} className="space-y-6">
                     <div className="space-y-6">
                         {/* Store Performance Overview — Appointments, Check-ins & Conversions (no lead clutter) */}
-                        <div>
+                        <div data-pdf-section className="space-y-4">
+                            <div>
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                 <h2 className="text-lg font-semibold">Performance Overview</h2>
                                 {(analysis.summary.appointments_from_past_leads_in_period ?? 0) > 0 && (
@@ -994,9 +978,10 @@ function AnalyticsPageContent() {
                                 Notes added: <strong className="text-foreground tabular-nums">{analysis.summary.total_notes.toLocaleString()}</strong>
                             </span>
                         </div>
+                        </div>
 
                         {/* Monthly Performance Over Time Chart + Day-of-Week Heat Grid */}
-                        <div className="grid gap-4 lg:grid-cols-5">
+                        <div data-pdf-section className="grid gap-4 lg:grid-cols-5">
                             <Card className="lg:col-span-3">
                                 <CardHeader className="pb-2">
                                     <CardTitle className="text-base flex items-center gap-2">
@@ -1096,36 +1081,102 @@ function AnalyticsPageContent() {
                                 </CardContent>
                             </Card>
                         </div>
+
+                        {/* Linked Customer Heatmap & Sold Cars Map */}
+                        <Card data-pdf-section>
+                            <CardHeader className="pb-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <CardTitle className="text-base flex items-center gap-2">
+                                            <MapPin className="h-4 w-4 text-primary" />
+                                            Customer Heatmap &amp; Sold Cars Map
+                                            {selectedStoreObj && (
+                                                <Badge variant="secondary" className="text-xs font-medium">
+                                                    {selectedStoreObj.brand
+                                                        ? `${selectedStoreObj.name} (${selectedStoreObj.brand})`
+                                                        : selectedStoreObj.name}
+                                                </Badge>
+                                            )}
+                                        </CardTitle>
+                                        <p className="text-xs text-muted-foreground mt-0.5">
+                                            Synced with active filters — shows lead demand heatmap alongside sold cars across ZIP codes.
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                                        <Badge variant="outline" className="tabular-nums">
+                                            Mapped: {(mapData?.mapped_customers ?? 0).toLocaleString()}
+                                        </Badge>
+                                        <Badge
+                                            variant="outline"
+                                            className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
+                                        >
+                                            🚗 Sold Cars: {mapSoldCount.toLocaleString()}
+                                        </Badge>
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="flex flex-col h-[520px]">
+                                    <CustomersZipMap
+                                        data={mapData}
+                                        isLoading={mapLoading}
+                                        error={mapError}
+                                        defaultLayerMode="heat_sold"
+                                        selectedStoreIds={partnerStoreId ? [partnerStoreId] : null}
+                                        onSelectedStoreIdsChange={(ids) => {
+                                            if (ids && ids.length === 1) {
+                                                setPartnerStoreId(ids[0])
+                                            } else if (!ids || ids.length === 0) {
+                                                setPartnerStoreId(null)
+                                            }
+                                        }}
+                                    />
+                                </div>
+                            </CardContent>
+                        </Card>
                     </div>
 
-                    <Card>
+                    <Card data-pdf-section>
                         <CardHeader className="flex flex-row items-center justify-between">
-                            <CardTitle className="text-base">Salesperson comparison</CardTitle>
-                            <Button variant="outline" size="sm" onClick={() => downloadAnalysisCsv(analysis)}>
+                            <div>
+                                <CardTitle className="text-base">BDC reps comparison</CardTitle>
+                                <p className="text-xs text-muted-foreground">Reps who made calls in the selected period</p>
+                            </div>
+                            <Button data-pdf-hide="true" variant="outline" size="sm" onClick={() => downloadAnalysisCsv(analysis)}>
                                 <Download className="h-4 w-4 mr-2" />
                                 Export CSV
                             </Button>
                         </CardHeader>
                         <CardContent>
-                            {analysis.salespeople.length > 0 ? (
-                                <AnalyticsBarChart
-                                    data={analysis.salespeople.map((r) => ({
-                                        name: r.user_name.length > 14 ? r.user_name.slice(0, 14) + "…" : r.user_name,
-                                        Leads: r.leads_assigned,
-                                        Notes: r.notes_added,
-                                        "Check-ins": r.check_ins_in_period,
-                                    }))}
-                                    index="name"
-                                    categories={["Leads", "Notes", "Check-ins"]}
-                                    colors={["blue", "emerald", "amber"]}
-                                    height={280}
-                                    valueFormatter={(v) => v.toLocaleString()}
-                                />
-                            ) : null}
+                            {(() => {
+                                const bdcRepsWithCalls = analysis.salespeople.filter(
+                                    (r) => r.user_id !== "unassigned" && (r.calls_in_period ?? 0) > 0
+                                )
+                                return bdcRepsWithCalls.length > 0 ? (
+                                    <AnalyticsBarChart
+                                        data={bdcRepsWithCalls.map((r) => ({
+                                            name: r.user_name.length > 14 ? r.user_name.slice(0, 14) + "…" : r.user_name,
+                                            "Check-ins": r.check_ins_in_period,
+                                            Calls: r.calls_in_period ?? 0,
+                                            Notes: r.notes_added,
+                                            Converted: r.converted_in_period ?? 0,
+                                        }))}
+                                        index="name"
+                                        categories={["Check-ins", "Calls", "Notes", "Converted"]}
+                                        colors={["amber", "blue", "emerald", "violet"]}
+                                        height={280}
+                                        valueFormatter={(v) => v.toLocaleString()}
+                                    />
+                                ) : (
+                                    <p className="text-sm text-muted-foreground py-8 text-center">
+                                        No BDC reps made calls in the selected period
+                                    </p>
+                                )
+                            })()}
                         </CardContent>
                     </Card>
 
-                    <div>
+                    <div data-pdf-section>
                         <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
                             <Users className="h-5 w-5" />
                             Salesperson table
@@ -1194,7 +1245,7 @@ function AnalyticsPageContent() {
                         </Card>
                     </div>
 
-                    <div className="grid gap-6 lg:grid-cols-2">
+                    <div data-pdf-section className="grid gap-6 lg:grid-cols-2">
                         <div>
                             <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
                                 <Store className="h-5 w-5" />
@@ -1285,7 +1336,7 @@ function AnalyticsPageContent() {
                     </div>
 
                     {/* Check-ins table (showroom visits in period) */}
-                    <div>
+                    <div data-pdf-section>
                         <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
                             <LogIn className="h-5 w-5" />
                             Check-ins (in period)
@@ -1336,7 +1387,7 @@ function AnalyticsPageContent() {
                             </Table>
                         </Card>
                     </div>
-                </>
+                </div>
             )}
                 </TabsContent>
             </Tabs>

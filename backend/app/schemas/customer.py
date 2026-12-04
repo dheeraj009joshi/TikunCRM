@@ -206,6 +206,7 @@ class PartnerStoreMapPin(BaseModel):
     state: Optional[str] = None
     postal_code: Optional[str] = None
     google_place_url: Optional[str] = None
+    is_active: bool = True
     latitude: float
     longitude: float
 

@@ -1134,13 +1134,6 @@ export default function CampaignDetailPage() {
                                                                 </div>
                                                                 <p className="text-xs text-muted-foreground mt-0.5">
                                                                     Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
-                                                                    {m && (
-                                                                        <span className="ml-2 text-[11px] text-muted-foreground/80">
-                                                                            · {m.is_baseline
-                                                                                ? "Baseline: first push after launch"
-                                                                                : `vs Publication ${m.vs_publication_number}`}
-                                                                        </span>
-                                                                    )}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -1198,20 +1191,8 @@ export default function CampaignDetailPage() {
                                                             </div>
                                                             <div className="px-2.5 py-2">
                                                                 <div className="text-[10px] font-medium text-muted-foreground">CPL</div>
-                                                                <div className="mt-0.5 font-semibold tabular-nums flex flex-wrap items-center gap-1">
-                                                                    <span>{m.cpl != null ? fmtMoney(m.cpl, currency) : "—"}</span>
-                                                                    {!m.is_baseline && m.cpl_delta != null && Math.abs(m.cpl_delta) >= 0.01 && (
-                                                                        <span
-                                                                            className={cn(
-                                                                                "rounded px-1 text-[10px] font-medium",
-                                                                                m.cpl_delta < 0
-                                                                                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                                                                    : "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
-                                                                            )}
-                                                                        >
-                                                                            {m.cpl_delta > 0 ? "+" : "-"}{fmtMoney(Math.abs(m.cpl_delta), currency)}
-                                                                        </span>
-                                                                    )}
+                                                                <div className="mt-0.5 font-semibold tabular-nums">
+                                                                    {m.cpl != null ? fmtMoney(m.cpl, currency) : "—"}
                                                                 </div>
                                                             </div>
                                                             <div className="px-2.5 py-2">
