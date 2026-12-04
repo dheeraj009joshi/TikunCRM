@@ -274,6 +274,7 @@ class CampaignAdvancedSettingsUpdate(BaseModel):
     form_details: Optional[str] = Field(None, max_length=4000)
     internal_note: Optional[str] = Field(None, max_length=5000)
     change_reason: Optional[str] = Field(None, max_length=1000)
+    change_scope: Optional[Literal["external", "internal"]] = None
     effective_at: Optional[datetime] = None
     review_date: Optional[date] = None
     video_url: Optional[str] = Field(None, max_length=10000)
@@ -304,6 +305,7 @@ class CampaignSpendEntryResponse(BaseModel):
 
 class CampaignChangeLogCreate(BaseModel):
     category: ChangeCategoryStr = "other"
+    scope: Literal["external", "internal"] = "external"
     summary: str = Field(..., min_length=1, max_length=255)
     previous_value: Optional[str] = Field(None, max_length=2000)
     new_value: Optional[str] = Field(None, max_length=2000)
@@ -316,6 +318,7 @@ class CampaignChangeLogCreate(BaseModel):
 
 
 class CampaignChangeLogUpdate(BaseModel):
+    scope: Optional[Literal["external", "internal"]] = None
     review_date: Optional[date] = None
     actual_outcome: Optional[str] = Field(None, max_length=2000)
     reason: Optional[str] = Field(None, max_length=2000)
@@ -328,6 +331,7 @@ class CampaignChangeLogResponse(BaseModel):
     id: UUID
     campaign_mapping_id: UUID
     category: str
+    scope: str = "external"
     summary: str
     previous_value: Optional[str] = None
     new_value: Optional[str] = None

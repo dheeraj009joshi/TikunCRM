@@ -395,6 +395,7 @@ export interface CampaignAdvancedSettingsUpdate {
     form_details?: string | null;
     internal_note?: string | null;
     change_reason?: string | null;
+    change_scope?: "external" | "internal";
     effective_at?: string | null;
     review_date?: string | null;
     video_url?: string | null;
@@ -427,6 +428,7 @@ export interface CampaignChangeLogItem {
     id: string;
     campaign_mapping_id: string;
     category: ChangeCategory | string;
+    scope?: "external" | "internal";
     summary: string;
     previous_value?: string | null;
     new_value?: string | null;
@@ -444,6 +446,7 @@ export interface CampaignChangeLogItem {
 
 export interface CampaignChangeLogCreate {
     category: ChangeCategory;
+    scope?: "external" | "internal";
     summary: string;
     previous_value?: string | null;
     new_value?: string | null;
@@ -695,6 +698,7 @@ export async function updateCampaignChangeLog(
     mappingId: string,
     logId: string,
     data: {
+        scope?: "external" | "internal";
         review_date?: string | null;
         actual_outcome?: string | null;
         reason?: string | null;

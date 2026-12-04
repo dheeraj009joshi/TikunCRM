@@ -241,6 +241,15 @@ async def _load_mapping(db: AsyncSession, mapping_id: UUID) -> CampaignMapping:
     return mapping
 
 
+INTERNAL_DEFAULT_CATEGORIES = {"display_name", "schedule", "status", "language"}
+
+
+def _default_change_scope(category: str, video_url: Optional[str] = None) -> str:
+    if (video_url or "").strip():
+        return "external"
+    return "internal" if category in INTERNAL_DEFAULT_CATEGORIES else "external"
+
+
 def _add_change_log(
     db: AsyncSession,
     mapping_id: UUID,
@@ -254,10 +263,13 @@ def _add_change_log(
     effective_at: Optional[datetime] = None,
     review_date: Optional[date] = None,
     video_url: Optional[str] = None,
+    scope: Optional[str] = None,
 ) -> CampaignChangeLog:
+    resolved_scope = scope if scope in ("external", "internal") else _default_change_scope(category, video_url)
     row = CampaignChangeLog(
         campaign_mapping_id=mapping_id,
         category=category,
+        scope=resolved_scope,
         summary=summary[:255],
         previous_value=previous_value,
         new_value=new_value,
@@ -639,6 +651,7 @@ async def update_campaign_advanced_settings(
     await _assert_can_view_mapping(db, current_user, mapping)
     fields = update_in.model_fields_set
     reason = update_in.change_reason
+    explicit_scope = update_in.change_scope
     effective_at = update_in.effective_at
     review_date = update_in.review_date
     video_url = (update_in.video_url or "").strip() or None
@@ -670,6 +683,7 @@ async def update_campaign_advanced_settings(
                     effective_at=effective_at,
                     review_date=review_date,
                     video_url=video_url,
+                    scope=explicit_scope,
                 )
             )
 
@@ -718,6 +732,7 @@ async def update_campaign_advanced_settings(
                     effective_at=effective_at,
                     review_date=review_date,
                     video_url=video_url,
+                    scope=explicit_scope,
                 )
             )
             logged_any = True
@@ -774,6 +789,7 @@ async def update_campaign_advanced_settings(
                     effective_at=effective_at,
                     review_date=review_date,
                     video_url=video_url,
+                    scope=explicit_scope,
                 )
             )
             logged_any = True
@@ -1145,6 +1161,7 @@ async def list_campaign_change_logs(
             id=r.id,
             campaign_mapping_id=r.campaign_mapping_id,
             category=r.category,
+            scope=getattr(r, "scope", None) or "external",
             summary=r.summary,
             previous_value=r.previous_value,
             new_value=r.new_value,
@@ -1287,6 +1304,7 @@ async def create_campaign_change_log(
     row = CampaignChangeLog(
         campaign_mapping_id=mapping.id,
         category=log_in.category,
+        scope=log_in.scope,
         summary=log_in.summary.strip(),
         previous_value=(log_in.previous_value or "").strip() or None,
         new_value=(log_in.new_value or "").strip() or None,
@@ -1308,6 +1326,7 @@ async def create_campaign_change_log(
         id=row.id,
         campaign_mapping_id=row.campaign_mapping_id,
         category=row.category,
+        scope=getattr(row, "scope", None) or "external",
         summary=row.summary,
         previous_value=row.previous_value,
         new_value=row.new_value,
@@ -1347,6 +1366,8 @@ async def update_campaign_change_log(
     ).scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Change log entry not found")
+    if "scope" in log_in.model_fields_set and log_in.scope in ("external", "internal"):
+        row.scope = log_in.scope
     if "review_date" in log_in.model_fields_set:
         row.review_date = log_in.review_date
     if "actual_outcome" in log_in.model_fields_set:
@@ -1367,6 +1388,7 @@ async def update_campaign_change_log(
         id=row.id,
         campaign_mapping_id=row.campaign_mapping_id,
         category=row.category,
+        scope=getattr(row, "scope", None) or "external",
         summary=row.summary,
         previous_value=row.previous_value,
         new_value=row.new_value,

@@ -934,6 +934,9 @@ export function LeadsAnalysisTab({
     const [campaigns, setCampaigns] = React.useState<string[]>([])
     const [selectedBrand, setSelectedBrand] = React.useState<string | null>(null)
     const [expandedCampaigns, setExpandedCampaigns] = React.useState<Set<string>>(new Set())
+    const [changeScopeTabByCampaign, setChangeScopeTabByCampaign] = React.useState<
+        Record<string, "external" | "internal">
+    >({})
     const [partnerStoreIds, setPartnerStoreIds] = React.useState<string[]>([])
     const [bdcAgentIds, setBdcAgentIds] = React.useState<string[]>([])
     const [assignedToIds, setAssignedToIds] = React.useState<string[]>([])
@@ -2115,149 +2118,207 @@ export function LeadsAnalysisTab({
                                                                     )}
                                                                 </div>
 
-                                                                {/* Simple Change & Video Performance Matrix (same columns + % as Campaign Matrix) */}
-                                                                <div className="rounded-lg border bg-background overflow-hidden">
-                                                                    <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2">
-                                                                        <History className="h-3.5 w-3.5 text-muted-foreground" />
-                                                                        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                                                            Updates &amp; Performance by Time Frame ({row.change_history?.length ?? 0})
-                                                                        </span>
-                                                                    </div>
+                                                                {/* External vs Internal Changes Matrix (separate Update & Message columns) */}
+                                                                {(() => {
+                                                                    const allChanges = row.change_history ?? []
+                                                                    const externalChanges = allChanges.filter(
+                                                                        (ch) => (ch.scope || "external") !== "internal"
+                                                                    )
+                                                                    const internalChanges = allChanges.filter(
+                                                                        (ch) => ch.scope === "internal"
+                                                                    )
+                                                                    const activeScope: "external" | "internal" =
+                                                                        changeScopeTabByCampaign[row.campaign_name] ??
+                                                                        (externalChanges.length > 0 ? "external" : internalChanges.length > 0 ? "internal" : "external")
+                                                                    const visibleChanges =
+                                                                        activeScope === "external" ? externalChanges : internalChanges
 
-                                                                    {!row.change_history || row.change_history.length === 0 ? (
-                                                                        <p className="px-3 py-3 text-xs text-muted-foreground">
-                                                                            No updates logged for this campaign yet. Open Manage campaign to add a video, message, or change with dates.
-                                                                        </p>
-                                                                    ) : (
-                                                                        <div className="overflow-x-auto">
-                                                                            <Table>
-                                                                                <TableHeader>
-                                                                                    <TableRow className="bg-muted/20 hover:bg-muted/20">
-                                                                                        <TableHead className="sticky left-0 z-20 bg-muted text-[11px] w-[130px] min-w-[130px]">Time Frame</TableHead>
-                                                                                        <TableHead className="sticky left-[130px] z-20 bg-muted border-r text-[11px] w-[220px] min-w-[220px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">Update / Message</TableHead>
-                                                                                        <TableHead className="text-[11px] min-w-[168px] whitespace-nowrap">Video</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Leads</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Worked</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Interested</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Stips</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Sent to Store</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Appt Set</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Showed (Show %)</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">No Show</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Sold (Conv %)</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Lost</TableHead>
-                                                                                    </TableRow>
-                                                                                </TableHeader>
-                                                                                <TableBody>
-                                                                                    {row.change_history.map((ch) => {
-                                                                                        const fmtDate = (iso: string) => {
-                                                                                            try {
-                                                                                                return format(parseISO(iso), "MMM d, yyyy")
-                                                                                            } catch {
-                                                                                                return iso.slice(0, 10)
-                                                                                            }
+                                                                    const fmtDate = (iso: string) => {
+                                                                        try {
+                                                                            return format(parseISO(iso), "MMM d, yyyy")
+                                                                        } catch {
+                                                                            return iso.slice(0, 10)
+                                                                        }
+                                                                    }
+
+                                                                    return (
+                                                                        <div className="rounded-lg border bg-background overflow-hidden">
+                                                                            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+                                                                                <div className="inline-flex items-center rounded-md border bg-background p-0.5 text-xs">
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() =>
+                                                                                            setChangeScopeTabByCampaign((prev) => ({
+                                                                                                ...prev,
+                                                                                                [row.campaign_name]: "external",
+                                                                                            }))
                                                                                         }
-                                                                                        const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
-                                                                                        const sharePct = row.leads > 0 ? Math.round((ch.leads / row.leads) * 1000) / 10 : 0
-                                                                                        return (
-                                                                                            <TableRow key={ch.change_log_id} className="align-top hover:bg-muted/20">
-                                                                                                <TableCell className="sticky left-0 z-10 bg-background py-2.5 text-xs whitespace-nowrap w-[130px] min-w-[130px]">
-                                                                                                    <div className="font-medium text-foreground">
-                                                                                                        {fmtDate(ch.effective_at)}
-                                                                                                    </div>
-                                                                                                    <div className="text-[11px] text-muted-foreground">
-                                                                                                        → {ch.removed_at ? fmtDate(ch.removed_at) : "Ongoing"}
-                                                                                                    </div>
-                                                                                                </TableCell>
-                                                                                                <TableCell className="sticky left-[130px] z-10 bg-background border-r py-2.5 text-xs space-y-1 w-[220px] min-w-[220px] max-w-[240px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
-                                                                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                                                                        <Badge
-                                                                                                            variant="outline"
-                                                                                                            className={cn("text-[10px] h-4 px-1.5 font-semibold", catMeta.className)}
-                                                                                                        >
-                                                                                                            {catMeta.label}
-                                                                                                        </Badge>
-                                                                                                        <span className="font-medium text-foreground">{ch.summary}</span>
-                                                                                                    </div>
-                                                                                                    {(ch.previous_value || ch.new_value) && (
-                                                                                                        <div className="text-[11px] text-muted-foreground">
-                                                                                                            {ch.previous_value && <span>{ch.previous_value}</span>}
-                                                                                                            {ch.previous_value && ch.new_value && <span> → </span>}
-                                                                                                            {ch.new_value && <span className="font-medium text-foreground">{ch.new_value}</span>}
-                                                                                                        </div>
-                                                                                                    )}
-                                                                                                    {ch.reason && (
-                                                                                                        <div className="text-[11px] text-muted-foreground">
-                                                                                                            {ch.reason}
-                                                                                                        </div>
-                                                                                                    )}
-                                                                                                    {ch.removed_at && ch.removal_reason && (
-                                                                                                        <div className="text-[11px] text-amber-800 dark:text-amber-300">
-                                                                                                            Removed: {ch.removal_reason}
-                                                                                                        </div>
-                                                                                                    )}
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5">
-                                                                                                    {ch.video_url ? (
-                                                                                                        <EmbeddedChangeVideo url={ch.video_url} />
-                                                                                                    ) : (
-                                                                                                        <span className="text-xs text-muted-foreground">—</span>
-                                                                                                    )}
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct count={ch.leads} pct={sharePct} />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct count={ch.worked} pct={ch.worked_pct} />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct
-                                                                                                        count={ch.interested}
-                                                                                                        pct={ch.interested_pct}
-                                                                                                        tone={ch.interested_pct >= 30 ? "good" : "neutral"}
-                                                                                                    />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct count={ch.stips} pct={ch.stips_pct} />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct count={ch.partner_sent} pct={ch.partner_sent_pct} />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct count={ch.appt_set} pct={ch.appt_set_pct} />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct
-                                                                                                        count={ch.showed_up}
-                                                                                                        pct={ch.show_rate_pct}
-                                                                                                        tone={ch.show_rate_pct >= 50 ? "good" : ch.showed_up > 0 ? "warn" : "neutral"}
-                                                                                                    />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct
-                                                                                                        count={ch.no_show}
-                                                                                                        pct={ch.no_show_pct}
-                                                                                                        tone={ch.no_show_pct >= 40 ? "bad" : "neutral"}
-                                                                                                    />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct
-                                                                                                        count={ch.converted}
-                                                                                                        pct={ch.converted_pct}
-                                                                                                        tone={ch.converted > 0 ? "good" : "neutral"}
-                                                                                                    />
-                                                                                                </TableCell>
-                                                                                                <TableCell className="py-2.5 text-right">
-                                                                                                    <CountWithPct count={ch.lost} pct={ch.lost_pct} />
-                                                                                                </TableCell>
+                                                                                        className={cn(
+                                                                                            "rounded-sm px-2.5 py-1 font-medium transition-colors",
+                                                                                            activeScope === "external"
+                                                                                                ? "bg-primary text-primary-foreground shadow-xs"
+                                                                                                : "text-muted-foreground hover:text-foreground"
+                                                                                        )}
+                                                                                    >
+                                                                                        External Changes ({externalChanges.length})
+                                                                                    </button>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() =>
+                                                                                            setChangeScopeTabByCampaign((prev) => ({
+                                                                                                ...prev,
+                                                                                                [row.campaign_name]: "internal",
+                                                                                            }))
+                                                                                        }
+                                                                                        className={cn(
+                                                                                            "rounded-sm px-2.5 py-1 font-medium transition-colors",
+                                                                                            activeScope === "internal"
+                                                                                                ? "bg-primary text-primary-foreground shadow-xs"
+                                                                                                : "text-muted-foreground hover:text-foreground"
+                                                                                        )}
+                                                                                    >
+                                                                                        Internal Changes ({internalChanges.length})
+                                                                                    </button>
+                                                                                </div>
+                                                                                <span className="text-[11px] text-muted-foreground">
+                                                                                    {activeScope === "external"
+                                                                                        ? "Ad creative, budget, offer & targeting changes"
+                                                                                        : "CRM display name, status & schedule updates"}
+                                                                                </span>
+                                                                            </div>
+
+                                                                            {visibleChanges.length === 0 ? (
+                                                                                <p className="px-3 py-3 text-xs text-muted-foreground">
+                                                                                    No {activeScope} changes logged for this campaign yet. Open Manage campaign to log a change.
+                                                                                </p>
+                                                                            ) : (
+                                                                                <div className="overflow-x-auto">
+                                                                                    <Table>
+                                                                                        <TableHeader>
+                                                                                            <TableRow className="bg-muted/20 hover:bg-muted/20">
+                                                                                                <TableHead className="sticky left-0 z-20 bg-muted text-[11px] w-[124px] min-w-[124px]">Time Frame</TableHead>
+                                                                                                <TableHead className="sticky left-[124px] z-20 bg-muted border-r text-[11px] w-[200px] min-w-[200px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">Update</TableHead>
+                                                                                                <TableHead className="text-[11px] min-w-[200px] whitespace-nowrap">Message</TableHead>
+                                                                                                <TableHead className="text-[11px] min-w-[168px] whitespace-nowrap">Video</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Leads</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Worked</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Interested</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Stips</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Sent to Store</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Appt Set</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Showed (Show %)</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">No Show</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Sold (Conv %)</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Lost</TableHead>
                                                                                             </TableRow>
-                                                                                        )
-                                                                                    })}
-                                                                                </TableBody>
-                                                                            </Table>
+                                                                                        </TableHeader>
+                                                                                        <TableBody>
+                                                                                            {visibleChanges.map((ch) => {
+                                                                                                const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
+                                                                                                const sharePct = row.leads > 0 ? Math.round((ch.leads / row.leads) * 1000) / 10 : 0
+                                                                                                return (
+                                                                                                    <TableRow key={ch.change_log_id} className="align-top hover:bg-muted/20">
+                                                                                                        <TableCell className="sticky left-0 z-10 bg-background py-2.5 text-xs whitespace-nowrap w-[124px] min-w-[124px]">
+                                                                                                            <div className="font-medium text-foreground">
+                                                                                                                {fmtDate(ch.effective_at)}
+                                                                                                            </div>
+                                                                                                            <div className="text-[11px] text-muted-foreground">
+                                                                                                                → {ch.removed_at ? fmtDate(ch.removed_at) : "Ongoing"}
+                                                                                                            </div>
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="sticky left-[124px] z-10 bg-background border-r py-2.5 text-xs space-y-1 w-[200px] min-w-[200px] max-w-[220px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                                                                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                                                                <Badge
+                                                                                                                    variant="outline"
+                                                                                                                    className={cn("text-[10px] h-4 px-1.5 font-semibold", catMeta.className)}
+                                                                                                                >
+                                                                                                                    {catMeta.label}
+                                                                                                                </Badge>
+                                                                                                                <span className="font-medium text-foreground">{ch.summary}</span>
+                                                                                                            </div>
+                                                                                                            {(ch.previous_value || ch.new_value) && (
+                                                                                                                <div className="text-[11px] text-muted-foreground">
+                                                                                                                    {ch.previous_value && <span>{ch.previous_value}</span>}
+                                                                                                                    {ch.previous_value && ch.new_value && <span> → </span>}
+                                                                                                                    {ch.new_value && <span className="font-medium text-foreground">{ch.new_value}</span>}
+                                                                                                                </div>
+                                                                                                            )}
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-xs max-w-[260px] space-y-1">
+                                                                                                            {ch.reason ? (
+                                                                                                                <div className="text-[11px] text-foreground leading-relaxed">{ch.reason}</div>
+                                                                                                            ) : !ch.removal_reason ? (
+                                                                                                                <span className="text-xs text-muted-foreground">—</span>
+                                                                                                            ) : null}
+                                                                                                            {ch.removed_at && ch.removal_reason && (
+                                                                                                                <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                                                                                                                    Removed: {ch.removal_reason}
+                                                                                                                </div>
+                                                                                                            )}
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5">
+                                                                                                            {ch.video_url ? (
+                                                                                                                <EmbeddedChangeVideo url={ch.video_url} />
+                                                                                                            ) : (
+                                                                                                                <span className="text-xs text-muted-foreground">—</span>
+                                                                                                            )}
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct count={ch.leads} pct={sharePct} />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct count={ch.worked} pct={ch.worked_pct} />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct
+                                                                                                                count={ch.interested}
+                                                                                                                pct={ch.interested_pct}
+                                                                                                                tone={ch.interested_pct >= 30 ? "good" : "neutral"}
+                                                                                                            />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct count={ch.stips} pct={ch.stips_pct} />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct count={ch.partner_sent} pct={ch.partner_sent_pct} />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct count={ch.appt_set} pct={ch.appt_set_pct} />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct
+                                                                                                                count={ch.showed_up}
+                                                                                                                pct={ch.show_rate_pct}
+                                                                                                                tone={ch.show_rate_pct >= 50 ? "good" : ch.showed_up > 0 ? "warn" : "neutral"}
+                                                                                                            />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct
+                                                                                                                count={ch.no_show}
+                                                                                                                pct={ch.no_show_pct}
+                                                                                                                tone={ch.no_show_pct >= 40 ? "bad" : "neutral"}
+                                                                                                            />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct
+                                                                                                                count={ch.converted}
+                                                                                                                pct={ch.converted_pct}
+                                                                                                                tone={ch.converted > 0 ? "good" : "neutral"}
+                                                                                                            />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right">
+                                                                                                            <CountWithPct count={ch.lost} pct={ch.lost_pct} />
+                                                                                                        </TableCell>
+                                                                                                    </TableRow>
+                                                                                                )
+                                                                                            })}
+                                                                                        </TableBody>
+                                                                                    </Table>
+                                                                                </div>
+                                                                            )}
                                                                         </div>
-                                                                    )}
-                                                                </div>
+                                                                    )
+                                                                })()}
                                                                 {row.stores_sold && row.stores_sold.length > 0 && (
                                                                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                                                         <span className="font-semibold text-muted-foreground uppercase tracking-wide mr-1">Stores Sold:</span>

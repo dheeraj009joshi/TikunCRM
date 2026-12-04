@@ -209,6 +209,7 @@ export default function CampaignDetailPage() {
     // + Log change modal state
     const [logModalOpen, setLogModalOpen] = React.useState(false)
     const [changeCategory, setChangeCategory] = React.useState<ChangeCategory>("budget")
+    const [changeScope, setChangeScope] = React.useState<"external" | "internal">("external")
     const [changeSummary, setChangeSummary] = React.useState("")
     const [changePrev, setChangePrev] = React.useState("")
     const [changeNew, setChangeNew] = React.useState("")
@@ -256,6 +257,7 @@ export default function CampaignDetailPage() {
     const [formInternalNote, setFormInternalNote] = React.useState("")
     const [formDisplayMessage, setFormDisplayMessage] = React.useState("")
     const [formChangeReason, setFormChangeReason] = React.useState("")
+    const [formChangeScope, setFormChangeScope] = React.useState<"external" | "internal">("external")
     const [formEffectiveDate, setFormEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
     const [formReviewDate, setFormReviewDate] = React.useState("")
     const [formVideoUrl, setFormVideoUrl] = React.useState("")
@@ -414,6 +416,7 @@ export default function CampaignDetailPage() {
             const pendingFile = modalPendingVideoFile
             const created = await createCampaignChangeLog(campaignId, {
                 category: changeCategory,
+                scope: changeScope,
                 summary: changeSummary.trim(),
                 previous_value: changePrev.trim() || null,
                 new_value: changeNew.trim() || null,
@@ -501,6 +504,7 @@ export default function CampaignDetailPage() {
                 targeting_message: formDisplayMessage.trim() || null,
                 internal_note: formInternalNote.trim() || null,
                 change_reason: formChangeReason.trim() || null,
+                change_scope: formChangeScope,
                 effective_at: formEffectiveDate ? `${formEffectiveDate}T12:00:00Z` : null,
                 review_date: formReviewDate || null,
                 video_url: pendingFile ? null : normalizeVideoUrl(formVideoUrl),
@@ -2053,6 +2057,32 @@ export default function CampaignDetailPage() {
                                 </div>
 
                                 <div className="space-y-1.5">
+                                    <Label>Change type</Label>
+                                    <div className="inline-flex rounded-md border bg-muted/30 p-0.5 text-xs">
+                                        {(
+                                            [
+                                                { value: "external", label: "External (Ad / Campaign)" },
+                                                { value: "internal", label: "Internal (CRM / Ops)" },
+                                            ] as const
+                                        ).map((opt) => (
+                                            <button
+                                                key={opt.value}
+                                                type="button"
+                                                disabled={!canEdit}
+                                                onClick={() => setFormChangeScope(opt.value)}
+                                                className={`rounded-sm px-2.5 py-1 font-medium transition-colors ${
+                                                    formChangeScope === opt.value
+                                                        ? "bg-background text-foreground shadow-xs"
+                                                        : "text-muted-foreground hover:text-foreground"
+                                                }`}
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
                                     <Label htmlFor="camp-reason">Reason for change</Label>
                                     <Textarea
                                         id="camp-reason"
@@ -2146,6 +2176,31 @@ export default function CampaignDetailPage() {
                         <DialogTitle>Log campaign change</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={handleLogChange} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <Label>Change type *</Label>
+                            <div className="grid grid-cols-2 gap-2">
+                                {(
+                                    [
+                                        { value: "external", label: "External", desc: "Ad creative, budget, offer, targeting" },
+                                        { value: "internal", label: "Internal", desc: "CRM name, status, schedule, ops" },
+                                    ] as const
+                                ).map((opt) => (
+                                    <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() => setChangeScope(opt.value)}
+                                        className={`rounded-md border px-3 py-2 text-left transition-colors ${
+                                            changeScope === opt.value
+                                                ? "border-emerald-700 bg-emerald-50/70 text-foreground dark:border-emerald-500 dark:bg-emerald-950/40"
+                                                : "bg-background text-muted-foreground hover:bg-muted/40"
+                                        }`}
+                                    >
+                                        <div className="text-xs font-semibold text-foreground">{opt.label}</div>
+                                        <div className="text-[11px] text-muted-foreground">{opt.desc}</div>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
                         <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1.5">
                                 <Label>Category</Label>

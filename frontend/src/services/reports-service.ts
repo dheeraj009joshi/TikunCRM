@@ -352,6 +352,7 @@ export interface CampaignChangeLeadSummary {
 export interface CampaignChangeMatrixRow {
     change_log_id: string;
     category: string;
+    scope?: "external" | "internal";
     summary: string;
     previous_value?: string | null;
     new_value?: string | null;

@@ -66,6 +66,7 @@ class CampaignChangeLog(Base):
         index=True,
     )
     category: Mapped[str] = mapped_column(String(50), nullable=False, default="other")
+    scope: Mapped[str] = mapped_column(String(20), nullable=False, default="external", server_default="external")
     summary: Mapped[str] = mapped_column(String(255), nullable=False)
     previous_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     new_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

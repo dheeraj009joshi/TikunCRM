@@ -252,6 +252,7 @@ class CampaignChangeLeadSummary(BaseModel):
 class CampaignChangeMatrixRow(BaseModel):
     change_log_id: str
     category: str
+    scope: str = "external"
     summary: str
     previous_value: Optional[str] = None
     new_value: Optional[str] = None
@@ -1547,6 +1548,7 @@ async def build_lead_cohort_analysis(
                     CampaignChangeMatrixRow(
                         change_log_id=str(cl.id),
                         category=cl.category,
+                        scope=getattr(cl, "scope", None) or "external",
                         summary=cl.summary,
                         previous_value=cl.previous_value,
                         new_value=cl.new_value,
