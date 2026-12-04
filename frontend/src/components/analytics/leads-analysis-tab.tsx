@@ -1915,45 +1915,45 @@ export function LeadsAnalysisTab({
                                 <Table>
                                     <TableHeader>
                                         <TableRow className="bg-muted/50">
-                                            <TableHead>
+                                            <TableHead className="sticky left-0 z-20 bg-muted border-r min-w-[220px] max-w-[260px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("campaign_name")}>
                                                     Campaign <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">
+                                            <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("leads")}>
                                                     Leads (% share) <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">Worked</TableHead>
-                                            <TableHead className="text-right">
+                                            <TableHead className="text-right whitespace-nowrap">Worked</TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("interested_pct")}>
                                                     Interested <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">
+                                            <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("stips")}>
                                                     Stips <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">Sent to Store</TableHead>
-                                            <TableHead className="text-right">
+                                            <TableHead className="text-right whitespace-nowrap">Sent to Store</TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("appt_set")}>
                                                     Appt Set <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">
+                                            <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("show_rate_pct")}>
                                                     Showed (Show %) <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">No Show</TableHead>
-                                            <TableHead className="text-right">
+                                            <TableHead className="text-right whitespace-nowrap">No Show</TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("converted")}>
                                                     Sold (Conv %) <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right">Lost</TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">Lost</TableHead>
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
@@ -1971,7 +1971,13 @@ export function LeadsAnalysisTab({
                                                     )}
                                                     onClick={() => setCampaigns((prev) => toggleValue(prev, row.campaign_name))}
                                                 >
-                                                    <TableCell className="font-medium max-w-[260px]" title={row.campaign_name}>
+                                                    <TableCell
+                                                        className={cn(
+                                                            "sticky left-0 z-10 border-r font-medium min-w-[220px] max-w-[260px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]",
+                                                            campaigns.includes(row.campaign_name) ? "bg-muted" : "bg-background"
+                                                        )}
+                                                        title={row.campaign_name}
+                                                    >
                                                         <div className="flex items-center gap-1.5">
                                                             <button
                                                                 type="button"
@@ -2069,8 +2075,11 @@ export function LeadsAnalysisTab({
                                                 </TableRow>
                                                 {isExpanded && (
                                                     <TableRow className="bg-muted/20 hover:bg-muted/20">
-                                                        <TableCell colSpan={11} className="p-4">
-                                                            <div className="space-y-3" onClick={(e) => e.stopPropagation()}>
+                                                        <TableCell colSpan={11} className="p-0">
+                                                            <div
+                                                                className="sticky left-0 w-[min(100%,calc(100vw-4rem))] lg:w-[min(100%,calc(100vw-20rem))] p-4 space-y-3"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                            >
                                                                 {/* Campaign Running Since + Message + Manage Link */}
                                                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                                                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -2124,19 +2133,19 @@ export function LeadsAnalysisTab({
                                                                             <Table>
                                                                                 <TableHeader>
                                                                                     <TableRow className="bg-muted/20 hover:bg-muted/20">
-                                                                                        <TableHead className="text-[11px] min-w-[140px]">Time Frame</TableHead>
-                                                                                        <TableHead className="text-[11px] min-w-[220px]">Update / Message</TableHead>
-                                                                                        <TableHead className="text-[11px] min-w-[168px]">Video</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Leads</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Worked</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Interested</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Stips</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Sent to Store</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Appt Set</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Showed (Show %)</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">No Show</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Sold (Conv %)</TableHead>
-                                                                                        <TableHead className="text-[11px] text-right">Lost</TableHead>
+                                                                                        <TableHead className="sticky left-0 z-20 bg-muted text-[11px] w-[130px] min-w-[130px]">Time Frame</TableHead>
+                                                                                        <TableHead className="sticky left-[130px] z-20 bg-muted border-r text-[11px] w-[220px] min-w-[220px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">Update / Message</TableHead>
+                                                                                        <TableHead className="text-[11px] min-w-[168px] whitespace-nowrap">Video</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Leads</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Worked</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Interested</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Stips</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Sent to Store</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Appt Set</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Showed (Show %)</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">No Show</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Sold (Conv %)</TableHead>
+                                                                                        <TableHead className="text-[11px] text-right whitespace-nowrap">Lost</TableHead>
                                                                                     </TableRow>
                                                                                 </TableHeader>
                                                                                 <TableBody>
@@ -2152,7 +2161,7 @@ export function LeadsAnalysisTab({
                                                                                         const sharePct = row.leads > 0 ? Math.round((ch.leads / row.leads) * 1000) / 10 : 0
                                                                                         return (
                                                                                             <TableRow key={ch.change_log_id} className="align-top hover:bg-muted/20">
-                                                                                                <TableCell className="py-2.5 text-xs whitespace-nowrap">
+                                                                                                <TableCell className="sticky left-0 z-10 bg-background py-2.5 text-xs whitespace-nowrap w-[130px] min-w-[130px]">
                                                                                                     <div className="font-medium text-foreground">
                                                                                                         {fmtDate(ch.effective_at)}
                                                                                                     </div>
@@ -2160,7 +2169,7 @@ export function LeadsAnalysisTab({
                                                                                                         → {ch.removed_at ? fmtDate(ch.removed_at) : "Ongoing"}
                                                                                                     </div>
                                                                                                 </TableCell>
-                                                                                                <TableCell className="py-2.5 text-xs space-y-1">
+                                                                                                <TableCell className="sticky left-[130px] z-10 bg-background border-r py-2.5 text-xs space-y-1 w-[220px] min-w-[220px] max-w-[240px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
                                                                                                     <div className="flex flex-wrap items-center gap-1.5">
                                                                                                         <Badge
                                                                                                             variant="outline"
