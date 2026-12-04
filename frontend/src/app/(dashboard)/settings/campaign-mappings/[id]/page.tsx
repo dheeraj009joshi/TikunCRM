@@ -218,7 +218,6 @@ export default function CampaignDetailPage() {
     const [changeRemovalReason, setChangeRemovalReason] = React.useState("")
     const [changeReviewDate, setChangeReviewDate] = React.useState("")
     const [changeVideoUrl, setChangeVideoUrl] = React.useState("")
-    const [uploadingChangeVideo, setUploadingChangeVideo] = React.useState(false)
     const [savingChange, setSavingChange] = React.useState(false)
 
     // Inline "Mark removed" editor for active changes
@@ -260,7 +259,11 @@ export default function CampaignDetailPage() {
     const [formEffectiveDate, setFormEffectiveDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
     const [formReviewDate, setFormReviewDate] = React.useState("")
     const [formVideoUrl, setFormVideoUrl] = React.useState("")
-    const [uploadingSettingsVideo, setUploadingSettingsVideo] = React.useState(false)
+    const [settingsPendingVideoFile, setSettingsPendingVideoFile] = React.useState<File | null>(null)
+    const [modalPendingVideoFile, setModalPendingVideoFile] = React.useState<File | null>(null)
+    const [bgUploads, setBgUploads] = React.useState<
+        Array<{ id: string; filename: string; progress: number; status: "uploading" | "done" | "error"; error?: string }>
+    >([])
     const [savingSettings, setSavingSettings] = React.useState(false)
 
     const hydrateSettingsForm = React.useCallback(
@@ -290,7 +293,7 @@ export default function CampaignDetailPage() {
         setIsLoading(true)
         try {
             const dateParams = getDateParams(dateRange)
-            const [cData, aData, sData, lData, nData] = await Promise.all([
+            const [cRes, aRes, sRes, lRes, nRes] = await Promise.allSettled([
                 getCampaignMapping(campaignId, dateParams),
                 getCampaignAnalytics(campaignId, {
                     ...dateParams,
@@ -302,21 +305,29 @@ export default function CampaignDetailPage() {
                 listCampaignChangeLogs(campaignId),
                 listCampaignNotes(campaignId),
             ])
+            if (cRes.status === "rejected") {
+                throw cRes.reason
+            }
+            const cData = cRes.value
+            const nData = nRes.status === "fulfilled" ? nRes.value : []
             setCampaign(cData)
-            setAnalytics(aData)
-            setSpendEntries(sData)
-            setChangeLogs(lData)
-            setNotes(nData)
+            if (aRes.status === "fulfilled") {
+                setAnalytics(aRes.value)
+                if (aRes.value.change_comparisons && aRes.value.change_comparisons.length > 0) {
+                    setSelectedComparisonId((prev) => prev || aRes.value.change_comparisons![0].change_log_id)
+                }
+            }
+            if (sRes.status === "fulfilled") setSpendEntries(sRes.value)
+            if (lRes.status === "fulfilled") {
+                setChangeLogs(lRes.value)
+                if (lRes.value.length > 0) {
+                    setExpandedLogIds((prev) =>
+                        Object.keys(prev).length > 0 ? prev : { [lRes.value[0].id]: true }
+                    )
+                }
+            }
+            if (nRes.status === "fulfilled") setNotes(nData)
             hydrateSettingsForm(cData, nData)
-
-            if (lData.length > 0) {
-                setExpandedLogIds((prev) =>
-                    Object.keys(prev).length > 0 ? prev : { [lData[0].id]: true }
-                )
-            }
-            if (aData.change_comparisons && aData.change_comparisons.length > 0) {
-                setSelectedComparisonId((prev) => prev || aData.change_comparisons![0].change_log_id)
-            }
         } catch (error) {
             console.error("Failed to load campaign:", error)
             toast({
@@ -346,34 +357,62 @@ export default function CampaignDetailPage() {
         })()
     }, [canEdit])
 
-    const handleUploadVideoFile = async (
-        file: File,
-        target: "modal" | "settings"
-    ) => {
-        if (!campaignId) return
-        const setUploading = target === "modal" ? setUploadingChangeVideo : setUploadingSettingsVideo
-        const setUrl = target === "modal" ? setChangeVideoUrl : setFormVideoUrl
-        setUploading(true)
-        try {
-            const res = await uploadCampaignChangeVideo(campaignId, file)
-            setUrl(res.url)
-            toast({ title: "Video uploaded", description: res.filename })
-        } catch (err: unknown) {
-            const detail =
-                (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-                "Could not upload video. You can still paste a video link."
-            toast({ title: "Video upload failed", description: detail, variant: "destructive" })
-        } finally {
-            setUploading(false)
-        }
-    }
+    const startBackgroundVideoUpload = React.useCallback(
+        async (file: File, changeLogId: string) => {
+            if (!campaignId) return
+            const jobId = `${changeLogId}-${Date.now()}`
+            setBgUploads((prev) => [
+                ...prev,
+                { id: jobId, filename: file.name, progress: 1, status: "uploading" },
+            ])
+            try {
+                const res = await uploadCampaignChangeVideo(campaignId, file, {
+                    changeLogId,
+                    onProgress: (pct) => {
+                        setBgUploads((prev) =>
+                            prev.map((u) => (u.id === jobId ? { ...u, progress: pct } : u))
+                        )
+                    },
+                })
+                setBgUploads((prev) =>
+                    prev.map((u) => (u.id === jobId ? { ...u, progress: 100, status: "done" } : u))
+                )
+                toast({
+                    title: "Video saved to Azure",
+                    description: `${res.filename} is now attached to the campaign journal.`,
+                })
+                const refreshedLogs = await listCampaignChangeLogs(campaignId)
+                setChangeLogs(refreshedLogs)
+                setTimeout(() => {
+                    setBgUploads((prev) => prev.filter((u) => u.id !== jobId))
+                }, 3500)
+            } catch (err: unknown) {
+                const detail =
+                    (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+                    (err as { message?: string })?.message ||
+                    "Could not upload video to Azure."
+                setBgUploads((prev) =>
+                    prev.map((u) =>
+                        u.id === jobId ? { ...u, status: "error", error: detail } : u
+                    )
+                )
+                toast({
+                    title: "Background video upload failed",
+                    description: detail,
+                    variant: "destructive",
+                })
+            }
+        },
+        [campaignId, toast]
+    )
 
     const handleLogChange = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!campaignId || !changeSummary.trim()) return
         setSavingChange(true)
         try {
-            await createCampaignChangeLog(campaignId, {
+            const pendingFile = modalPendingVideoFile
+            const created = await createCampaignChangeLog(campaignId, {
                 category: changeCategory,
                 summary: changeSummary.trim(),
                 previous_value: changePrev.trim() || null,
@@ -383,9 +422,16 @@ export default function CampaignDetailPage() {
                 removed_at: changeRemovedDate ? `${changeRemovedDate}T12:00:00Z` : null,
                 removal_reason: changeRemovalReason.trim() || null,
                 review_date: changeReviewDate || null,
-                video_url: normalizeVideoUrl(changeVideoUrl),
+                video_url: pendingFile ? null : normalizeVideoUrl(changeVideoUrl),
             })
-            toast({ title: "Change logged to campaign journal" })
+            toast({
+                title: "Change logged to campaign journal",
+                description: pendingFile
+                    ? `Uploading ${pendingFile.name} to Azure in the background…`
+                    : changeVideoUrl.trim()
+                    ? "If it's a direct video link, it will be mirrored to Azure in the background."
+                    : undefined,
+            })
             setLogModalOpen(false)
             setChangeSummary("")
             setChangePrev("")
@@ -395,6 +441,10 @@ export default function CampaignDetailPage() {
             setChangeRemovalReason("")
             setChangeReviewDate("")
             setChangeVideoUrl("")
+            setModalPendingVideoFile(null)
+            if (pendingFile && created?.id) {
+                void startBackgroundVideoUpload(pendingFile, created.id)
+            }
             await loadAll()
         } catch {
             toast({ title: "Could not log change", variant: "destructive" })
@@ -436,7 +486,8 @@ export default function CampaignDetailPage() {
                 setSavingSettings(false)
                 return
             }
-            await updateCampaignAdvancedSettings(campaignId, {
+            const pendingFile = settingsPendingVideoFile
+            const updated = await updateCampaignAdvancedSettings(campaignId, {
                 display_name: formDisplayName.trim(),
                 dealership_id: formDealershipId || null,
                 owner_name: formOwnerName.trim() || null,
@@ -452,13 +503,22 @@ export default function CampaignDetailPage() {
                 change_reason: formChangeReason.trim() || null,
                 effective_at: formEffectiveDate ? `${formEffectiveDate}T12:00:00Z` : null,
                 review_date: formReviewDate || null,
-                video_url: normalizeVideoUrl(formVideoUrl),
+                video_url: pendingFile ? null : normalizeVideoUrl(formVideoUrl),
+                pending_video_upload: !!pendingFile,
             })
             toast({
                 title: "Campaign updated",
-                description: "Changes have been saved and recorded in the campaign journal.",
+                description: pendingFile
+                    ? `Changes saved. Uploading ${pendingFile.name} to Azure in the background…`
+                    : formVideoUrl.trim()
+                    ? "Changes saved. Direct video links are mirrored to Azure in the background."
+                    : "Changes have been saved and recorded in the campaign journal.",
             })
             setFormVideoUrl("")
+            setSettingsPendingVideoFile(null)
+            if (pendingFile && updated?.latest_change_log_id) {
+                void startBackgroundVideoUpload(pendingFile, updated.latest_change_log_id)
+            }
             await loadAll()
             setActiveTab("overview")
         } catch (err: unknown) {
@@ -2030,10 +2090,16 @@ export default function CampaignDetailPage() {
                                 <VideoAttachmentField
                                     id="settings-change-video"
                                     value={formVideoUrl}
-                                    onChange={setFormVideoUrl}
-                                    uploading={uploadingSettingsVideo}
+                                    onChange={(val) => {
+                                        setFormVideoUrl(val)
+                                        if (val.trim()) setSettingsPendingVideoFile(null)
+                                    }}
+                                    selectedFile={settingsPendingVideoFile}
                                     disabled={!canEdit}
-                                    onUploadFile={(file) => handleUploadVideoFile(file, "settings")}
+                                    onSelectFile={(file) => {
+                                        setSettingsPendingVideoFile(file)
+                                        if (file) setFormVideoUrl("")
+                                    }}
                                 />
                             </CardContent>
                         </Card>
@@ -2178,9 +2244,15 @@ export default function CampaignDetailPage() {
                         <VideoAttachmentField
                             id="modal-change-video"
                             value={changeVideoUrl}
-                            onChange={setChangeVideoUrl}
-                            uploading={uploadingChangeVideo}
-                            onUploadFile={(file) => handleUploadVideoFile(file, "modal")}
+                            onChange={(val) => {
+                                setChangeVideoUrl(val)
+                                if (val.trim()) setModalPendingVideoFile(null)
+                            }}
+                            selectedFile={modalPendingVideoFile}
+                            onSelectFile={(file) => {
+                                setModalPendingVideoFile(file)
+                                if (file) setChangeVideoUrl("")
+                            }}
                         />
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={() => setLogModalOpen(false)}>
@@ -2188,7 +2260,7 @@ export default function CampaignDetailPage() {
                             </Button>
                             <Button
                                 type="submit"
-                                disabled={savingChange || uploadingChangeVideo}
+                                disabled={savingChange}
                                 className="bg-emerald-800 text-white hover:bg-emerald-900"
                             >
                                 {savingChange && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
@@ -2198,6 +2270,61 @@ export default function CampaignDetailPage() {
                     </form>
                 </DialogContent>
             </Dialog>
+
+            {/* Background Azure video upload tracker */}
+            {bgUploads.length > 0 && (
+                <div className="fixed bottom-4 right-4 z-50 w-80 space-y-2">
+                    {bgUploads.map((job) => (
+                        <div
+                            key={job.id}
+                            className="rounded-lg border bg-background/95 p-3 shadow-lg backdrop-blur"
+                        >
+                            <div className="flex items-center justify-between gap-2 text-xs font-medium">
+                                <span className="flex items-center gap-1.5 truncate">
+                                    {job.status === "uploading" && (
+                                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-700" />
+                                    )}
+                                    {job.status === "done" && (
+                                        <Video className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                                    )}
+                                    <span className="truncate">{job.filename}</span>
+                                </span>
+                                <span className="shrink-0 tabular-nums text-muted-foreground">
+                                    {job.status === "uploading"
+                                        ? `${job.progress}%`
+                                        : job.status === "done"
+                                        ? "Saved"
+                                        : "Failed"}
+                                </span>
+                            </div>
+                            {job.status === "uploading" && (
+                                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                    <div
+                                        className="h-full bg-emerald-700 transition-all duration-200"
+                                        style={{ width: `${job.progress}%` }}
+                                    />
+                                </div>
+                            )}
+                            {job.status === "error" && (
+                                <div className="mt-1.5 flex items-center justify-between gap-2">
+                                    <span className="truncate text-[11px] text-destructive">
+                                        {job.error || "Upload failed"}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setBgUploads((prev) => prev.filter((u) => u.id !== job.id))
+                                        }
+                                        className="text-[11px] text-muted-foreground hover:text-foreground"
+                                    >
+                                        Dismiss
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
         </div>
     )
 }
@@ -2264,16 +2391,16 @@ function VideoAttachmentField({
     id,
     value,
     onChange,
-    uploading,
+    selectedFile,
     disabled,
-    onUploadFile,
+    onSelectFile,
 }: {
     id: string
     value: string
     onChange: (val: string) => void
-    uploading: boolean
+    selectedFile?: File | null
     disabled?: boolean
-    onUploadFile: (file: File) => void
+    onSelectFile: (file: File | null) => void
 }) {
     const fileInputRef = React.useRef<HTMLInputElement | null>(null)
 
@@ -2287,8 +2414,8 @@ function VideoAttachmentField({
                 <Input
                     id={id}
                     type="text"
-                    disabled={disabled || uploading}
-                    placeholder="Paste video URL (Loom, Drive, YouTube, Meta) or upload MP4/MOV…"
+                    disabled={disabled}
+                    placeholder="Paste video URL (Drive, Dropbox, MP4, Loom) or pick a video file…"
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                     className="flex-1"
@@ -2296,12 +2423,12 @@ function VideoAttachmentField({
                 <input
                     ref={fileInputRef}
                     type="file"
-                    accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/*"
+                    accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/*,.mp4,.mov,.webm,.m4v"
                     className="hidden"
                     onChange={(e) => {
                         const file = e.target.files?.[0]
                         if (file) {
-                            onUploadFile(file)
+                            onSelectFile(file)
                         }
                         e.target.value = ""
                     }}
@@ -2310,31 +2437,42 @@ function VideoAttachmentField({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={disabled || uploading}
+                    disabled={disabled}
                     onClick={() => fileInputRef.current?.click()}
                     className="shrink-0"
                 >
-                    {uploading ? (
-                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                        <Upload className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    {uploading ? "Uploading…" : "Upload video"}
+                    <Upload className="mr-1.5 h-3.5 w-3.5" />
+                    {selectedFile ? "Change file" : "Upload video"}
                 </Button>
-                {value && !disabled && (
+                {(value || selectedFile) && !disabled && (
                     <Button
                         type="button"
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
-                        onClick={() => onChange("")}
+                        onClick={() => {
+                            onChange("")
+                            onSelectFile(null)
+                        }}
                         title="Remove video"
                     >
                         <X className="h-4 w-4" />
                     </Button>
                 )}
             </div>
-            {value && <ChangeVideoPlayer url={value} />}
+            {selectedFile && (
+                <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                    <Video className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate font-medium">{selectedFile.name}</span>
+                    <span className="shrink-0 text-muted-foreground">
+                        ({(selectedFile.size / (1024 * 1024)).toFixed(1)} MB)
+                    </span>
+                    <span className="ml-auto shrink-0 text-[11px] opacity-80">
+                        Uploads to Azure in background on save
+                    </span>
+                </div>
+            )}
+            {!selectedFile && value && <ChangeVideoPlayer url={value} />}
         </div>
     )
 }

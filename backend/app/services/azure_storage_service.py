@@ -552,6 +552,158 @@ class AzureStorageService:
             logger.error(f"Failed to upload campaign change video: {e}")
             raise
 
+    async def upload_campaign_video_file(
+        self,
+        file_path: str,
+        filename: str,
+        content_type: str,
+        campaign_mapping_id: UUID,
+    ) -> str:
+        """Stream a local video file to Azure Blob Storage using parallel chunked upload."""
+        if not self.is_whatsapp_media_configured:
+            logger.warning("Azure media storage not configured")
+            return ""
+        try:
+            from azure.storage.blob import ContentSettings
+            import uuid as uuid_mod
+
+            await self._ensure_whatsapp_container()
+            container = self._get_whatsapp_container_client()
+            if container is None:
+                return ""
+
+            unique_id = uuid_mod.uuid4().hex[:12]
+            safe_filename = "".join(c if c.isalnum() or c in ".-_" else "_" for c in filename) or "video.mp4"
+            blob_path = f"campaign-changes/{campaign_mapping_id}/{unique_id}_{safe_filename}"
+            blob_client = container.get_blob_client(blob_path)
+
+            def _do_upload() -> str:
+                with open(file_path, "rb") as stream:
+                    blob_client.upload_blob(
+                        stream,
+                        overwrite=True,
+                        max_concurrency=4,
+                        content_settings=ContentSettings(content_type=content_type),
+                    )
+                return blob_client.url
+
+            url = await asyncio.to_thread(_do_upload)
+            logger.info(f"Streamed campaign change video to Azure: {blob_path}")
+            return url
+        except Exception as e:
+            logger.error(f"Failed to stream campaign change video to Azure: {e}")
+            raise
+
+    async def mirror_video_url_to_azure(
+        self,
+        source_url: str,
+        campaign_mapping_id: UUID,
+        max_bytes: int = 150 * 1024 * 1024,
+    ) -> Optional[str]:
+        """
+        Download a video from an external URL (direct MP4/MOV/WebM, Google Drive file,
+        Dropbox, etc.) and store it permanently in Azure Blob Storage.
+        Returns the Azure Blob URL on success, or None if the URL is not a directly
+        downloadable video (e.g. folder link, private page, HTML page).
+        """
+        if not self.is_whatsapp_media_configured or not source_url:
+            return None
+        if ".blob.core.windows.net/" in source_url.lower():
+            return source_url
+
+        import os
+        import re
+        import tempfile
+        import httpx
+
+        download_url = source_url.strip()
+        filename = "campaign-video.mp4"
+
+        # Convert Google Drive file links -> direct download link
+        gdrive_match = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", download_url)
+        if not gdrive_match:
+            gdrive_match = re.search(r"drive\.google\.com/open\?id=([a-zA-Z0-9_-]+)", download_url)
+        if gdrive_match:
+            file_id = gdrive_match.group(1)
+            download_url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+            filename = f"gdrive_{file_id[:12]}.mp4"
+        elif "dropbox.com/" in download_url.lower():
+            if "dl=0" in download_url:
+                download_url = download_url.replace("dl=0", "dl=1")
+            elif "dl=1" not in download_url:
+                sep = "&" if "?" in download_url else "?"
+                download_url = f"{download_url}{sep}dl=1"
+
+        tmp_path: Optional[str] = None
+        try:
+            async with httpx.AsyncClient(
+                follow_redirects=True,
+                timeout=httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0),
+                headers={"User-Agent": "TikunCRM-VideoSync/1.0"},
+            ) as client:
+                async with client.stream("GET", download_url) as resp:
+                    if resp.status_code >= 400:
+                        logger.info(f"Video URL mirror skipped (HTTP {resp.status_code}): {source_url[:100]}")
+                        return None
+
+                    ct = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                    # Reject HTML/text pages (e.g. Google Drive folder, login wall, YouTube page)
+                    if ct.startswith("text/") or "html" in ct or "json" in ct:
+                        logger.info(f"Video URL mirror skipped (non-video content-type '{ct}'): {source_url[:100]}")
+                        return None
+
+                    # Infer filename from Content-Disposition or URL path
+                    cd = resp.headers.get("content-disposition") or ""
+                    fn_match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd)
+                    if fn_match:
+                        filename = fn_match.group(1).strip()
+                    else:
+                        path_part = download_url.split("?")[0].rstrip("/").split("/")[-1]
+                        if "." in path_part and len(path_part) <= 120:
+                            filename = path_part
+
+                    ext = os.path.splitext(filename)[1].lower()
+                    if not ct.startswith("video/"):
+                        ext_map = {
+                            ".mp4": "video/mp4",
+                            ".mov": "video/quicktime",
+                            ".webm": "video/webm",
+                            ".m4v": "video/x-m4v",
+                            ".ogg": "video/ogg",
+                            ".3gp": "video/3gpp",
+                        }
+                        ct = ext_map.get(ext, "video/mp4")
+
+                    fd, tmp_path = tempfile.mkstemp(prefix="campaign_vid_", suffix=ext or ".mp4")
+                    total_bytes = 0
+                    with os.fdopen(fd, "wb") as out_f:
+                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                            total_bytes += len(chunk)
+                            if total_bytes > max_bytes:
+                                logger.warning(f"Video URL exceeds {max_bytes} bytes limit; skipping mirror")
+                                return None
+                            out_f.write(chunk)
+
+                    if total_bytes < 1024:
+                        return None
+
+            azure_url = await self.upload_campaign_video_file(
+                file_path=tmp_path,
+                filename=filename,
+                content_type=ct,
+                campaign_mapping_id=campaign_mapping_id,
+            )
+            return azure_url or None
+        except Exception as e:
+            logger.warning(f"Background video URL mirror failed for {source_url[:100]}: {e}")
+            return None
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
     def get_whatsapp_media_secure_url(self, blob_path: str, expiry_hours: int = 24) -> str:
         """Generate a SAS URL for WhatsApp media (for private container access)."""
         if not self.is_whatsapp_media_configured:

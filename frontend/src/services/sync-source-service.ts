@@ -370,6 +370,7 @@ export interface DealershipCampaignMappingResponse {
     whatsapp_template?: WhatsAppTemplateBrief | null;
     whatsapp_auto_send: boolean;
     versions?: CampaignMappingVersion[];
+    latest_change_log_id?: string | null;
 }
 
 export interface CampaignAdvancedSettingsUpdate {
@@ -397,6 +398,7 @@ export interface CampaignAdvancedSettingsUpdate {
     effective_at?: string | null;
     review_date?: string | null;
     video_url?: string | null;
+    pending_video_upload?: boolean;
 }
 
 export interface CampaignSpendEntry {
@@ -655,14 +657,36 @@ export async function createCampaignChangeLog(
 
 export async function uploadCampaignChangeVideo(
     mappingId: string,
-    file: File
-): Promise<{ url: string; filename: string; content_type: string; size: number }> {
+    file: File,
+    options?: {
+        changeLogId?: string | null;
+        onProgress?: (percent: number) => void;
+    }
+): Promise<{ url: string; filename: string; content_type: string; size: number; change_log_id?: string | null }> {
     const formData = new FormData();
     formData.append("file", file);
-    const response = await apiClient.post<{ url: string; filename: string; content_type: string; size: number }>(
-        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs/upload-video`,
+    const qs = options?.changeLogId ? `?change_log_id=${encodeURIComponent(options.changeLogId)}` : "";
+    const response = await apiClient.post<{
+        url: string;
+        filename: string;
+        content_type: string;
+        size: number;
+        change_log_id?: string | null;
+    }>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs/upload-video${qs}`,
         formData,
-        { headers: { "Content-Type": "multipart/form-data" } }
+        {
+            // Let the browser set multipart/form-data with the proper boundary
+            headers: { "Content-Type": undefined as unknown as string },
+            // Large video files need more than the default 30s timeout
+            timeout: 600_000,
+            onUploadProgress: (evt) => {
+                if (options?.onProgress && evt.total) {
+                    const pct = Math.min(99, Math.round((evt.loaded * 100) / evt.total));
+                    options.onProgress(pct);
+                }
+            },
+        }
     );
     return response.data;
 }

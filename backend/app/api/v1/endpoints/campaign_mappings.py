@@ -9,7 +9,10 @@ Campaign Mappings & Campaign Analytics Endpoints
   notes, and WhatsApp templates). Campaigns are auto-created from Google
   Sheets sync — manual add/delete is disabled.
 """
+import asyncio
 import logging
+import os
+import tempfile
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
@@ -251,22 +254,73 @@ def _add_change_log(
     effective_at: Optional[datetime] = None,
     review_date: Optional[date] = None,
     video_url: Optional[str] = None,
-) -> None:
-    db.add(
-        CampaignChangeLog(
-            campaign_mapping_id=mapping_id,
-            category=category,
-            summary=summary[:255],
-            previous_value=previous_value,
-            new_value=new_value,
-            reason=(reason or "").strip() or None,
-            effective_at=effective_at or utc_now(),
-            review_date=review_date,
-            video_url=(video_url or "").strip() or None,
-            is_manual=is_manual,
-            created_by=user_id,
-        )
+) -> CampaignChangeLog:
+    row = CampaignChangeLog(
+        campaign_mapping_id=mapping_id,
+        category=category,
+        summary=summary[:255],
+        previous_value=previous_value,
+        new_value=new_value,
+        reason=(reason or "").strip() or None,
+        effective_at=effective_at or utc_now(),
+        review_date=review_date,
+        video_url=(video_url or "").strip() or None,
+        is_manual=is_manual,
+        created_by=user_id,
     )
+    db.add(row)
+    return row
+
+
+async def _mirror_video_url_background(
+    log_ids: List[UUID],
+    mapping_id: UUID,
+    source_url: str,
+) -> None:
+    """Download an external video URL and store it in Azure Blob Storage in the background."""
+    try:
+        from app.db.database import async_session_maker
+        from app.services.azure_storage_service import azure_storage_service
+
+        azure_url = await azure_storage_service.mirror_video_url_to_azure(
+            source_url=source_url,
+            campaign_mapping_id=mapping_id,
+        )
+        if not azure_url or azure_url == source_url:
+            return
+
+        async with async_session_maker() as bg_db:
+            rows = (
+                await bg_db.execute(
+                    select(CampaignChangeLog).where(CampaignChangeLog.id.in_(log_ids))
+                )
+            ).scalars().all()
+            for r in rows:
+                if r.video_url == source_url:
+                    r.video_url = azure_url
+            await bg_db.commit()
+            logger.info(f"Mirrored video URL to Azure for {len(rows)} change log(s): {azure_url}")
+    except Exception as exc:
+        logger.warning(f"Background video URL mirror task failed: {exc}")
+
+
+def _schedule_video_url_mirror(
+    log_ids: List[UUID],
+    mapping_id: UUID,
+    source_url: Optional[str],
+) -> None:
+    """Schedule background Azure mirroring if source_url is an external HTTP(S) URL."""
+    if not log_ids or not source_url:
+        return
+    url = source_url.strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return
+    if ".blob.core.windows.net/" in url.lower():
+        return
+    try:
+        asyncio.create_task(_mirror_video_url_background(list(log_ids), mapping_id, url))
+    except RuntimeError:
+        pass
 
 
 @router.get("/", response_model=DealershipCampaignMappingList)
@@ -599,20 +653,24 @@ async def update_campaign_advanced_settings(
         except (TypeError, ValueError):
             return str(val)
 
+    created_logs: List[CampaignChangeLog] = []
+
     def _log_if_changed(cat: str, label: str, old_val: Any, new_val: Any, custom_summary: Optional[str] = None) -> None:
         if old_val != new_val:
-            _add_change_log(
-                db,
-                mapping.id,
-                current_user.id,
-                category=cat,
-                summary=custom_summary or f"{label} updated",
-                previous_value=str(old_val) if old_val is not None else None,
-                new_value=str(new_val) if new_val is not None else None,
-                reason=reason,
-                effective_at=effective_at,
-                review_date=review_date,
-                video_url=video_url,
+            created_logs.append(
+                _add_change_log(
+                    db,
+                    mapping.id,
+                    current_user.id,
+                    category=cat,
+                    summary=custom_summary or f"{label} updated",
+                    previous_value=str(old_val) if old_val is not None else None,
+                    new_value=str(new_val) if new_val is not None else None,
+                    reason=reason,
+                    effective_at=effective_at,
+                    review_date=review_date,
+                    video_url=video_url,
+                )
             )
 
     logged_any = False
@@ -647,18 +705,20 @@ async def update_campaign_advanced_settings(
         mapping.dealership_id = update_in.dealership_id
     if "is_active" in fields and update_in.is_active is not None:
         if mapping.is_active != update_in.is_active:
-            _add_change_log(
-                db,
-                mapping.id,
-                current_user.id,
-                category="status",
-                summary=f"Campaign marked {'Active' if update_in.is_active else 'Inactive'}",
-                previous_value="Active" if mapping.is_active else "Inactive",
-                new_value="Active" if update_in.is_active else "Inactive",
-                reason=reason,
-                effective_at=effective_at,
-                review_date=review_date,
-                video_url=video_url,
+            created_logs.append(
+                _add_change_log(
+                    db,
+                    mapping.id,
+                    current_user.id,
+                    category="status",
+                    summary=f"Campaign marked {'Active' if update_in.is_active else 'Inactive'}",
+                    previous_value="Active" if mapping.is_active else "Inactive",
+                    new_value="Active" if update_in.is_active else "Inactive",
+                    reason=reason,
+                    effective_at=effective_at,
+                    review_date=review_date,
+                    video_url=video_url,
+                )
             )
             logged_any = True
             mapping.is_active = update_in.is_active
@@ -701,18 +761,20 @@ async def update_campaign_advanced_settings(
                 summary = f"Decreased {btype} budget"
             else:
                 summary = f"Updated {btype} budget"
-            _add_change_log(
-                db,
-                mapping.id,
-                current_user.id,
-                category="budget",
-                summary=summary,
-                previous_value=_fmt_currency(mapping.budget_amount, curr) if mapping.budget_amount is not None else None,
-                new_value=_fmt_currency(update_in.budget_amount, curr) if update_in.budget_amount is not None else None,
-                reason=reason,
-                effective_at=effective_at,
-                review_date=review_date,
-                video_url=video_url,
+            created_logs.append(
+                _add_change_log(
+                    db,
+                    mapping.id,
+                    current_user.id,
+                    category="budget",
+                    summary=summary,
+                    previous_value=_fmt_currency(mapping.budget_amount, curr) if mapping.budget_amount is not None else None,
+                    new_value=_fmt_currency(update_in.budget_amount, curr) if update_in.budget_amount is not None else None,
+                    reason=reason,
+                    effective_at=effective_at,
+                    review_date=review_date,
+                    video_url=video_url,
+                )
             )
             logged_any = True
         mapping.budget_amount = update_in.budget_amount
@@ -777,18 +839,20 @@ async def update_campaign_advanced_settings(
                 )
             )
 
-    # If user supplied a change_reason or video without modifying a tracked field, still record it
-    if ((reason and reason.strip()) or video_url) and not logged_any:
-        _add_change_log(
-            db,
-            mapping.id,
-            current_user.id,
-            category="other",
-            summary="Campaign details updated",
-            reason=reason,
-            effective_at=effective_at,
-            review_date=review_date,
-            video_url=video_url,
+    # If user supplied a change_reason, video URL, or pending video upload without modifying a tracked field, still record it
+    if ((reason and reason.strip()) or video_url or update_in.pending_video_upload) and not logged_any:
+        created_logs.append(
+            _add_change_log(
+                db,
+                mapping.id,
+                current_user.id,
+                category="other",
+                summary="Campaign details updated",
+                reason=reason,
+                effective_at=effective_at,
+                review_date=review_date,
+                video_url=video_url,
+            )
         )
 
     mapping.is_auto_mapped = False
@@ -835,9 +899,15 @@ async def update_campaign_advanced_settings(
         )
 
     await db.commit()
+    created_log_ids = [r.id for r in created_logs if getattr(r, "id", None)]
+    if video_url and created_log_ids:
+        _schedule_video_url_mirror(created_log_ids, mapping.id, video_url)
     mapping = await _load_mapping(db, mapping_id)
     metrics_map = await get_campaigns_metrics_map(db, {mapping.id})
-    return _build_mapping_response(mapping, metrics_map.get(mapping.id))
+    resp = _build_mapping_response(mapping, metrics_map.get(mapping.id))
+    if created_log_ids:
+        resp.latest_change_log_id = created_log_ids[-1]
+    return resp
 
 
 @router.post(
@@ -1097,10 +1167,15 @@ async def list_campaign_change_logs(
 async def upload_campaign_change_video(
     mapping_id: UUID,
     file: UploadFile = File(...),
+    change_log_id: Optional[UUID] = Query(None, description="Optional change log entry to attach the uploaded Azure video URL to"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_campaign_editor()),
 ) -> Any:
-    """Upload a video attachment for a campaign change log entry (Super Admin & BDC)."""
+    """
+    Upload a video attachment to Azure Blob Storage for a campaign change log entry.
+    Streams to disk and uploads in parallel chunks to Azure (supports up to 200 MB).
+    If `change_log_id` is passed, automatically attaches the Azure URL to that journal entry.
+    """
     mapping = await _load_mapping(db, mapping_id)
     await _assert_can_view_mapping(db, current_user, mapping)
 
@@ -1109,52 +1184,94 @@ async def upload_campaign_change_video(
     if not azure_storage_service.is_whatsapp_media_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Video storage is not configured on the server. You can still paste a video URL.",
+            detail="Azure video storage is not configured on the server. You can still paste a video URL.",
         )
 
-    raw_ct = (file.content_type or "video/mp4").split(";")[0].strip().lower()
-    allowed_types = {
-        "video/mp4",
-        "video/webm",
-        "video/quicktime",
-        "video/x-m4v",
-        "video/3gpp",
-        "video/mpeg",
-        "video/ogg",
+    filename = file.filename or "change-video.mp4"
+    ext = os.path.splitext(filename)[1].lower()
+    ext_mime_map = {
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".webm": "video/webm",
+        ".m4v": "video/x-m4v",
+        ".3gp": "video/3gpp",
+        ".mpeg": "video/mpeg",
+        ".mpg": "video/mpeg",
+        ".ogg": "video/ogg",
+        ".ogv": "video/ogg",
+        ".avi": "video/x-msvideo",
+        ".mkv": "video/x-matroska",
     }
-    if raw_ct not in allowed_types and not raw_ct.startswith("video/"):
+
+    raw_ct = (file.content_type or "").split(";")[0].strip().lower()
+    if not raw_ct or raw_ct == "application/octet-stream":
+        raw_ct = ext_mime_map.get(ext, "")
+
+    if not raw_ct.startswith("video/"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file type '{raw_ct}'. Please upload an MP4, MOV, or WebM video.",
+            detail=f"Unsupported file type '{file.content_type or ext or 'unknown'}'. Please upload an MP4, MOV, or WebM video.",
         )
 
-    max_bytes = 100 * 1024 * 1024  # 100 MB
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
-    if len(data) > max_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Video file exceeds the 100 MB limit.",
-        )
+    max_bytes = 200 * 1024 * 1024  # 200 MB
+    tmp_path: Optional[str] = None
+    total_size = 0
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix="campaign_upload_", suffix=ext or ".mp4")
+        with os.fdopen(fd, "wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail="Video file exceeds the 200 MB limit.",
+                    )
+                out_f.write(chunk)
 
-    url = await azure_storage_service.upload_campaign_video(
-        data=data,
-        filename=file.filename or "change-video.mp4",
-        content_type=raw_ct,
-        campaign_mapping_id=mapping.id,
-    )
-    if not url:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to upload video to storage.",
+        if total_size == 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+
+        url = await azure_storage_service.upload_campaign_video_file(
+            file_path=tmp_path,
+            filename=filename,
+            content_type=raw_ct,
+            campaign_mapping_id=mapping.id,
         )
-    return {
-        "url": url,
-        "filename": file.filename or "change-video.mp4",
-        "content_type": raw_ct,
-        "size": len(data),
-    }
+        if not url:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to upload video to Azure storage.",
+            )
+
+        if change_log_id:
+            log_row = (
+                await db.execute(
+                    select(CampaignChangeLog).where(
+                        CampaignChangeLog.id == change_log_id,
+                        CampaignChangeLog.campaign_mapping_id == mapping.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if log_row:
+                log_row.video_url = url
+                await db.commit()
+
+        return {
+            "url": url,
+            "filename": filename,
+            "content_type": raw_ct,
+            "size": total_size,
+            "change_log_id": str(change_log_id) if change_log_id else None,
+        }
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 @router.post("/{mapping_id}/change-logs", response_model=CampaignChangeLogResponse, status_code=status.HTTP_201_CREATED)
@@ -1185,6 +1302,8 @@ async def create_campaign_change_log(
     db.add(row)
     await db.commit()
     await db.refresh(row)
+    if row.video_url:
+        _schedule_video_url_mirror([row.id], mapping.id, row.video_url)
     return CampaignChangeLogResponse(
         id=row.id,
         campaign_mapping_id=row.campaign_mapping_id,
@@ -1242,6 +1361,8 @@ async def update_campaign_change_log(
         row.removal_reason = (log_in.removal_reason or "").strip() or None
     await db.commit()
     await db.refresh(row)
+    if "video_url" in log_in.model_fields_set and row.video_url:
+        _schedule_video_url_mirror([row.id], mapping.id, row.video_url)
     return CampaignChangeLogResponse(
         id=row.id,
         campaign_mapping_id=row.campaign_mapping_id,

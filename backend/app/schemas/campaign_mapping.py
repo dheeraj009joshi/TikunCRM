@@ -225,6 +225,7 @@ class CampaignMappingForDealership(BaseModel):
     whatsapp_template: Optional[WhatsAppTemplateBrief] = None
     whatsapp_auto_send: bool = False
     versions: List[CampaignMappingVersionBrief] = Field(default_factory=list)
+    latest_change_log_id: Optional[UUID] = None
     
     class Config:
         from_attributes = True
@@ -276,6 +277,7 @@ class CampaignAdvancedSettingsUpdate(BaseModel):
     effective_at: Optional[datetime] = None
     review_date: Optional[date] = None
     video_url: Optional[str] = Field(None, max_length=10000)
+    pending_video_upload: Optional[bool] = None
 
 
 class CampaignSpendEntryCreate(BaseModel):
