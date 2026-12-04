@@ -624,6 +624,7 @@ async def enrich_leads_with_relations(db: AsyncSession, leads: list) -> list:
             "source": (lead.meta_data or {}).get("source_display") or (lead.source.value if isinstance(lead.source, LeadSource) else "google_sheets"),
             "source_display": (lead.meta_data or {}).get("source_display"),
             "latest_source_display": latest_source_by_lead.get(lead.id),
+            "language": getattr(lead, "language", None),
             "is_active": lead.is_active,
             "outcome": lead.outcome,
             "interest_score": lead.interest_score,
@@ -772,12 +773,18 @@ def _build_leads_list_select(
     has_ssn_stip: Optional[bool] = None,
     has_dl_stip: Optional[bool] = None,
     is_business: Optional[bool] = None,
+    language: Optional[str] = None,
 ):
     """
     Shared SELECT for list_leads and export_leads_csv — same visibility and filters
     as the leads table (no pagination, no ORDER BY).
     """
     query = select(Lead)
+
+    if language:
+        lang_norm = language.strip().lower()
+        if lang_norm in ("es", "en"):
+            query = query.where(Lead.language == lang_norm)
 
     if pool == "mine":
         query = query.where(Lead.assigned_to == current_user.id)
@@ -1003,6 +1010,7 @@ async def list_leads(
     has_ssn_stip: Optional[bool] = Query(None, description="Lead has SSN stip uploaded"),
     has_dl_stip: Optional[bool] = Query(None, description="Lead has driver license stip uploaded"),
     is_business: Optional[bool] = Query(None, description="Trust-score Business Yes/No"),
+    language: Optional[str] = Query(None, description="Filter by lead language ('es' or 'en')"),
 ) -> Any:
     """
     List leads with filtering and pagination.
@@ -1042,6 +1050,7 @@ async def list_leads(
         has_ssn_stip=has_ssn_stip,
         has_dl_stip=has_dl_stip,
         is_business=is_business,
+        language=language,
     )
 
     # Pagination
@@ -1522,7 +1531,7 @@ async def update_lead(
         "company", "job_title", "date_of_birth",
         "preferred_contact_method", "preferred_contact_time"
     }
-    lead_fields = {"notes", "meta_data", "interested_in", "budget_range", "secondary_customer_id"}
+    lead_fields = {"notes", "meta_data", "interested_in", "budget_range", "secondary_customer_id", "language"}
     
     customer_update_data = {k: v for k, v in update_data.items() if k in customer_fields}
     lead_update_data = {k: v for k, v in update_data.items() if k in lead_fields}

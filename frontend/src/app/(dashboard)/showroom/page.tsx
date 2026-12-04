@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { format, formatDistanceToNow } from "date-fns"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { 
     Users, 
     UserPlus, 
@@ -422,8 +423,9 @@ export default function ShowroomPage() {
                                                         size="sm"
                                                     />
                                                     <div>
-                                                        <div className="font-medium">
-                                                            {visit.lead?.customer?.first_name} {visit.lead?.customer?.last_name}
+                                                        <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                                                            <span>{visit.lead?.customer?.first_name} {visit.lead?.customer?.last_name}</span>
+                                                            <LeadLanguageBadge language={visit.lead?.language} />
                                                         </div>
                                                     </div>
                                                 </Link>
@@ -519,8 +521,9 @@ export default function ShowroomPage() {
                                                             lastName={visit.lead?.customer?.last_name ?? ""}
                                                             size="sm"
                                                         />
-                                                        <span className="font-medium">
-                                                            {visit.lead?.customer?.first_name} {visit.lead?.customer?.last_name}
+                                                        <span className="font-medium flex items-center gap-1.5 flex-wrap">
+                                                            <span>{visit.lead?.customer?.first_name} {visit.lead?.customer?.last_name}</span>
+                                                            <LeadLanguageBadge language={visit.lead?.language} />
                                                         </span>
                                                     </Link>
                                                 </TableCell>

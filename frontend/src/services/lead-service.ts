@@ -116,6 +116,8 @@ export interface Lead {
     sold_partner_store?: { id: string; name: string; brand?: string | null } | null;
     campaign_mapping_id?: string | null;
     campaign_mapping?: LeadCampaignMappingBrief | null;
+    /** Lead language inherited from campaign mapping ("es" | "en") */
+    language?: string | null;
     has_ssn_stip?: boolean;
     has_dl_stip?: boolean;
     is_business?: boolean | null;
@@ -236,6 +238,8 @@ export interface LeadListParams {
     pool?: string;
     /** Only leads with no activity except creation (fresh/untouched) */
     fresh_only?: boolean;
+    /** Filter by lead language ("es" | "en") */
+    language?: string;
     /** Filter by salesperson (admin/owner only) */
     assigned_to?: string;
     /** Filter by BDC agent */
@@ -279,6 +283,7 @@ export interface LeadUpdateData {
     interested_in?: string | null;
     interested_brand?: string | null;
     budget_range?: string | null;
+    language?: string | null;
     secondary_customer_id?: string | null;
     // Customer contact fields (updates associated customer). null clears the field.
     first_name?: string;

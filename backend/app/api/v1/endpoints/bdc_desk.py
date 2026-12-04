@@ -38,6 +38,7 @@ class DeskItem(BaseModel):
     customer_name: str
     phone: Optional[str] = None
     email: Optional[str] = None
+    language: Optional[str] = None
     brand: str
     partner_store_id: UUID
     partner_store_name: Optional[str] = None
@@ -91,6 +92,7 @@ async def _load_item(db: AsyncSession, delivery: LeadDelivery) -> DeskItem:
         customer_name=name,
         phone=phone,
         email=email,
+        language=getattr(lead, "language", None) if lead else None,
         brand=delivery.brand,
         partner_store_id=delivery.partner_store_id,
         partner_store_name=store.name if store else None,

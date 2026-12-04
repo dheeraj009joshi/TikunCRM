@@ -275,7 +275,7 @@ class CampaignAdvancedSettingsUpdate(BaseModel):
     change_reason: Optional[str] = Field(None, max_length=1000)
     effective_at: Optional[datetime] = None
     review_date: Optional[date] = None
-    video_url: Optional[str] = Field(None, max_length=1000)
+    video_url: Optional[str] = Field(None, max_length=10000)
 
 
 class CampaignSpendEntryCreate(BaseModel):
@@ -308,7 +308,7 @@ class CampaignChangeLogCreate(BaseModel):
     reason: Optional[str] = Field(None, max_length=2000)
     effective_at: Optional[datetime] = None
     review_date: Optional[date] = None
-    video_url: Optional[str] = Field(None, max_length=1000)
+    video_url: Optional[str] = Field(None, max_length=10000)
     removed_at: Optional[datetime] = None
     removal_reason: Optional[str] = Field(None, max_length=2000)
 
@@ -317,7 +317,7 @@ class CampaignChangeLogUpdate(BaseModel):
     review_date: Optional[date] = None
     actual_outcome: Optional[str] = Field(None, max_length=2000)
     reason: Optional[str] = Field(None, max_length=2000)
-    video_url: Optional[str] = Field(None, max_length=1000)
+    video_url: Optional[str] = Field(None, max_length=10000)
     removed_at: Optional[datetime] = None
     removal_reason: Optional[str] = Field(None, max_length=2000)
 

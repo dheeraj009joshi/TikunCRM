@@ -75,7 +75,7 @@ class CampaignChangeLog(Base):
     )
     review_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     actual_outcome: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    video_url: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    video_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     removed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     removal_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

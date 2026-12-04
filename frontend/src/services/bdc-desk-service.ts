@@ -4,6 +4,7 @@ export interface DeskItem {
     id: string;
     lead_id: string;
     customer_name: string;
+    language?: string | null;
     phone?: string | null;
     email?: string | null;
     brand: string;

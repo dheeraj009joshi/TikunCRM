@@ -503,7 +503,7 @@ async def update_campaign_display_name(
                 SET meta_data = jsonb_set(
                     COALESCE(meta_data, '{}'::jsonb),
                     '{source_display}',
-                    to_jsonb(:dname::text)
+                    to_jsonb(CAST(:dname AS TEXT))
                 )
                 WHERE campaign_mapping_id = :mid
                 """
@@ -514,11 +514,23 @@ async def update_campaign_display_name(
             text(
                 """
                 UPDATE lead_campaigns
-                SET campaign_name = LEFT(:dname::text, 255)
+                SET campaign_name = LEFT(CAST(:dname AS TEXT), 255)
                 WHERE campaign_mapping_id = :mid
                 """
             ),
             {"dname": mapping.display_name, "mid": str(mapping.id)},
+        )
+    if old_language != mapping.language and mapping.language:
+        await db.execute(
+            text(
+                """
+                UPDATE leads
+                SET language = :lang
+                WHERE campaign_mapping_id = :mid
+                   OR id IN (SELECT lead_id FROM lead_campaigns WHERE campaign_mapping_id = :mid)
+                """
+            ),
+            {"lang": mapping.language, "mid": str(mapping.id)},
         )
     await db.commit()
     mapping = await _load_mapping(db, mapping_id)
@@ -646,6 +658,7 @@ async def update_campaign_advanced_settings(
                 reason=reason,
                 effective_at=effective_at,
                 review_date=review_date,
+                video_url=video_url,
             )
             logged_any = True
             mapping.is_active = update_in.is_active
@@ -791,7 +804,7 @@ async def update_campaign_advanced_settings(
                     SET meta_data = jsonb_set(
                         COALESCE(meta_data, '{}'::jsonb),
                         '{source_display}',
-                        to_jsonb(:dname::text)
+                        to_jsonb(CAST(:dname AS TEXT))
                     )
                     WHERE campaign_mapping_id = :mid
                     """
@@ -802,12 +815,24 @@ async def update_campaign_advanced_settings(
                 text(
                     """
                     UPDATE lead_campaigns
-                    SET campaign_name = LEFT(:dname::text, 255)
+                    SET campaign_name = LEFT(CAST(:dname AS TEXT), 255)
                     WHERE campaign_mapping_id = :mid
                     """
                 ),
                 {"dname": mapping.display_name, "mid": str(mapping.id)},
             )
+    if "language" in fields and mapping.language:
+        await db.execute(
+            text(
+                """
+                UPDATE leads
+                SET language = :lang
+                WHERE campaign_mapping_id = :mid
+                   OR id IN (SELECT lead_id FROM lead_campaigns WHERE campaign_mapping_id = :mid)
+                """
+            ),
+            {"lang": mapping.language, "mid": str(mapping.id)},
+        )
 
     await db.commit()
     mapping = await _load_mapping(db, mapping_id)

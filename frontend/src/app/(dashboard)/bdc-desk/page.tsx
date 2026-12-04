@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { BdcDeskService, type DeskItem } from "@/services/bdc-desk-service"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -84,6 +85,7 @@ export default function BdcDeskPage() {
                             <CardHeader className="pb-2">
                                 <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                                     <Link href={`/leads/${item.lead_id}`} className="hover:underline">{item.customer_name}</Link>
+                                    <LeadLanguageBadge language={item.language} />
                                     <Badge variant="outline">{item.brand}</Badge>
                                     <Badge variant="secondary">{item.status.replace(/_/g, " ")}</Badge>
                                 </CardTitle>

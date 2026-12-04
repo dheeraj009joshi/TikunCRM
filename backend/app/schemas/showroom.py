@@ -46,6 +46,7 @@ class PartnerStoreBrief(BaseModel):
 class LeadBrief(BaseModel):
     """Brief lead info for showroom responses (id + customer details)"""
     id: UUID
+    language: Optional[str] = None
     customer: Optional[CustomerBrief] = None
     partner_store: Optional[PartnerStoreBrief] = None
 

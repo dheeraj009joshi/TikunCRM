@@ -30,6 +30,7 @@ class LeadBrief(BaseModel):
     last_name: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
+    language: Optional[str] = None
     status: str
     
     class Config:

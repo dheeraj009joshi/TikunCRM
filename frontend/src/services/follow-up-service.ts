@@ -17,6 +17,7 @@ export interface FollowUp {
     // Enriched fields
     lead?: {
         id: string;
+        language?: string | null;
         customer?: {
             first_name: string;
             last_name?: string;

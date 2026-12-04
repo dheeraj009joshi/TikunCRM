@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import {
     Clock,
     CheckCircle,
@@ -716,6 +717,7 @@ export default function FollowUpsPage() {
                                                             >
                                                                 {leadName}
                                                             </button>
+                                                            <LeadLanguageBadge language={followUp.lead?.language} />
                                                             <Badge variant={statusInfo.variant}>
                                                                 {statusInfo.label}
                                                             </Badge>

@@ -82,6 +82,7 @@ class LeadUpdate(BaseModel):
     interested_in: Optional[str] = None
     interested_brand: Optional[str] = None
     budget_range: Optional[str] = None
+    language: Optional[str] = None
     secondary_customer_id: Optional[UUID] = None
     
     # Customer contact fields (will update associated customer)
@@ -337,6 +338,7 @@ class LeadBrief(BaseModel):
     stage: Optional[LeadStageResponse] = None
     source: str
     source_display: Optional[str] = None
+    language: Optional[str] = None
     is_active: bool = True
     partner_store_id: Optional[UUID] = None
     partner_store: Optional[PartnerStoreBrief] = None

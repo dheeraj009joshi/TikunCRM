@@ -108,6 +108,7 @@ class LeadBrief(BaseModel):
     last_name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+    language: Optional[str] = None
     customer: Optional[CustomerBrief] = None
     partner_store: Optional[PartnerStoreBrief] = None
 

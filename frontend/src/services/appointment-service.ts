@@ -23,6 +23,7 @@ export interface LeadBrief {
         phone?: string
     }
     partner_store?: PartnerStoreBrief | null
+    language?: string | null
 }
 
 export interface DealershipBrief {

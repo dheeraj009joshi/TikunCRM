@@ -383,7 +383,7 @@ export default function CampaignDetailPage() {
                 removed_at: changeRemovedDate ? `${changeRemovedDate}T12:00:00Z` : null,
                 removal_reason: changeRemovalReason.trim() || null,
                 review_date: changeReviewDate || null,
-                video_url: changeVideoUrl.trim() || null,
+                video_url: normalizeVideoUrl(changeVideoUrl),
             })
             toast({ title: "Change logged to campaign journal" })
             setLogModalOpen(false)
@@ -452,16 +452,29 @@ export default function CampaignDetailPage() {
                 change_reason: formChangeReason.trim() || null,
                 effective_at: formEffectiveDate ? `${formEffectiveDate}T12:00:00Z` : null,
                 review_date: formReviewDate || null,
-                video_url: formVideoUrl.trim() || null,
+                video_url: normalizeVideoUrl(formVideoUrl),
             })
             toast({
                 title: "Campaign updated",
                 description: "Changes have been saved and recorded in the campaign journal.",
             })
+            setFormVideoUrl("")
             await loadAll()
             setActiveTab("overview")
-        } catch {
-            toast({ title: "Could not save campaign details", variant: "destructive" })
+        } catch (err: unknown) {
+            const detail =
+                (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+            const message =
+                typeof detail === "string"
+                    ? detail
+                    : Array.isArray(detail) && detail[0]?.msg
+                    ? String(detail[0].msg)
+                    : undefined
+            toast({
+                title: "Could not save campaign details",
+                description: message,
+                variant: "destructive",
+            })
         } finally {
             setSavingSettings(false)
         }
@@ -2198,6 +2211,13 @@ function KpiMetric({ label, value }: { label: string; value: string }) {
     )
 }
 
+function normalizeVideoUrl(raw: string): string | null {
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    if (/^https?:\/\//i.test(trimmed)) return trimmed
+    return `https://${trimmed}`
+}
+
 function isDirectVideoUrl(url: string): boolean {
     const clean = url.split("?")[0].toLowerCase()
     return (
@@ -2266,9 +2286,9 @@ function VideoAttachmentField({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <Input
                     id={id}
-                    type="url"
+                    type="text"
                     disabled={disabled || uploading}
-                    placeholder="Paste video URL (Loom, Drive, YouTube) or upload MP4/MOV…"
+                    placeholder="Paste video URL (Loom, Drive, YouTube, Meta) or upload MP4/MOV…"
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                     className="flex-1"

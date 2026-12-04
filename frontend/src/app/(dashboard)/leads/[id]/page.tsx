@@ -83,6 +83,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import {
     LeadService,
     Lead,
@@ -2426,6 +2427,71 @@ export default function LeadDetailsPage() {
                                 <div className="min-w-0 flex-1">
                                 <h1 className="text-lg font-bold tracking-tight text-foreground flex items-center gap-1.5 flex-wrap leading-tight">
                                     <span className="truncate">{getLeadFullName(lead)}</span>
+                                    {isMentionOnly ? (
+                                        <LeadLanguageBadge language={lead.language} showFullLabel size="sm" />
+                                    ) : (
+                                        <DropdownMenu>
+                                            <DropdownMenuTrigger asChild>
+                                                <button
+                                                    type="button"
+                                                    className="inline-flex items-center focus:outline-none cursor-pointer hover:opacity-85 transition-opacity"
+                                                    title="Click to change lead language"
+                                                >
+                                                    {lead.language ? (
+                                                        <LeadLanguageBadge language={lead.language} showFullLabel size="sm" />
+                                                    ) : (
+                                                        <span className="inline-flex items-center rounded-full border border-dashed border-muted-foreground/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-foreground/50 hover:text-foreground">
+                                                            + Language
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="start" className="w-40">
+                                                <DropdownMenuItem
+                                                    onClick={async () => {
+                                                        try {
+                                                            await LeadService.updateLead(lead.id, { language: "es" })
+                                                            await fetchLead()
+                                                            toast({ title: "Language updated", description: "Lead marked as 🇪🇸 Spanish" })
+                                                        } catch {
+                                                            toast({ title: "Failed to update language", variant: "destructive" })
+                                                        }
+                                                    }}
+                                                >
+                                                    🇪🇸 Spanish (ES)
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem
+                                                    onClick={async () => {
+                                                        try {
+                                                            await LeadService.updateLead(lead.id, { language: "en" })
+                                                            await fetchLead()
+                                                            toast({ title: "Language updated", description: "Lead marked as 🇺🇸 English" })
+                                                        } catch {
+                                                            toast({ title: "Failed to update language", variant: "destructive" })
+                                                        }
+                                                    }}
+                                                >
+                                                    🇺🇸 English (EN)
+                                                </DropdownMenuItem>
+                                                {lead.language && (
+                                                    <DropdownMenuItem
+                                                        className="text-muted-foreground"
+                                                        onClick={async () => {
+                                                            try {
+                                                                await LeadService.updateLead(lead.id, { language: null })
+                                                                await fetchLead()
+                                                                toast({ title: "Language cleared" })
+                                                            } catch {
+                                                                toast({ title: "Failed to clear language", variant: "destructive" })
+                                                            }
+                                                        }}
+                                                    >
+                                                        Clear language
+                                                    </DropdownMenuItem>
+                                                )}
+                                            </DropdownMenuContent>
+                                        </DropdownMenu>
+                                    )}
                                     {lead.is_starred && (
                                         <span
                                             className="inline-flex"

@@ -19,6 +19,7 @@ export interface LeadBrief {
         name: string
         brand?: string | null
     } | null
+    language?: string | null
 }
 
 export interface UserBrief {

@@ -76,6 +76,42 @@ class NotificationService:
             )
             return None
 
+        # Auto-enrich lead-related notifications with the lead's language tag ([🇪🇸 ES] / [🇺🇸 EN])
+        if related_id is not None and related_type in ("lead", "appointment", "follow_up") and "[🇪🇸" not in title and "[🇺🇸" not in title:
+            try:
+                from app.models.lead import Lead
+                lead_lang: Optional[str] = None
+                if related_type == "lead":
+                    lead_lang = (
+                        await self.db.execute(select(Lead.language).where(Lead.id == related_id))
+                    ).scalar_one_or_none()
+                elif related_type == "appointment":
+                    from app.models.appointment import Appointment
+                    lead_lang = (
+                        await self.db.execute(
+                            select(Lead.language)
+                            .join(Appointment, Appointment.lead_id == Lead.id)
+                            .where(Appointment.id == related_id)
+                        )
+                    ).scalar_one_or_none()
+                elif related_type == "follow_up":
+                    from app.models.follow_up import FollowUp
+                    lead_lang = (
+                        await self.db.execute(
+                            select(Lead.language)
+                            .join(FollowUp, FollowUp.lead_id == Lead.id)
+                            .where(FollowUp.id == related_id)
+                        )
+                    ).scalar_one_or_none()
+
+                lang_code = (lead_lang or "").strip().lower()
+                if lang_code == "es":
+                    title = f"{title} [🇪🇸 ES]"
+                elif lang_code == "en":
+                    title = f"{title} [🇺🇸 EN]"
+            except Exception as lang_exc:
+                logger.debug("Could not resolve lead language for notification: %s", lang_exc)
+
         notification = Notification(
             user_id=user_id,
             type=notification_type,

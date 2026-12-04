@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { useSearchParams, useRouter } from "next/navigation"
 import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from "date-fns"
 import { 
@@ -2035,13 +2036,16 @@ export default function AppointmentsPage() {
                                         <div className="flex-1 min-w-0">
                                             <div className="flex items-center gap-2 mb-1">
                                                 {appointment.lead && (appointment.lead_id || appointment.lead.id) ? (
-                                                    <Link 
-                                                        href={`/leads/${appointment.lead_id || appointment.lead.id}`} 
-                                                        className="font-medium hover:underline text-left"
-                                                        onClick={(e) => e.stopPropagation()}
-                                                    >
-                                                        {appointment.lead.customer?.full_name || `${appointment.lead.customer?.first_name || ""} ${appointment.lead.customer?.last_name || ""}`.trim() || "Unknown"}
-                                                    </Link>
+                                                    <>
+                                                        <Link 
+                                                            href={`/leads/${appointment.lead_id || appointment.lead.id}`} 
+                                                            className="font-medium hover:underline text-left"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            {appointment.lead.customer?.full_name || `${appointment.lead.customer?.first_name || ""} ${appointment.lead.customer?.last_name || ""}`.trim() || "Unknown"}
+                                                        </Link>
+                                                        <LeadLanguageBadge language={appointment.lead.language} />
+                                                    </>
                                                 ) : (
                                                     <span className="font-medium">{appointment.title || "Appointment"}</span>
                                                 )}

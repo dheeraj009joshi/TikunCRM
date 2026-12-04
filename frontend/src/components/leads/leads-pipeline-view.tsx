@@ -24,6 +24,7 @@ import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { formatDateInTimezone } from "@/utils/timezone"
 import { cn } from "@/lib/utils"
 import { rememberLeadsListLocation } from "@/lib/leads-list-return"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { TrustScoreBadge } from "@/components/eligibility/trust-score-badge"
 
 const ArrivalWindowContext = React.createContext<{ start: Date; end: Date } | null>(null)
@@ -58,6 +59,7 @@ function PipelineLeadCard({ lead, isDragging }: { lead: Lead; isDragging?: boole
                     <div className="min-w-0 flex-1">
                         <p className="font-medium text-sm truncate flex items-center gap-1.5 flex-wrap">
                             <span className="truncate">{name}</span>
+                            <LeadLanguageBadge language={lead.language} />
                             {arrival === "new" && (
                                 <Badge variant="secondary" className="text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200 border-0">
                                     New

@@ -90,6 +90,7 @@ import { LeadStageService, LeadStage, getStageLabel, getStageColor } from "@/ser
 import { AssignToSalespersonModal, AssignToDealershipModal } from "@/components/leads/assignment-modal"
 import { CreateLeadModal } from "@/components/leads/create-lead-modal"
 import { LeadNotesModal } from "@/components/leads/lead-notes-modal"
+import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { useRole } from "@/hooks/use-role"
 import { useOrgDealershipId } from "@/hooks/use-org-dealership"
 import { useAuthStore } from "@/stores/auth-store"
@@ -343,6 +344,7 @@ export default function LeadsPage() {
     const [teamMembers, setTeamMembers] = React.useState<{ id: string; first_name: string; last_name: string }[]>([])
     const [bdcAgents, setBdcAgents] = React.useState<{ id: string; first_name: string; last_name: string }[]>([])
     const [bdcAgentFilter, setBdcAgentFilter] = React.useState<string>("all")
+    const [languageFilter, setLanguageFilter] = React.useState<string>("all")
     const [isLoading, setIsLoading] = React.useState(true)
     
     // Date filter state
@@ -747,6 +749,7 @@ export default function LeadsPage() {
         }
         if (assignedTo && assignedTo !== "all") params.assigned_to = assignedTo
         if (bdcAgentFilter && bdcAgentFilter !== "all") params.bdc_agent_id = bdcAgentFilter
+        if (languageFilter && languageFilter !== "all") params.language = languageFilter
         if (!isOrgWide && dealershipFilter && dealershipFilter !== "all") params.dealership_id = dealershipFilter
 
         if (dateMode === "single" && specificDate) {
@@ -789,6 +792,7 @@ export default function LeadsPage() {
         status,
         assignedTo,
         bdcAgentFilter,
+        languageFilter,
         dealershipFilter,
         isOrgWide,
         dateMode,
@@ -850,6 +854,7 @@ export default function LeadsPage() {
             if (campaignFilter.length > 0) baseParams.campaign_mapping_ids = campaignFilter.join(",")
             if (assignedTo && assignedTo !== "all") baseParams.assigned_to = assignedTo
             if (bdcAgentFilter && bdcAgentFilter !== "all") baseParams.bdc_agent_id = bdcAgentFilter
+            if (languageFilter && languageFilter !== "all") baseParams.language = languageFilter
             if (!isOrgWide && dealershipFilter && dealershipFilter !== "all") baseParams.dealership_id = dealershipFilter
 
             // Date range filters
@@ -919,7 +924,7 @@ export default function LeadsPage() {
         } finally {
             setIsLoadingPipeline(false)
         }
-    }, [viewMode, search, source, selectedStageIds, stages, assignedTo, bdcAgentFilter, dateMode, specificDate, dateFrom, dateTo, intakeKind, campaignFilter])
+    }, [viewMode, search, source, selectedStageIds, stages, assignedTo, bdcAgentFilter, languageFilter, dateMode, specificDate, dateFrom, dateTo, intakeKind, campaignFilter])
 
     const loadMoreForStage = React.useCallback(
         async (stageId: string) => {
@@ -939,6 +944,7 @@ export default function LeadsPage() {
                 if (campaignFilter.length > 0) params.campaign_mapping_ids = campaignFilter.join(",")
                 if (assignedTo && assignedTo !== "all") params.assigned_to = assignedTo
                 if (bdcAgentFilter && bdcAgentFilter !== "all") params.bdc_agent_id = bdcAgentFilter
+                if (languageFilter && languageFilter !== "all") params.language = languageFilter
                 if (viewMode === "unassigned") params.pool = "unassigned"
                 else if (viewMode === "mine") params.pool = "mine"
                 else if (viewMode === "fresh") params.fresh_only = true
@@ -975,7 +981,7 @@ export default function LeadsPage() {
                 setLoadingMoreStageId(null)
             }
         },
-        [stagePagination, loadingMoreStageId, stages, search, source, viewMode, assignedTo, bdcAgentFilter, campaignFilter, dateMode, specificDate, dateFrom, dateTo, intakeKind]
+        [stagePagination, loadingMoreStageId, stages, search, source, viewMode, assignedTo, bdcAgentFilter, languageFilter, campaignFilter, dateMode, specificDate, dateFrom, dateTo, intakeKind]
     )
 
     React.useEffect(() => {
@@ -1590,6 +1596,36 @@ export default function LeadsPage() {
                             </PopoverContent>
                         </Popover>
 
+                        <div
+                            className="inline-flex h-9 items-center rounded-md border bg-background p-0.5 text-xs"
+                            role="group"
+                            aria-label="Filter leads by language"
+                        >
+                            {(
+                                [
+                                    { value: "all", label: "All Lang" },
+                                    { value: "es", label: "🇪🇸 ES" },
+                                    { value: "en", label: "🇺🇸 EN" },
+                                ] as const
+                            ).map((opt) => (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => {
+                                        setLanguageFilter(opt.value)
+                                        setPage(1)
+                                    }}
+                                    className={`px-2 py-1 rounded-sm font-medium transition-colors ${
+                                        languageFilter === opt.value
+                                            ? "bg-primary text-primary-foreground shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+
                         <AdvancedFiltersMenu
                             align="start"
                             contentClassName="w-[min(92vw,480px)]"
@@ -2010,8 +2046,9 @@ export default function LeadsPage() {
                                                 {(lead.customer?.first_name || "?").charAt(0)}
                                             </div>
                                             <div>
-                                                <p className="font-semibold group-hover:text-primary transition-colors flex items-center gap-2">
+                                                <p className="font-semibold group-hover:text-primary transition-colors flex items-center gap-1.5 flex-wrap">
                                                     {getLeadFullName(lead)}
+                                                    <LeadLanguageBadge language={lead.language} />
                                                     {arrival === "new" && (
                                                         <Badge variant="secondary" className="text-[10px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200 border-0">
                                                             New
