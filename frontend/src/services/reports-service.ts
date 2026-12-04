@@ -388,6 +388,67 @@ export interface CampaignChangeMatrixRow {
     cpl?: number | null;
 }
 
+export interface CampaignPublicationChangeItem {
+    change_log_id: string;
+    category: string;
+    summary: string;
+    previous_value?: string | null;
+    new_value?: string | null;
+    reason?: string | null;
+    video_url?: string | null;
+    effective_at: string;
+    created_by_name?: string | null;
+}
+
+export interface CampaignPublicationMatrixRow {
+    publication_id: string;
+    publication_number: number;
+    title?: string | null;
+    notes?: string | null;
+    published_at: string;
+    effective_end_at?: string | null;
+    changes: CampaignPublicationChangeItem[];
+    leads: number;
+    share_pct: number;
+    daily_budget?: number | null;
+    spend: number;
+    spend_estimated: boolean;
+    cpl?: number | null;
+    worked: number;
+    worked_pct: number;
+    interested: number;
+    interested_pct: number;
+    stips: number;
+    stips_pct: number;
+    partner_sent: number;
+    partner_sent_pct: number;
+    appt_set: number;
+    appt_set_pct: number;
+    showed_up: number;
+    show_rate_pct: number;
+    no_show: number;
+    no_show_pct: number;
+    converted: number;
+    converted_pct: number;
+    lost: number;
+    lost_pct: number;
+    is_baseline: boolean;
+    vs_publication_number?: number | null;
+    leads_delta?: number | null;
+    daily_budget_delta?: number | null;
+    spend_delta?: number | null;
+    cpl_delta?: number | null;
+    worked_pct_delta?: number | null;
+    interested_pct_delta?: number | null;
+    stips_pct_delta?: number | null;
+    partner_sent_pct_delta?: number | null;
+    appt_set_pct_delta?: number | null;
+    show_rate_pct_delta?: number | null;
+    no_show_pct_delta?: number | null;
+    converted_pct_delta?: number | null;
+    lost_pct_delta?: number | null;
+}
+
 export interface CampaignMatrixRow {
     campaign_mapping_id?: string | null;
     campaign_name: string;
@@ -425,6 +486,7 @@ export interface CampaignMatrixRow {
     lost_pct: number;
     stores_sold?: CampaignStoreSoldRow[];
     customers?: CampaignCustomerRow[];
+    publications?: CampaignPublicationMatrixRow[];
     change_history?: CampaignChangeMatrixRow[];
     change_leads_map?: Record<string, CampaignChangeLeadSummary>;
 }

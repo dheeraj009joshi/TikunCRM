@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from app.models.dealership import Dealership
     from app.models.user import User
     from app.models.campaign_mapping_version import CampaignMappingVersion
-    from app.models.campaign_extensions import CampaignSpendEntry, CampaignChangeLog, CampaignNote
+    from app.models.campaign_extensions import CampaignPublication, CampaignSpendEntry, CampaignChangeLog, CampaignNote
     from app.models.whatsapp_template import WhatsAppTemplate
 
 
@@ -246,6 +246,13 @@ class CampaignMapping(Base):
         lazy="noload",
         cascade="all, delete-orphan",
         order_by="CampaignSpendEntry.spend_date.desc()",
+    )
+    publications: Mapped[List["CampaignPublication"]] = relationship(
+        "CampaignPublication",
+        back_populates="campaign_mapping",
+        lazy="noload",
+        cascade="all, delete-orphan",
+        order_by="CampaignPublication.published_at.desc(), CampaignPublication.publication_number.desc()",
     )
     change_logs: Mapped[List["CampaignChangeLog"]] = relationship(
         "CampaignChangeLog",

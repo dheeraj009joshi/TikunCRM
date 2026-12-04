@@ -30,6 +30,7 @@ from app.db.database import get_db
 from app.models.campaign_extensions import (
     CampaignChangeLog,
     CampaignNote,
+    CampaignPublication,
     CampaignSpendEntry,
 )
 from app.models.campaign_mapping import CampaignMapping
@@ -53,6 +54,11 @@ from app.schemas.campaign_mapping import (
     CampaignNoteCreate,
     CampaignNoteResponse,
     CampaignNoteUpdate,
+    CampaignPublicationChangeItemCreate,
+    CampaignPublicationCreate,
+    CampaignPublicationMetrics,
+    CampaignPublicationResponse,
+    CampaignPublicationUpdate,
     CampaignSpendEntryCreate,
     CampaignSpendEntryResponse,
     CampaignStatusUpdate,
@@ -62,6 +68,7 @@ from app.schemas.campaign_mapping import (
 )
 from app.services.campaign_analytics_service import (
     get_campaign_detail_analytics,
+    get_campaign_publications_with_metrics,
     get_campaigns_metrics_map,
 )
 from app.services.campaign_version_service import ensure_current_version
@@ -1160,6 +1167,7 @@ async def list_campaign_change_logs(
         CampaignChangeLogResponse(
             id=r.id,
             campaign_mapping_id=r.campaign_mapping_id,
+            publication_id=r.publication_id,
             category=r.category,
             scope=getattr(r, "scope", None) or "external",
             summary=r.summary,
@@ -1303,6 +1311,7 @@ async def create_campaign_change_log(
     await _assert_can_view_mapping(db, current_user, mapping)
     row = CampaignChangeLog(
         campaign_mapping_id=mapping.id,
+        publication_id=log_in.publication_id,
         category=log_in.category,
         scope=log_in.scope,
         summary=log_in.summary.strip(),
@@ -1325,6 +1334,7 @@ async def create_campaign_change_log(
     return CampaignChangeLogResponse(
         id=row.id,
         campaign_mapping_id=row.campaign_mapping_id,
+        publication_id=row.publication_id,
         category=row.category,
         scope=getattr(row, "scope", None) or "external",
         summary=row.summary,
@@ -1366,8 +1376,18 @@ async def update_campaign_change_log(
     ).scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Change log entry not found")
+    if "publication_id" in log_in.model_fields_set:
+        row.publication_id = log_in.publication_id
+    if "category" in log_in.model_fields_set and log_in.category:
+        row.category = log_in.category
     if "scope" in log_in.model_fields_set and log_in.scope in ("external", "internal"):
         row.scope = log_in.scope
+    if "summary" in log_in.model_fields_set and log_in.summary:
+        row.summary = log_in.summary.strip()
+    if "previous_value" in log_in.model_fields_set:
+        row.previous_value = (log_in.previous_value or "").strip() or None
+    if "new_value" in log_in.model_fields_set:
+        row.new_value = (log_in.new_value or "").strip() or None
     if "review_date" in log_in.model_fields_set:
         row.review_date = log_in.review_date
     if "actual_outcome" in log_in.model_fields_set:
@@ -1387,6 +1407,7 @@ async def update_campaign_change_log(
     return CampaignChangeLogResponse(
         id=row.id,
         campaign_mapping_id=row.campaign_mapping_id,
+        publication_id=row.publication_id,
         category=row.category,
         scope=getattr(row, "scope", None) or "external",
         summary=row.summary,
@@ -1403,6 +1424,305 @@ async def update_campaign_change_log(
         created_by_name=_user_display_name(row.creator),
         created_at=row.created_at,
     )
+
+
+@router.delete("/{mapping_id}/change-logs/{log_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_campaign_change_log(
+    mapping_id: UUID,
+    log_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_editor()),
+) -> None:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    row = (
+        await db.execute(
+            select(CampaignChangeLog).where(
+                CampaignChangeLog.id == log_id,
+                CampaignChangeLog.campaign_mapping_id == mapping_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Change log entry not found")
+    await db.delete(row)
+    await db.commit()
+
+
+# --- Publications (grouped pushes to Meta with nested changes & metrics) ---
+
+def _serialize_change_log(r: CampaignChangeLog, fallback_creator: Optional[User] = None) -> CampaignChangeLogResponse:
+    return CampaignChangeLogResponse(
+        id=r.id,
+        campaign_mapping_id=r.campaign_mapping_id,
+        publication_id=r.publication_id,
+        category=r.category,
+        scope=getattr(r, "scope", None) or "external",
+        summary=r.summary,
+        previous_value=r.previous_value,
+        new_value=r.new_value,
+        reason=r.reason,
+        effective_at=r.effective_at,
+        review_date=r.review_date,
+        actual_outcome=r.actual_outcome,
+        video_url=r.video_url,
+        removed_at=r.removed_at,
+        removal_reason=r.removal_reason,
+        is_manual=r.is_manual,
+        created_by_name=_user_display_name(r.creator or fallback_creator),
+        created_at=r.created_at,
+    )
+
+
+@router.get("/{mapping_id}/publications", response_model=List[CampaignPublicationResponse])
+async def list_campaign_publications(
+    mapping_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_viewer()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    items = await get_campaign_publications_with_metrics(db, mapping)
+    return [
+        CampaignPublicationResponse(
+            id=item["publication"].id,
+            campaign_mapping_id=item["publication"].campaign_mapping_id,
+            publication_number=item["publication"].publication_number,
+            title=item["publication"].title,
+            notes=item["publication"].notes,
+            published_at=item["publication"].published_at,
+            ended_at=item["publication"].ended_at,
+            effective_end_at=item["effective_end_at"],
+            created_by_name=_user_display_name(item["publication"].creator),
+            created_at=item["publication"].created_at,
+            changes=[_serialize_change_log(c) for c in (item["publication"].changes or [])],
+            metrics=CampaignPublicationMetrics(**item["metrics"]),
+        )
+        for item in items
+    ]
+
+
+@router.post("/{mapping_id}/publications", response_model=CampaignPublicationResponse, status_code=status.HTTP_201_CREATED)
+async def create_campaign_publication(
+    mapping_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    pub_in: CampaignPublicationCreate,
+    current_user: User = Depends(get_campaign_editor()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+
+    max_num = (
+        await db.execute(
+            select(func.coalesce(func.max(CampaignPublication.publication_number), 0)).where(
+                CampaignPublication.campaign_mapping_id == mapping.id
+            )
+        )
+    ).scalar_one()
+    next_num = int(max_num or 0) + 1
+    pub_dt = pub_in.published_at or utc_now()
+
+    pub = CampaignPublication(
+        campaign_mapping_id=mapping.id,
+        publication_number=next_num,
+        title=(pub_in.title or "").strip() or None,
+        notes=(pub_in.notes or "").strip() or None,
+        published_at=pub_dt,
+        ended_at=pub_in.ended_at,
+        created_by=current_user.id,
+    )
+    db.add(pub)
+    await db.flush()
+
+    created_changes: List[CampaignChangeLog] = []
+    for ch in pub_in.changes:
+        cl = CampaignChangeLog(
+            campaign_mapping_id=mapping.id,
+            publication_id=pub.id,
+            category=ch.category,
+            scope="external",
+            summary=ch.summary.strip(),
+            previous_value=(ch.previous_value or "").strip() or None,
+            new_value=(ch.new_value or "").strip() or None,
+            reason=(ch.reason or "").strip() or None,
+            effective_at=pub_dt,
+            review_date=ch.review_date,
+            video_url=(ch.video_url or "").strip() or None,
+            is_manual=True,
+            created_by=current_user.id,
+        )
+        db.add(cl)
+        created_changes.append(cl)
+
+    await db.commit()
+    await db.refresh(pub)
+    for cl in created_changes:
+        await db.refresh(cl)
+        if cl.video_url:
+            _schedule_video_url_mirror([cl.id], mapping.id, cl.video_url)
+
+    # Return hydrated publication with computed metrics
+    all_pubs = await get_campaign_publications_with_metrics(db, mapping)
+    for item in all_pubs:
+        if item["publication"].id == pub.id:
+            return CampaignPublicationResponse(
+                id=item["publication"].id,
+                campaign_mapping_id=item["publication"].campaign_mapping_id,
+                publication_number=item["publication"].publication_number,
+                title=item["publication"].title,
+                notes=item["publication"].notes,
+                published_at=item["publication"].published_at,
+                ended_at=item["publication"].ended_at,
+                effective_end_at=item["effective_end_at"],
+                created_by_name=_user_display_name(item["publication"].creator or current_user),
+                created_at=item["publication"].created_at,
+                changes=[_serialize_change_log(c, current_user) for c in (item["publication"].changes or [])],
+                metrics=CampaignPublicationMetrics(**item["metrics"]),
+            )
+
+    return CampaignPublicationResponse(
+        id=pub.id,
+        campaign_mapping_id=pub.campaign_mapping_id,
+        publication_number=pub.publication_number,
+        title=pub.title,
+        notes=pub.notes,
+        published_at=pub.published_at,
+        ended_at=pub.ended_at,
+        effective_end_at=pub.ended_at,
+        created_by_name=_user_display_name(current_user),
+        created_at=pub.created_at,
+        changes=[_serialize_change_log(c, current_user) for c in created_changes],
+        metrics=None,
+    )
+
+
+@router.patch("/{mapping_id}/publications/{publication_id}", response_model=CampaignPublicationResponse)
+async def update_campaign_publication(
+    mapping_id: UUID,
+    publication_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    pub_in: CampaignPublicationUpdate,
+    current_user: User = Depends(get_campaign_editor()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    pub = (
+        await db.execute(
+            select(CampaignPublication)
+            .where(
+                CampaignPublication.id == publication_id,
+                CampaignPublication.campaign_mapping_id == mapping.id,
+            )
+            .options(selectinload(CampaignPublication.changes))
+        )
+    ).scalar_one_or_none()
+    if not pub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Publication not found")
+
+    if "title" in pub_in.model_fields_set:
+        pub.title = (pub_in.title or "").strip() or None
+    if "notes" in pub_in.model_fields_set:
+        pub.notes = (pub_in.notes or "").strip() or None
+    if "published_at" in pub_in.model_fields_set and pub_in.published_at is not None:
+        pub.published_at = pub_in.published_at
+        for ch in pub.changes or []:
+            ch.effective_at = pub_in.published_at
+    if "ended_at" in pub_in.model_fields_set:
+        pub.ended_at = pub_in.ended_at
+
+    await db.commit()
+    all_pubs = await get_campaign_publications_with_metrics(db, mapping)
+    for item in all_pubs:
+        if item["publication"].id == pub.id:
+            return CampaignPublicationResponse(
+                id=item["publication"].id,
+                campaign_mapping_id=item["publication"].campaign_mapping_id,
+                publication_number=item["publication"].publication_number,
+                title=item["publication"].title,
+                notes=item["publication"].notes,
+                published_at=item["publication"].published_at,
+                ended_at=item["publication"].ended_at,
+                effective_end_at=item["effective_end_at"],
+                created_by_name=_user_display_name(item["publication"].creator),
+                created_at=item["publication"].created_at,
+                changes=[_serialize_change_log(c) for c in (item["publication"].changes or [])],
+                metrics=CampaignPublicationMetrics(**item["metrics"]),
+            )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Publication not found")
+
+
+@router.delete("/{mapping_id}/publications/{publication_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_campaign_publication(
+    mapping_id: UUID,
+    publication_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_campaign_editor()),
+) -> None:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    pub = (
+        await db.execute(
+            select(CampaignPublication).where(
+                CampaignPublication.id == publication_id,
+                CampaignPublication.campaign_mapping_id == mapping.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not pub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Publication not found")
+    await db.delete(pub)
+    await db.commit()
+
+
+@router.post(
+    "/{mapping_id}/publications/{publication_id}/changes",
+    response_model=CampaignChangeLogResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_change_to_publication(
+    mapping_id: UUID,
+    publication_id: UUID,
+    *,
+    db: AsyncSession = Depends(get_db),
+    change_in: CampaignPublicationChangeItemCreate,
+    current_user: User = Depends(get_campaign_editor()),
+) -> Any:
+    mapping = await _load_mapping(db, mapping_id)
+    await _assert_can_view_mapping(db, current_user, mapping)
+    pub = (
+        await db.execute(
+            select(CampaignPublication).where(
+                CampaignPublication.id == publication_id,
+                CampaignPublication.campaign_mapping_id == mapping.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not pub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Publication not found")
+
+    cl = CampaignChangeLog(
+        campaign_mapping_id=mapping.id,
+        publication_id=pub.id,
+        category=change_in.category,
+        scope="external",
+        summary=change_in.summary.strip(),
+        previous_value=(change_in.previous_value or "").strip() or None,
+        new_value=(change_in.new_value or "").strip() or None,
+        reason=(change_in.reason or "").strip() or None,
+        effective_at=pub.published_at,
+        review_date=change_in.review_date,
+        video_url=(change_in.video_url or "").strip() or None,
+        is_manual=True,
+        created_by=current_user.id,
+    )
+    db.add(cl)
+    await db.commit()
+    await db.refresh(cl)
+    if cl.video_url:
+        _schedule_video_url_mirror([cl.id], mapping.id, cl.video_url)
+    return _serialize_change_log(cl, current_user)
 
 
 # --- Notes (View: all allowed viewers, Write: Super Admin only) ---

@@ -296,6 +296,8 @@ export interface CampaignMappingVersion {
 export type BudgetType = "daily" | "lifetime";
 export type ChangeCategory =
     | "budget"
+    | "offer"
+    | "creative"
     | "status"
     | "display_name"
     | "language"
@@ -430,6 +432,7 @@ export interface CampaignSpendEntryCreate {
 export interface CampaignChangeLogItem {
     id: string;
     campaign_mapping_id: string;
+    publication_id?: string | null;
     category: ChangeCategory | string;
     scope?: "external" | "internal";
     summary: string;
@@ -448,6 +451,7 @@ export interface CampaignChangeLogItem {
 }
 
 export interface CampaignChangeLogCreate {
+    publication_id?: string | null;
     category: ChangeCategory;
     scope?: "external" | "internal";
     summary: string;
@@ -697,11 +701,146 @@ export async function uploadCampaignChangeVideo(
     return response.data;
 }
 
+export interface CampaignPublicationChangeItemCreate {
+    category: ChangeCategory;
+    summary: string;
+    previous_value?: string | null;
+    new_value?: string | null;
+    reason?: string | null;
+    video_url?: string | null;
+    review_date?: string | null;
+}
+
+export interface CampaignPublicationCreate {
+    title?: string | null;
+    notes?: string | null;
+    published_at?: string | null;
+    ended_at?: string | null;
+    changes: CampaignPublicationChangeItemCreate[];
+}
+
+export interface CampaignPublicationMetrics {
+    leads: number;
+    share_pct: number;
+    daily_budget?: number | null;
+    spend: number;
+    spend_estimated: boolean;
+    cpl?: number | null;
+    worked: number;
+    worked_pct: number;
+    interested: number;
+    interested_pct: number;
+    stips: number;
+    stips_pct: number;
+    partner_sent: number;
+    partner_sent_pct: number;
+    appt_set: number;
+    appt_set_pct: number;
+    showed_up: number;
+    show_rate_pct: number;
+    no_show: number;
+    no_show_pct: number;
+    converted: number;
+    converted_pct: number;
+    lost: number;
+    lost_pct: number;
+    is_baseline: boolean;
+    vs_publication_number?: number | null;
+    leads_delta?: number | null;
+    daily_budget_delta?: number | null;
+    spend_delta?: number | null;
+    cpl_delta?: number | null;
+    worked_pct_delta?: number | null;
+    interested_pct_delta?: number | null;
+    stips_pct_delta?: number | null;
+    partner_sent_pct_delta?: number | null;
+    appt_set_pct_delta?: number | null;
+    show_rate_pct_delta?: number | null;
+    no_show_pct_delta?: number | null;
+    converted_pct_delta?: number | null;
+    lost_pct_delta?: number | null;
+}
+
+export interface CampaignPublicationItem {
+    id: string;
+    campaign_mapping_id: string;
+    publication_number: number;
+    title?: string | null;
+    notes?: string | null;
+    published_at: string;
+    ended_at?: string | null;
+    effective_end_at?: string | null;
+    created_by_name?: string | null;
+    created_at: string;
+    changes: CampaignChangeLogItem[];
+    metrics?: CampaignPublicationMetrics | null;
+}
+
+export async function listCampaignPublications(mappingId: string): Promise<CampaignPublicationItem[]> {
+    const response = await apiClient.get<CampaignPublicationItem[]>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/publications`
+    );
+    return response.data || [];
+}
+
+export async function createCampaignPublication(
+    mappingId: string,
+    data: CampaignPublicationCreate
+): Promise<CampaignPublicationItem> {
+    const response = await apiClient.post<CampaignPublicationItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/publications`,
+        data
+    );
+    return response.data;
+}
+
+export async function updateCampaignPublication(
+    mappingId: string,
+    publicationId: string,
+    data: {
+        title?: string | null;
+        notes?: string | null;
+        published_at?: string | null;
+        ended_at?: string | null;
+    }
+): Promise<CampaignPublicationItem> {
+    const response = await apiClient.patch<CampaignPublicationItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/publications/${publicationId}`,
+        data
+    );
+    return response.data;
+}
+
+export async function deleteCampaignPublication(mappingId: string, publicationId: string): Promise<void> {
+    await apiClient.delete(`${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/publications/${publicationId}`);
+}
+
+export async function addChangeToPublication(
+    mappingId: string,
+    publicationId: string,
+    data: CampaignPublicationChangeItemCreate
+): Promise<CampaignChangeLogItem> {
+    const response = await apiClient.post<CampaignChangeLogItem>(
+        `${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/publications/${publicationId}/changes`,
+        data
+    );
+    return response.data;
+}
+
+export async function deleteCampaignChangeLog(mappingId: string, logId: string): Promise<void> {
+    await apiClient.delete(`${CAMPAIGN_MAPPINGS_PREFIX}/${mappingId}/change-logs/${logId}`);
+}
+
 export async function updateCampaignChangeLog(
     mappingId: string,
     logId: string,
     data: {
+        publication_id?: string | null;
+        category?: ChangeCategory;
         scope?: "external" | "internal";
+        summary?: string;
+        previous_value?: string | null;
+        new_value?: string | null;
         review_date?: string | null;
         actual_outcome?: string | null;
         reason?: string | null;

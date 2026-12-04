@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.call_log import CallDirection, CallLog, CallStatus
-from app.models.campaign_extensions import CampaignChangeLog, CampaignSpendEntry
+from app.models.campaign_extensions import CampaignChangeLog, CampaignPublication, CampaignSpendEntry
 from app.models.campaign_mapping import CampaignMapping
 from app.models.campaign_mapping_version import CampaignMappingVersion
 from app.models.customer import Customer
@@ -43,9 +43,12 @@ from app.models.partner_store import PartnerStore
 from app.models.user import User, UserRole
 from app.models.user_dealership_access import UserDealershipAccess
 from app.services.campaign_analytics_service import (
+    _ensure_utc,
     _is_daily_budget_rate_change,
     _parse_money_value,
+    apply_publication_deltas,
     compute_campaign_window_spend,
+    compute_publication_windows,
     resolve_campaign_active_bounds,
 )
 
@@ -294,6 +297,67 @@ class CampaignChangeMatrixRow(BaseModel):
     cpl: Optional[float] = None
 
 
+class CampaignPublicationChangeItem(BaseModel):
+    change_log_id: str
+    category: str
+    summary: str
+    previous_value: Optional[str] = None
+    new_value: Optional[str] = None
+    reason: Optional[str] = None
+    video_url: Optional[str] = None
+    effective_at: datetime
+    created_by_name: Optional[str] = None
+
+
+class CampaignPublicationMatrixRow(BaseModel):
+    publication_id: str
+    publication_number: int
+    title: Optional[str] = None
+    notes: Optional[str] = None
+    published_at: datetime
+    effective_end_at: Optional[datetime] = None
+    changes: List[CampaignPublicationChangeItem] = []
+    leads: int = 0
+    share_pct: float = 0.0
+    daily_budget: Optional[float] = None
+    spend: float = 0.0
+    spend_estimated: bool = False
+    cpl: Optional[float] = None
+    worked: int = 0
+    worked_pct: float = 0.0
+    interested: int = 0
+    interested_pct: float = 0.0
+    stips: int = 0
+    stips_pct: float = 0.0
+    partner_sent: int = 0
+    partner_sent_pct: float = 0.0
+    appt_set: int = 0
+    appt_set_pct: float = 0.0
+    showed_up: int = 0
+    show_rate_pct: float = 0.0
+    no_show: int = 0
+    no_show_pct: float = 0.0
+    converted: int = 0
+    converted_pct: float = 0.0
+    lost: int = 0
+    lost_pct: float = 0.0
+    is_baseline: bool = False
+    vs_publication_number: Optional[int] = None
+    leads_delta: Optional[int] = None
+    daily_budget_delta: Optional[float] = None
+    spend_delta: Optional[float] = None
+    cpl_delta: Optional[float] = None
+    worked_pct_delta: Optional[float] = None
+    interested_pct_delta: Optional[float] = None
+    stips_pct_delta: Optional[float] = None
+    partner_sent_pct_delta: Optional[float] = None
+    appt_set_pct_delta: Optional[float] = None
+    show_rate_pct_delta: Optional[float] = None
+    no_show_pct_delta: Optional[float] = None
+    converted_pct_delta: Optional[float] = None
+    lost_pct_delta: Optional[float] = None
+
+
 class CampaignOptionBrief(BaseModel):
     name: str
     is_active: bool = True
@@ -336,6 +400,7 @@ class CampaignMatrixRow(BaseModel):
     lost_pct: float
     stores_sold: List[CampaignStoreSoldRow] = []
     customers: List[CampaignCustomerRow] = []
+    publications: List[CampaignPublicationMatrixRow] = []
     change_history: List[CampaignChangeMatrixRow] = []
     change_leads_map: Dict[str, CampaignChangeLeadSummary] = {}
 
@@ -1368,6 +1433,7 @@ async def build_lead_cohort_analysis(
         for c_name in campaign_buckets.keys()
         if c_name in mapping_id_by_campaign_name
     }
+    publications_by_mapping: Dict[UUID, List[CampaignPublicationMatrixRow]] = defaultdict(list)
     change_history_by_mapping: Dict[UUID, List[CampaignChangeMatrixRow]] = defaultdict(list)
     change_leads_map_by_mapping: Dict[UUID, Dict[str, CampaignChangeLeadSummary]] = defaultdict(dict)
     manual_spend_by_mapping: Dict[UUID, Dict[date, float]] = defaultdict(dict)
@@ -1388,18 +1454,33 @@ async def build_lead_cohort_analysis(
         for mid, sp_d, amt in sp_rows:
             manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
 
+        pub_res = await db.execute(
+            select(CampaignPublication)
+            .where(CampaignPublication.campaign_mapping_id.in_(matrix_mapping_ids))
+            .order_by(CampaignPublication.published_at.asc(), CampaignPublication.publication_number.asc())
+        )
+        all_publications = list(pub_res.scalars().all())
+        pubs_asc_by_mapping: Dict[UUID, List[CampaignPublication]] = defaultdict(list)
+        for p in all_publications:
+            pubs_asc_by_mapping[p.campaign_mapping_id].append(p)
+
         cl_res = await db.execute(
             select(CampaignChangeLog)
             .where(CampaignChangeLog.campaign_mapping_id.in_(matrix_mapping_ids))
             .order_by(CampaignChangeLog.effective_at.desc(), CampaignChangeLog.created_at.desc())
         )
         all_change_logs = list(cl_res.scalars().all())
+        changes_by_pub_id: Dict[UUID, List[CampaignChangeLog]] = defaultdict(list)
         for cl in all_change_logs:
             if str(getattr(cl, "category", "") or "").lower() == "budget":
                 budget_logs_by_mapping[cl.campaign_mapping_id].append(cl)
-        if all_change_logs:
+            if cl.publication_id:
+                changes_by_pub_id[cl.publication_id].append(cl)
+        if all_change_logs or all_publications:
             # Resolve creator names
-            creator_ids = {cl.created_by for cl in all_change_logs if cl.created_by}
+            creator_ids = {cl.created_by for cl in all_change_logs if cl.created_by} | {
+                p.created_by for p in all_publications if p.created_by
+            }
             creator_names: Dict[UUID, str] = {}
             if creator_ids:
                 u_rows = (
@@ -1412,8 +1493,10 @@ async def build_lead_cohort_analysis(
                 for uid, fn, ln, em in u_rows:
                     creator_names[uid] = f"{fn or ''} {ln or ''}".strip() or em or "Unknown"
 
-            # Gather all leads associated with these active mappings across their full change windows
-            mids_with_logs = {cl.campaign_mapping_id for cl in all_change_logs}
+            # Gather all leads associated with these active mappings across their full change/publication windows
+            mids_with_logs = {cl.campaign_mapping_id for cl in all_change_logs} | {
+                p.campaign_mapping_id for p in all_publications
+            }
             lc_all_rows = (
                 await db.execute(
                     select(LeadCampaign.campaign_mapping_id, LeadCampaign.lead_id, LeadCampaign.added_at).where(
@@ -1673,6 +1756,165 @@ async def build_lead_cohort_analysis(
                     )
                 )
 
+            # Compute per-publication non-overlapping metrics + deltas vs previous publication
+            pub_ref_today = now_utc.date()
+            for p_mid, pubs_asc in pubs_asc_by_mapping.items():
+                if not pubs_asc:
+                    continue
+                pub_windows = compute_publication_windows(pubs_asc, now=now_utc)
+                ev_map = events_by_mapping.get(p_mid, {})
+                total_camp_leads_for_share = len(ev_map)
+                p_meta = mapping_budget_meta.get(p_mid, {})
+                p_first_ev = min(ev_map.values()) if ev_map else None
+                p_last_ev = max(ev_map.values()) if ev_map else None
+                p_camp_start, p_camp_end = resolve_campaign_active_bounds(
+                    started_at=p_meta.get("started_at"),
+                    ended_at=p_meta.get("ended_at"),
+                    is_active=bool(p_meta.get("is_active", True)),
+                    first_lead_at=p_first_ev,
+                    last_lead_at=p_last_ev,
+                    today=pub_ref_today,
+                )
+
+                pub_metrics_asc: List[Dict[str, Any]] = []
+                pub_numbers_asc: List[int] = []
+                for idx, pub in enumerate(pubs_asc):
+                    w_start, w_end, eff_end, sp_start, sp_end = pub_windows[idx]
+                    is_ongoing = eff_end is None
+                    p_leads = p_worked = p_int = p_stips = p_sent = p_appt = p_show = p_ns = p_conv = p_lost = 0
+
+                    for lid, ev_dt in ev_map.items():
+                        ev_cmp = _ensure_utc(ev_dt)
+                        if is_ongoing:
+                            if ev_cmp < w_start or ev_cmp > w_end:
+                                continue
+                        else:
+                            if ev_cmp < w_start or ev_cmp >= w_end:
+                                continue
+                        ld = ch_leads_by_id.get(lid)
+                        if ld is None:
+                            continue
+                        p_leads += 1
+                        is_w = (lid in ch_worked_ids) or (ld.last_contacted_at is not None)
+                        st_obj = stages_by_id.get(ld.stage_id) if ld.stage_id else None
+                        st_name = st_obj.name.lower() if st_obj else ""
+                        is_c = (ld.outcome == "converted") or (st_name == "converted")
+                        is_l = ((ld.outcome == "lost") or (st_name in LOST_STAGE_NAMES)) and not is_c
+                        is_i = is_c or (st_name in INTERESTED_STAGE_NAMES)
+                        has_st = (
+                            lid in ch_stip_lead_ids
+                            or (ld.customer_id and ld.customer_id in ch_stip_cust_ids)
+                            or (ld.secondary_customer_id and ld.secondary_customer_id in ch_stip_cust_ids)
+                        )
+                        ap_list = ch_appts_by_lead.get(lid, [])
+                        has_a = any(a.status in APPT_SET_STATUSES for a in ap_list)
+                        has_s = any(a.status in APPT_SHOWED_STATUSES for a in ap_list)
+                        has_n = any(a.status == AppointmentStatus.NO_SHOW for a in ap_list) and not has_s
+                        eff_ps = ld.sold_partner_store_id if (is_c and ld.sold_partner_store_id) else ld.partner_store_id
+                        if not eff_ps:
+                            for a in ap_list:
+                                if a.partner_store_id:
+                                    eff_ps = a.partner_store_id
+                                    break
+                        is_snt = eff_ps is not None
+                        if is_w or is_i or is_c:
+                            p_worked += 1
+                        if is_i:
+                            p_int += 1
+                        if has_st:
+                            p_stips += 1
+                        if is_snt:
+                            p_sent += 1
+                        if has_a:
+                            p_appt += 1
+                        if has_s:
+                            p_show += 1
+                        if has_n:
+                            p_ns += 1
+                        if is_c:
+                            p_conv += 1
+                        if is_l:
+                            p_lost += 1
+
+                    sp_info = compute_campaign_window_spend(
+                        window_start=sp_start,
+                        window_end=sp_end,
+                        campaign_start=p_camp_start or sp_start,
+                        campaign_end=p_camp_end or sp_end,
+                        budget_type=p_meta.get("budget_type"),
+                        budget_amount=p_meta.get("budget_amount"),
+                        manual_spend_by_date=manual_spend_by_mapping.get(p_mid, {}),
+                        budget_change_logs=budget_logs_by_mapping.get(p_mid, []),
+                        today=pub_ref_today,
+                    )
+                    pub_spend = sp_info["total_spend"]
+                    pub_cpl = round(pub_spend / p_leads, 2) if (pub_spend > 0 and p_leads > 0) else None
+                    pub_metrics_asc.append(
+                        {
+                            "leads": p_leads,
+                            "share_pct": _pct(p_leads, total_camp_leads_for_share),
+                            "daily_budget": sp_info["daily_budget"],
+                            "spend": pub_spend,
+                            "spend_estimated": sp_info["spend_estimated"],
+                            "cpl": pub_cpl,
+                            "worked": p_worked,
+                            "worked_pct": _pct(p_worked, p_leads),
+                            "interested": p_int,
+                            "interested_pct": _pct(p_int, p_leads),
+                            "stips": p_stips,
+                            "stips_pct": _pct(p_stips, p_leads),
+                            "partner_sent": p_sent,
+                            "partner_sent_pct": _pct(p_sent, p_leads),
+                            "appt_set": p_appt,
+                            "appt_set_pct": _pct(p_appt, p_leads),
+                            "showed_up": p_show,
+                            "show_rate_pct": _pct(p_show, p_appt),
+                            "no_show": p_ns,
+                            "no_show_pct": _pct(p_ns, p_appt),
+                            "converted": p_conv,
+                            "converted_pct": _pct(p_conv, p_leads),
+                            "lost": p_lost,
+                            "lost_pct": _pct(p_lost, p_leads),
+                        }
+                    )
+                    pub_numbers_asc.append(pub.publication_number)
+
+                apply_publication_deltas(pub_metrics_asc, pub_numbers_asc)
+
+                # Store newest first (Publication N, ..., Publication 1)
+                for idx in range(len(pubs_asc) - 1, -1, -1):
+                    pub = pubs_asc[idx]
+                    _, _, eff_end, _, _ = pub_windows[idx]
+                    pub_changes_sorted = sorted(
+                        changes_by_pub_id.get(pub.id, []),
+                        key=lambda c: c.created_at,
+                    )
+                    publications_by_mapping[p_mid].append(
+                        CampaignPublicationMatrixRow(
+                            publication_id=str(pub.id),
+                            publication_number=pub.publication_number,
+                            title=pub.title,
+                            notes=pub.notes,
+                            published_at=pub.published_at,
+                            effective_end_at=eff_end,
+                            changes=[
+                                CampaignPublicationChangeItem(
+                                    change_log_id=str(ch.id),
+                                    category=ch.category,
+                                    summary=ch.summary,
+                                    previous_value=ch.previous_value,
+                                    new_value=ch.new_value,
+                                    reason=ch.reason,
+                                    video_url=ch.video_url,
+                                    effective_at=ch.effective_at,
+                                    created_by_name=creator_names.get(ch.created_by) if ch.created_by else None,
+                                )
+                                for ch in pub_changes_sorted
+                            ],
+                            **pub_metrics_asc[idx],
+                        )
+                    )
+
     ref_today = datetime.now(timezone.utc).date()
     win_from_d = date_from.date() if date_from is not None else None
     win_to_d = date_to.date() if date_to is not None else None
@@ -1764,6 +2006,7 @@ async def build_lead_cohort_analysis(
                 lost_pct=_pct(cb["lost"], n),
                 stores_sold=stores_sold_rows,
                 customers=cust_rows,
+                publications=publications_by_mapping.get(c_mid, []) if c_mid else [],
                 change_history=change_history_by_mapping.get(c_mid, []) if c_mid else [],
                 change_leads_map=change_leads_map_by_mapping.get(c_mid, {}) if c_mid else {},
             )

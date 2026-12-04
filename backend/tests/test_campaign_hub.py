@@ -10,8 +10,10 @@ from fastapi import HTTPException
 from app.api.v1.endpoints.campaign_mappings import get_campaign_editor
 from app.core.permissions import UserRole
 from app.services.campaign_analytics_service import (
+    apply_publication_deltas,
     build_change_comparisons,
     compute_campaign_window_spend,
+    compute_publication_windows,
     resolve_campaign_active_bounds,
 )
 from app.services.google_sheets_sync import _is_invalid_campaign_name
@@ -267,4 +269,76 @@ class TestDailyBudgetAndSpendCalculation:
         assert info["daily_budget"] == 50.0
         assert info["total_spend"] == 500.0
         assert info["spend_estimated"] is True
+
+
+class TestPublicationWindowsAndDeltas:
+    def test_non_overlapping_windows_and_deltas_match_reference(self):
+        # Pub 1: Dec 3 -> Dec 4 (1 day spend: Dec 3), Pub 2: Dec 4 -> Ongoing (Dec 4)
+        pub1 = SimpleNamespace(
+            publication_number=1,
+            published_at=datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc),
+            ended_at=None,
+        )
+        pub2 = SimpleNamespace(
+            publication_number=2,
+            published_at=datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc),
+            ended_at=None,
+        )
+        windows = compute_publication_windows(
+            [pub1, pub2],
+            now=datetime(2026, 12, 4, 23, 0, tzinfo=timezone.utc),
+        )
+        assert len(windows) == 2
+        # Pub 1 spend covers Dec 3 only; Pub 2 spend covers Dec 4 only (no double counting!)
+        assert windows[0][3] == date(2026, 12, 3)
+        assert windows[0][4] == date(2026, 12, 3)
+        assert windows[0][2] == pub2.published_at
+        assert windows[1][3] == date(2026, 12, 4)
+        assert windows[1][4] == date(2026, 12, 4)
+        assert windows[1][2] is None  # Ongoing
+
+        metrics = [
+            {
+                "leads": 3,
+                "daily_budget": 10.0,
+                "spend": 10.0,
+                "cpl": 3.33,
+                "worked_pct": 100.0,
+                "interested_pct": 0.0,
+                "stips_pct": 0.0,
+                "partner_sent_pct": 0.0,
+                "appt_set_pct": 0.0,
+                "show_rate_pct": 0.0,
+                "no_show_pct": 0.0,
+                "converted_pct": 0.0,
+                "lost_pct": 0.0,
+            },
+            {
+                "leads": 2,
+                "daily_budget": 10.0,
+                "spend": 10.0,
+                "cpl": 5.0,
+                "worked_pct": 100.0,
+                "interested_pct": 100.0,
+                "stips_pct": 0.0,
+                "partner_sent_pct": 50.0,
+                "appt_set_pct": 50.0,
+                "show_rate_pct": 0.0,
+                "no_show_pct": 0.0,
+                "converted_pct": 0.0,
+                "lost_pct": 0.0,
+            },
+        ]
+        apply_publication_deltas(metrics, [1, 2])
+        assert metrics[0]["is_baseline"] is True
+        assert metrics[1]["is_baseline"] is False
+        assert metrics[1]["vs_publication_number"] == 1
+        assert metrics[1]["leads_delta"] == -1
+        assert metrics[1]["daily_budget_delta"] == 0.0
+        assert metrics[1]["spend_delta"] == 0.0
+        assert metrics[1]["cpl_delta"] == 1.67
+        assert metrics[1]["interested_pct_delta"] == 100.0
+        assert metrics[1]["partner_sent_pct_delta"] == 50.0
+        assert metrics[1]["appt_set_pct_delta"] == 50.0
+
 

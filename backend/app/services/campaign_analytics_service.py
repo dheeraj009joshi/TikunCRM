@@ -17,11 +17,12 @@ from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.timezone import utc_now
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
-from app.models.campaign_extensions import CampaignChangeLog, CampaignSpendEntry
+from app.models.campaign_extensions import CampaignChangeLog, CampaignPublication, CampaignSpendEntry
 from app.models.campaign_mapping import CampaignMapping
 from app.models.customer import Customer
 from app.models.lead import Lead
@@ -1080,3 +1081,385 @@ async def get_campaign_detail_analytics(
         "leads_total": total_filtered_leads,
         "change_comparisons": change_comparisons,
     }
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def compute_publication_windows(
+    publications_asc: List[Any],
+    *,
+    now: Optional[datetime] = None,
+) -> List[Tuple[datetime, datetime, Optional[datetime], date, date]]:
+    """
+    For chronologically sorted publications [Pub 1, Pub 2, ...], compute non-overlapping
+    windows:
+      (lead_win_start, lead_win_end, effective_end_at, spend_start_date, spend_end_date)
+
+    - Leads match `lead_win_start <= ev_dt < lead_win_end` (or `<=` when ongoing/explicit ended_at).
+    - Spend covers `[spend_start_date, spend_end_date]` inclusive without double-counting
+      boundary days between consecutive publications.
+    """
+    ref_now = _ensure_utc(now or utc_now())
+    ref_today = ref_now.date()
+    windows: List[Tuple[datetime, datetime, Optional[datetime], date, date]] = []
+
+    for idx, pub in enumerate(publications_asc):
+        pub_dt = _ensure_utc(pub.published_at)
+        pub_start_day = pub_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        next_pub = publications_asc[idx + 1] if idx + 1 < len(publications_asc) else None
+
+        explicit_end = _ensure_utc(pub.ended_at) if getattr(pub, "ended_at", None) else None
+        effective_end_at: Optional[datetime] = explicit_end
+
+        if next_pub is not None:
+            next_dt = _ensure_utc(next_pub.published_at)
+            if effective_end_at is None or next_dt < effective_end_at:
+                effective_end_at = next_dt
+
+        if effective_end_at is not None:
+            end_d = effective_end_at.date()
+            if end_d > pub_start_day.date():
+                # Boundary day belongs to the next publication so no day is double-counted
+                lead_end = effective_end_at.replace(hour=0, minute=0, second=0, microsecond=0)
+                spend_end = min(end_d - timedelta(days=1), ref_today)
+            else:
+                # Two publications on the same calendar day — split by exact timestamp
+                lead_end = effective_end_at
+                spend_end = min(pub_start_day.date(), ref_today)
+                pub_start_day = pub_dt
+        else:
+            lead_end = ref_now
+            spend_end = ref_today
+
+        spend_start = pub_start_day.date()
+        if spend_end < spend_start:
+            spend_end = spend_start
+
+        windows.append((pub_start_day, lead_end, effective_end_at, spend_start, spend_end))
+
+    return windows
+
+
+def apply_publication_deltas(metrics_asc: List[Dict[str, Any]], pub_numbers_asc: List[int]) -> None:
+    """Populate is_baseline, vs_publication_number, and *_delta fields in-place."""
+    for idx, m in enumerate(metrics_asc):
+        if idx == 0:
+            m["is_baseline"] = True
+            m["vs_publication_number"] = None
+            continue
+        prev = metrics_asc[idx - 1]
+        m["is_baseline"] = False
+        m["vs_publication_number"] = pub_numbers_asc[idx - 1]
+        m["leads_delta"] = m["leads"] - prev["leads"]
+        if m.get("daily_budget") is not None and prev.get("daily_budget") is not None:
+            m["daily_budget_delta"] = round(m["daily_budget"] - prev["daily_budget"], 2)
+        else:
+            m["daily_budget_delta"] = None
+        m["spend_delta"] = round((m.get("spend") or 0.0) - (prev.get("spend") or 0.0), 2)
+        if m.get("cpl") is not None and prev.get("cpl") is not None:
+            m["cpl_delta"] = round(m["cpl"] - prev["cpl"], 2)
+        else:
+            m["cpl_delta"] = None
+        for pct_key in (
+            "worked_pct",
+            "interested_pct",
+            "stips_pct",
+            "partner_sent_pct",
+            "appt_set_pct",
+            "show_rate_pct",
+            "no_show_pct",
+            "converted_pct",
+            "lost_pct",
+        ):
+            m[f"{pct_key}_delta"] = round((m.get(pct_key) or 0.0) - (prev.get(pct_key) or 0.0), 1)
+
+
+async def get_campaign_publications_with_metrics(
+    db: AsyncSession,
+    mapping: CampaignMapping,
+) -> List[Dict[str, Any]]:
+    """
+    Load all publications for a campaign (newest first) with nested changes and
+    computed per-publication funnel + spend/CPL metrics + deltas vs previous publication.
+    """
+    pubs_asc = list(
+        (
+            await db.execute(
+                select(CampaignPublication)
+                .where(CampaignPublication.campaign_mapping_id == mapping.id)
+                .options(
+                    selectinload(CampaignPublication.creator),
+                    selectinload(CampaignPublication.changes).selectinload(CampaignChangeLog.creator),
+                )
+                .order_by(CampaignPublication.published_at.asc(), CampaignPublication.publication_number.asc())
+            )
+        ).scalars().all()
+    )
+    if not pubs_asc:
+        return []
+
+    now_utc = utc_now()
+    ref_today = now_utc.date()
+    windows = compute_publication_windows(pubs_asc, now=now_utc)
+
+    # Load all leads associated with this campaign (primary + multi-campaign)
+    direct_rows = (
+        await db.execute(
+            select(Lead.id, Lead.created_at, Lead.last_inbound_at).where(
+                Lead.campaign_mapping_id == mapping.id
+            )
+        )
+    ).all()
+    lc_rows = (
+        await db.execute(
+            select(LeadCampaign.lead_id, LeadCampaign.added_at).where(
+                LeadCampaign.campaign_mapping_id == mapping.id
+            )
+        )
+    ).all()
+
+    events_by_lead: Dict[UUID, datetime] = {}
+    for lid, c_at, in_at in direct_rows:
+        dt = in_at or c_at
+        if dt is not None:
+            events_by_lead[lid] = _ensure_utc(dt)
+    for lid, added_at in lc_rows:
+        if added_at is None:
+            continue
+        dt = _ensure_utc(added_at)
+        prev = events_by_lead.get(lid)
+        if prev is None or dt > prev:
+            events_by_lead[lid] = dt
+
+    all_lead_ids = set(events_by_lead.keys())
+    leads_by_id: Dict[UUID, Any] = {}
+    stages_by_id: Dict[UUID, LeadStage] = {}
+    worked_ids: Set[UUID] = set()
+    appt_set_ids: Set[UUID] = set()
+    showed_ids: Set[UUID] = set()
+    no_show_ids: Set[UUID] = set()
+    stip_lead_ids: Set[UUID] = set()
+
+    if all_lead_ids:
+        stages_by_id = {s.id: s for s in (await db.execute(select(LeadStage))).scalars().all()}
+        lead_rows = (
+            await db.execute(
+                select(
+                    Lead.id,
+                    Lead.stage_id,
+                    Lead.outcome,
+                    Lead.first_contacted_at,
+                    Lead.last_contacted_at,
+                    Lead.partner_store_id,
+                    Lead.sold_partner_store_id,
+                    Lead.customer_id,
+                    Lead.secondary_customer_id,
+                    Lead.created_at,
+                    Lead.last_inbound_at,
+                ).where(Lead.id.in_(all_lead_ids))
+            )
+        ).all()
+        cust_ids: Set[UUID] = set()
+        for r in lead_rows:
+            leads_by_id[r.id] = r
+            if r.customer_id:
+                cust_ids.add(r.customer_id)
+            if r.secondary_customer_id:
+                cust_ids.add(r.secondary_customer_id)
+            st = stages_by_id.get(r.stage_id)
+            if r.first_contacted_at is not None or r.last_contacted_at is not None or (st and st.name.lower() != "new"):
+                worked_ids.add(r.id)
+
+        for (lid,) in (
+            await db.execute(
+                select(Activity.lead_id)
+                .where(Activity.lead_id.in_(all_lead_ids), Activity.type.in_(WORK_ACTIVITY_TYPES))
+                .distinct()
+            )
+        ).all():
+            if lid:
+                worked_ids.add(lid)
+
+        for lid, st_val, ps_id in (
+            await db.execute(
+                select(Appointment.lead_id, Appointment.status, Appointment.partner_store_id).where(
+                    Appointment.lead_id.in_(all_lead_ids)
+                )
+            )
+        ).all():
+            if not lid:
+                continue
+            if st_val in APPT_SET_STATUSES:
+                appt_set_ids.add(lid)
+            if st_val in APPT_SHOWED_STATUSES:
+                showed_ids.add(lid)
+            if st_val == AppointmentStatus.NO_SHOW:
+                no_show_ids.add(lid)
+
+        for (lid,) in (
+            await db.execute(
+                select(LeadStipDocument.lead_id)
+                .where(LeadStipDocument.lead_id.in_(all_lead_ids))
+                .distinct()
+            )
+        ).all():
+            if lid:
+                stip_lead_ids.add(lid)
+
+        if cust_ids:
+            cust_with_stips = {
+                cid
+                for (cid,) in (
+                    await db.execute(
+                        select(CustomerStipDocument.customer_id)
+                        .where(CustomerStipDocument.customer_id.in_(cust_ids))
+                        .distinct()
+                    )
+                ).all()
+            }
+            for r in lead_rows:
+                if (r.customer_id and r.customer_id in cust_with_stips) or (
+                    r.secondary_customer_id and r.secondary_customer_id in cust_with_stips
+                ):
+                    stip_lead_ids.add(r.id)
+
+    # Manual spend + budget change logs
+    manual_spend: Dict[date, float] = {}
+    for sp_d, amt in (
+        await db.execute(
+            select(CampaignSpendEntry.spend_date, func.sum(CampaignSpendEntry.amount))
+            .where(CampaignSpendEntry.campaign_mapping_id == mapping.id)
+            .group_by(CampaignSpendEntry.spend_date)
+        )
+    ).all():
+        manual_spend[sp_d] = float(amt or 0)
+
+    budget_logs = list(
+        (
+            await db.execute(
+                select(CampaignChangeLog)
+                .where(
+                    CampaignChangeLog.campaign_mapping_id == mapping.id,
+                    CampaignChangeLog.category == "budget",
+                )
+                .order_by(CampaignChangeLog.effective_at.asc(), CampaignChangeLog.created_at.asc())
+            )
+        ).scalars().all()
+    )
+
+    total_campaign_leads = len(all_lead_ids)
+    first_lead_at = min(events_by_lead.values()) if events_by_lead else None
+    last_lead_at = max(events_by_lead.values()) if events_by_lead else None
+    camp_start, camp_end = resolve_campaign_active_bounds(
+        started_at=mapping.started_at,
+        ended_at=mapping.ended_at,
+        is_active=bool(mapping.is_active),
+        first_lead_at=first_lead_at,
+        last_lead_at=last_lead_at,
+        today=ref_today,
+    )
+
+    metrics_asc: List[Dict[str, Any]] = []
+    pub_numbers_asc: List[int] = []
+    for idx, pub in enumerate(pubs_asc):
+        win_start, win_end, effective_end_at, spend_start, spend_end = windows[idx]
+        is_last_ongoing = effective_end_at is None
+        m_leads = m_worked = m_int = m_stips = m_sent = m_appt = m_show = m_ns = m_conv = m_lost = 0
+
+        for lid, ev_dt in events_by_lead.items():
+            if is_last_ongoing:
+                if ev_dt < win_start or ev_dt > win_end:
+                    continue
+            else:
+                if ev_dt < win_start or ev_dt >= win_end:
+                    continue
+            lr = leads_by_id.get(lid)
+            if not lr:
+                continue
+            m_leads += 1
+            st = stages_by_id.get(lr.stage_id)
+            st_name = st.name.lower() if st else ""
+            is_c = (lr.outcome or "").lower() == "converted" or st_name == "converted"
+            is_l = ((lr.outcome or "").lower() == "lost" or st_name in LOST_STAGE_NAMES) and not is_c
+            is_i = is_c or st_name in INTERESTED_STAGE_NAMES
+            if lid in worked_ids or is_i or is_c:
+                m_worked += 1
+            if is_i:
+                m_int += 1
+            if lid in stip_lead_ids:
+                m_stips += 1
+            if lr.partner_store_id is not None or lr.sold_partner_store_id is not None:
+                m_sent += 1
+            if lid in appt_set_ids:
+                m_appt += 1
+            if lid in showed_ids:
+                m_show += 1
+            if lid in no_show_ids and lid not in showed_ids:
+                m_ns += 1
+            if is_c:
+                m_conv += 1
+            if is_l:
+                m_lost += 1
+
+        sp_info = compute_campaign_window_spend(
+            window_start=spend_start,
+            window_end=spend_end,
+            campaign_start=camp_start or spend_start,
+            campaign_end=camp_end or spend_end,
+            budget_type=mapping.budget_type,
+            budget_amount=float(mapping.budget_amount) if mapping.budget_amount is not None else None,
+            manual_spend_by_date=manual_spend,
+            budget_change_logs=budget_logs,
+            today=ref_today,
+        )
+        pub_spend = sp_info["total_spend"]
+        pub_cpl = round(pub_spend / m_leads, 2) if (pub_spend > 0 and m_leads > 0) else None
+
+        metrics_asc.append(
+            {
+                "leads": m_leads,
+                "share_pct": _pct(m_leads, total_campaign_leads),
+                "daily_budget": sp_info["daily_budget"],
+                "spend": pub_spend,
+                "spend_estimated": sp_info["spend_estimated"],
+                "cpl": pub_cpl,
+                "worked": m_worked,
+                "worked_pct": _pct(m_worked, m_leads),
+                "interested": m_int,
+                "interested_pct": _pct(m_int, m_leads),
+                "stips": m_stips,
+                "stips_pct": _pct(m_stips, m_leads),
+                "partner_sent": m_sent,
+                "partner_sent_pct": _pct(m_sent, m_leads),
+                "appt_set": m_appt,
+                "appt_set_pct": _pct(m_appt, m_leads),
+                "showed_up": m_show,
+                "show_rate_pct": _pct(m_show, m_appt),
+                "no_show": m_ns,
+                "no_show_pct": _pct(m_ns, m_appt),
+                "converted": m_conv,
+                "converted_pct": _pct(m_conv, m_leads),
+                "lost": m_lost,
+                "lost_pct": _pct(m_lost, m_leads),
+            }
+        )
+        pub_numbers_asc.append(pub.publication_number)
+
+    apply_publication_deltas(metrics_asc, pub_numbers_asc)
+
+    # Return newest first
+    results: List[Dict[str, Any]] = []
+    for idx in range(len(pubs_asc) - 1, -1, -1):
+        pub = pubs_asc[idx]
+        _, _, effective_end_at, _, _ = windows[idx]
+        results.append(
+            {
+                "publication": pub,
+                "effective_end_at": effective_end_at,
+                "metrics": metrics_asc[idx],
+            }
+        )
+    return results
+

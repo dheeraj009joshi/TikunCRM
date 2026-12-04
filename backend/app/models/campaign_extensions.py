@@ -6,7 +6,7 @@ budget/spend tracking, structured change history, and team notes.
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.dialects.postgresql import UUID
@@ -52,6 +52,45 @@ class CampaignSpendEntry(Base):
     creator: Mapped[Optional["User"]] = relationship("User", foreign_keys=[created_by], lazy="selectin")
 
 
+class CampaignPublication(Base):
+    """A single push/publish event to Meta/ad platform grouping one or more changes."""
+    __tablename__ = "campaign_publications"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    campaign_mapping_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("campaign_mappings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    publication_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False, index=True
+    )
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    campaign_mapping: Mapped["CampaignMapping"] = relationship(
+        "CampaignMapping", back_populates="publications"
+    )
+    creator: Mapped[Optional["User"]] = relationship("User", foreign_keys=[created_by], lazy="selectin")
+    changes: Mapped[List["CampaignChangeLog"]] = relationship(
+        "CampaignChangeLog",
+        back_populates="publication",
+        cascade="all, delete-orphan",
+        order_by="CampaignChangeLog.created_at.asc()",
+    )
+
+
 class CampaignChangeLog(Base):
     """Structured change history (auto-logged CRM edits + manual ad-manager tweaks)."""
     __tablename__ = "campaign_change_logs"
@@ -63,6 +102,12 @@ class CampaignChangeLog(Base):
         UUID(as_uuid=True),
         ForeignKey("campaign_mappings.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    publication_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("campaign_publications.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
     category: Mapped[str] = mapped_column(String(50), nullable=False, default="other")
@@ -89,6 +134,9 @@ class CampaignChangeLog(Base):
 
     campaign_mapping: Mapped["CampaignMapping"] = relationship(
         "CampaignMapping", back_populates="change_logs"
+    )
+    publication: Mapped[Optional["CampaignPublication"]] = relationship(
+        "CampaignPublication", back_populates="changes"
     )
     creator: Mapped[Optional["User"]] = relationship("User", foreign_keys=[created_by], lazy="selectin")
 

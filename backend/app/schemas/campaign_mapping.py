@@ -15,6 +15,8 @@ CampaignLanguageStr = Literal["es", "en"]
 BudgetTypeStr = Literal["daily", "lifetime"]
 ChangeCategoryStr = Literal[
     "budget",
+    "offer",
+    "creative",
     "status",
     "display_name",
     "language",
@@ -307,6 +309,7 @@ class CampaignSpendEntryResponse(BaseModel):
 
 
 class CampaignChangeLogCreate(BaseModel):
+    publication_id: Optional[UUID] = None
     category: ChangeCategoryStr = "other"
     scope: Literal["external", "internal"] = "external"
     summary: str = Field(..., min_length=1, max_length=255)
@@ -321,7 +324,12 @@ class CampaignChangeLogCreate(BaseModel):
 
 
 class CampaignChangeLogUpdate(BaseModel):
+    publication_id: Optional[UUID] = None
+    category: Optional[ChangeCategoryStr] = None
     scope: Optional[Literal["external", "internal"]] = None
+    summary: Optional[str] = Field(None, min_length=1, max_length=255)
+    previous_value: Optional[str] = Field(None, max_length=2000)
+    new_value: Optional[str] = Field(None, max_length=2000)
     review_date: Optional[date] = None
     actual_outcome: Optional[str] = Field(None, max_length=2000)
     reason: Optional[str] = Field(None, max_length=2000)
@@ -333,6 +341,7 @@ class CampaignChangeLogUpdate(BaseModel):
 class CampaignChangeLogResponse(BaseModel):
     id: UUID
     campaign_mapping_id: UUID
+    publication_id: Optional[UUID] = None
     category: str
     scope: str = "external"
     summary: str
@@ -348,6 +357,88 @@ class CampaignChangeLogResponse(BaseModel):
     is_manual: bool = False
     created_by_name: Optional[str] = None
     created_at: datetime
+
+
+class CampaignPublicationChangeItemCreate(BaseModel):
+    category: ChangeCategoryStr = "other"
+    summary: str = Field(..., min_length=1, max_length=255)
+    previous_value: Optional[str] = Field(None, max_length=2000)
+    new_value: Optional[str] = Field(None, max_length=2000)
+    reason: Optional[str] = Field(None, max_length=2000)
+    video_url: Optional[str] = Field(None, max_length=10000)
+    review_date: Optional[date] = None
+
+
+class CampaignPublicationCreate(BaseModel):
+    title: Optional[str] = Field(None, max_length=255)
+    notes: Optional[str] = Field(None, max_length=2000)
+    published_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+    changes: List[CampaignPublicationChangeItemCreate] = Field(..., min_length=1)
+
+
+class CampaignPublicationUpdate(BaseModel):
+    title: Optional[str] = Field(None, max_length=255)
+    notes: Optional[str] = Field(None, max_length=2000)
+    published_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+
+
+class CampaignPublicationMetrics(BaseModel):
+    leads: int = 0
+    share_pct: float = 0.0
+    daily_budget: Optional[float] = None
+    spend: float = 0.0
+    spend_estimated: bool = False
+    cpl: Optional[float] = None
+    worked: int = 0
+    worked_pct: float = 0.0
+    interested: int = 0
+    interested_pct: float = 0.0
+    stips: int = 0
+    stips_pct: float = 0.0
+    partner_sent: int = 0
+    partner_sent_pct: float = 0.0
+    appt_set: int = 0
+    appt_set_pct: float = 0.0
+    showed_up: int = 0
+    show_rate_pct: float = 0.0
+    no_show: int = 0
+    no_show_pct: float = 0.0
+    converted: int = 0
+    converted_pct: float = 0.0
+    lost: int = 0
+    lost_pct: float = 0.0
+    is_baseline: bool = False
+    vs_publication_number: Optional[int] = None
+    leads_delta: Optional[int] = None
+    daily_budget_delta: Optional[float] = None
+    spend_delta: Optional[float] = None
+    cpl_delta: Optional[float] = None
+    worked_pct_delta: Optional[float] = None
+    interested_pct_delta: Optional[float] = None
+    stips_pct_delta: Optional[float] = None
+    partner_sent_pct_delta: Optional[float] = None
+    appt_set_pct_delta: Optional[float] = None
+    show_rate_pct_delta: Optional[float] = None
+    no_show_pct_delta: Optional[float] = None
+    converted_pct_delta: Optional[float] = None
+    lost_pct_delta: Optional[float] = None
+
+
+class CampaignPublicationResponse(BaseModel):
+    id: UUID
+    campaign_mapping_id: UUID
+    publication_number: int
+    title: Optional[str] = None
+    notes: Optional[str] = None
+    published_at: datetime
+    ended_at: Optional[datetime] = None
+    effective_end_at: Optional[datetime] = None
+    created_by_name: Optional[str] = None
+    created_at: datetime
+    changes: List[CampaignChangeLogResponse] = Field(default_factory=list)
+    metrics: Optional[CampaignPublicationMetrics] = None
 
 
 class CampaignNoteCreate(BaseModel):

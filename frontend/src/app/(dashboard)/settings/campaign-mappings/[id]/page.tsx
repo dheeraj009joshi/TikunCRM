@@ -8,6 +8,7 @@ import {
     ArrowRight,
     Calendar,
     ChevronDown,
+    ChevronRight,
     ChevronUp,
     Clock,
     DollarSign,
@@ -79,18 +80,24 @@ import {
     CampaignDetailAnalytics,
     CampaignLanguage,
     CampaignNoteItem,
+    CampaignPublicationItem,
     CampaignSpendEntry,
     ChangeCategory,
     DealershipCampaignMappingResponse,
+    addChangeToPublication,
     createCampaignChangeLog,
     createCampaignNote,
+    createCampaignPublication,
     createCampaignSpend,
+    deleteCampaignChangeLog,
     deleteCampaignNote,
+    deleteCampaignPublication,
     deleteCampaignSpend,
     getCampaignAnalytics,
     getCampaignMapping,
     listCampaignChangeLogs,
     listCampaignNotes,
+    listCampaignPublications,
     listCampaignSpend,
     updateCampaignAdvancedSettings,
     updateCampaignChangeLog,
@@ -191,8 +198,39 @@ export default function CampaignDetailPage() {
     const [campaign, setCampaign] = React.useState<DealershipCampaignMappingResponse | null>(null)
     const [analytics, setAnalytics] = React.useState<CampaignDetailAnalytics | null>(null)
     const [spendEntries, setSpendEntries] = React.useState<CampaignSpendEntry[]>([])
+    const [publications, setPublications] = React.useState<CampaignPublicationItem[]>([])
+    const [expandedPubIds, setExpandedPubIds] = React.useState<Record<string, boolean>>({})
     const [changeLogs, setChangeLogs] = React.useState<CampaignChangeLogItem[]>([])
     const [notes, setNotes] = React.useState<CampaignNoteItem[]>([])
+
+    // Add Publication modal (with multiple changes inside)
+    interface DraftPubChange {
+        key: string
+        category: ChangeCategory
+        summary: string
+        previous_value: string
+        new_value: string
+        reason: string
+        video_url: string
+        videoFile: File | null
+    }
+    const makeEmptyPubChange = (): DraftPubChange => ({
+        key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        category: "offer",
+        summary: "",
+        previous_value: "",
+        new_value: "",
+        reason: "",
+        video_url: "",
+        videoFile: null,
+    })
+    const [pubModalOpen, setPubModalOpen] = React.useState(false)
+    const [pubTitle, setPubTitle] = React.useState("")
+    const [pubDate, setPubDate] = React.useState(format(new Date(), "yyyy-MM-dd"))
+    const [pubNotes, setPubNotes] = React.useState("")
+    const [pubChanges, setPubChanges] = React.useState<DraftPubChange[]>([makeEmptyPubChange()])
+    const [pubSaving, setPubSaving] = React.useState(false)
+    const [addToPubTarget, setAddToPubTarget] = React.useState<CampaignPublicationItem | null>(null)
     const [dealerships, setDealerships] = React.useState<DealershipOption[]>([])
 
     const [isLoading, setIsLoading] = React.useState(true)
@@ -295,7 +333,7 @@ export default function CampaignDetailPage() {
         setIsLoading(true)
         try {
             const dateParams = getDateParams(dateRange)
-            const [cRes, aRes, sRes, lRes, nRes] = await Promise.allSettled([
+            const [cRes, aRes, sRes, lRes, nRes, pRes] = await Promise.allSettled([
                 getCampaignMapping(campaignId, dateParams),
                 getCampaignAnalytics(campaignId, {
                     ...dateParams,
@@ -306,6 +344,7 @@ export default function CampaignDetailPage() {
                 listCampaignSpend(campaignId),
                 listCampaignChangeLogs(campaignId),
                 listCampaignNotes(campaignId),
+                listCampaignPublications(campaignId),
             ])
             if (cRes.status === "rejected") {
                 throw cRes.reason
@@ -325,6 +364,14 @@ export default function CampaignDetailPage() {
                 if (lRes.value.length > 0) {
                     setExpandedLogIds((prev) =>
                         Object.keys(prev).length > 0 ? prev : { [lRes.value[0].id]: true }
+                    )
+                }
+            }
+            if (pRes.status === "fulfilled") {
+                setPublications(pRes.value)
+                if (pRes.value.length > 0) {
+                    setExpandedPubIds((prev) =>
+                        Object.keys(prev).length > 0 ? prev : { [pRes.value[0].id]: true }
                     )
                 }
             }
@@ -383,8 +430,12 @@ export default function CampaignDetailPage() {
                     title: "Video saved to Azure",
                     description: `${res.filename} is now attached to the campaign journal.`,
                 })
-                const refreshedLogs = await listCampaignChangeLogs(campaignId)
+                const [refreshedLogs, refreshedPubs] = await Promise.all([
+                    listCampaignChangeLogs(campaignId),
+                    listCampaignPublications(campaignId),
+                ])
                 setChangeLogs(refreshedLogs)
+                setPublications(refreshedPubs)
                 setTimeout(() => {
                     setBgUploads((prev) => prev.filter((u) => u.id !== jobId))
                 }, 3500)
@@ -408,27 +459,121 @@ export default function CampaignDetailPage() {
         [campaignId, toast]
     )
 
+    const handleCreatePublication = async (e: React.FormEvent) => {
+        e.preventDefault()
+        if (!campaignId) return
+        const validChanges = pubChanges.filter((c) => c.summary.trim().length > 0)
+        if (validChanges.length === 0) {
+            toast({ title: "Add at least one change with a summary", variant: "destructive" })
+            return
+        }
+        setPubSaving(true)
+        try {
+            const created = await createCampaignPublication(campaignId, {
+                title: pubTitle.trim() || null,
+                notes: pubNotes.trim() || null,
+                published_at: pubDate ? `${pubDate}T12:00:00Z` : null,
+                changes: validChanges.map((c) => ({
+                    category: c.category,
+                    summary: c.summary.trim(),
+                    previous_value: c.previous_value.trim() || null,
+                    new_value: c.new_value.trim() || null,
+                    reason: c.reason.trim() || null,
+                    video_url: c.videoFile ? null : normalizeVideoUrl(c.video_url),
+                })),
+            })
+            // Queue background video uploads for any change rows that had files attached
+            const pendingUploads: Array<{ file: File; changeId: string }> = []
+            validChanges.forEach((draft, idx) => {
+                const createdCh = created.changes?.[idx]
+                if (draft.videoFile && createdCh?.id) {
+                    pendingUploads.push({ file: draft.videoFile, changeId: createdCh.id })
+                }
+            })
+            toast({
+                title: `Publication ${created.publication_number} added`,
+                description:
+                    pendingUploads.length > 0
+                        ? `Uploading ${pendingUploads.length} video${pendingUploads.length > 1 ? "s" : ""} in the background…`
+                        : `${validChanges.length} ${validChanges.length === 1 ? "change" : "changes"} logged.`,
+            })
+            setPubModalOpen(false)
+            setPubTitle("")
+            setPubDate(format(new Date(), "yyyy-MM-dd"))
+            setPubNotes("")
+            setPubChanges([makeEmptyPubChange()])
+            setExpandedPubIds((prev) => ({ ...prev, [created.id]: true }))
+            for (const job of pendingUploads) {
+                void startBackgroundVideoUpload(job.file, job.changeId)
+            }
+            await loadAll()
+        } catch (err) {
+            console.error(err)
+            toast({ title: "Could not add publication", variant: "destructive" })
+        } finally {
+            setPubSaving(false)
+        }
+    }
+
+    const handleDeletePublication = async (pub: CampaignPublicationItem) => {
+        if (!campaignId) return
+        if (!window.confirm(`Delete ${pub.title || `Publication ${pub.publication_number}`} and its ${pub.changes.length} change(s)?`)) {
+            return
+        }
+        try {
+            await deleteCampaignPublication(campaignId, pub.id)
+            toast({ title: "Publication removed" })
+            await loadAll()
+        } catch {
+            toast({ title: "Could not delete publication", variant: "destructive" })
+        }
+    }
+
+    const handleDeleteChangeLogItem = async (logId: string) => {
+        if (!campaignId) return
+        if (!window.confirm("Remove this change from the log?")) return
+        try {
+            await deleteCampaignChangeLog(campaignId, logId)
+            toast({ title: "Change removed" })
+            await loadAll()
+        } catch {
+            toast({ title: "Could not delete change", variant: "destructive" })
+        }
+    }
+
     const handleLogChange = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!campaignId || !changeSummary.trim()) return
         setSavingChange(true)
         try {
             const pendingFile = modalPendingVideoFile
-            const created = await createCampaignChangeLog(campaignId, {
-                category: changeCategory,
-                scope: changeScope,
-                summary: changeSummary.trim(),
-                previous_value: changePrev.trim() || null,
-                new_value: changeNew.trim() || null,
-                reason: changeReason.trim() || null,
-                effective_at: changeEffectiveDate ? `${changeEffectiveDate}T12:00:00Z` : null,
-                removed_at: changeRemovedDate ? `${changeRemovedDate}T12:00:00Z` : null,
-                removal_reason: changeRemovalReason.trim() || null,
-                review_date: changeReviewDate || null,
-                video_url: pendingFile ? null : normalizeVideoUrl(changeVideoUrl),
-            })
+            const created = addToPubTarget
+                ? await addChangeToPublication(campaignId, addToPubTarget.id, {
+                      category: changeCategory,
+                      summary: changeSummary.trim(),
+                      previous_value: changePrev.trim() || null,
+                      new_value: changeNew.trim() || null,
+                      reason: changeReason.trim() || null,
+                      review_date: changeReviewDate || null,
+                      video_url: pendingFile ? null : normalizeVideoUrl(changeVideoUrl),
+                  })
+                : await createCampaignChangeLog(campaignId, {
+                      category: changeCategory,
+                      scope: changeScope,
+                      summary: changeSummary.trim(),
+                      previous_value: changePrev.trim() || null,
+                      new_value: changeNew.trim() || null,
+                      reason: changeReason.trim() || null,
+                      effective_at: changeEffectiveDate ? `${changeEffectiveDate}T12:00:00Z` : null,
+                      removed_at: changeRemovedDate ? `${changeRemovedDate}T12:00:00Z` : null,
+                      removal_reason: changeRemovalReason.trim() || null,
+                      review_date: changeReviewDate || null,
+                      video_url: pendingFile ? null : normalizeVideoUrl(changeVideoUrl),
+                  })
             toast({
-                title: "Change logged to campaign journal",
+                title: addToPubTarget
+                    ? `Change added to ${addToPubTarget.title || `Publication ${addToPubTarget.publication_number}`}`
+                    : "Change logged to campaign journal",
                 description: pendingFile
                     ? `Uploading ${pendingFile.name} to Azure in the background…`
                     : changeVideoUrl.trim()
@@ -436,6 +581,7 @@ export default function CampaignDetailPage() {
                     : undefined,
             })
             setLogModalOpen(false)
+            setAddToPubTarget(null)
             setChangeSummary("")
             setChangePrev("")
             setChangeNew("")
@@ -788,13 +934,21 @@ export default function CampaignDetailPage() {
                 </div>
 
                 {canEdit && activeTab !== "settings" && (
-                    <Button
-                        className="bg-emerald-800 text-white hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600"
-                        onClick={() => setLogModalOpen(true)}
-                    >
-                        <Plus className="mr-1.5 h-4 w-4" />
-                        Log change
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        <Button
+                            className="bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
+                            onClick={() => {
+                                setPubChanges([makeEmptyPubChange()])
+                                setPubDate(format(new Date(), "yyyy-MM-dd"))
+                                setPubTitle("")
+                                setPubNotes("")
+                                setPubModalOpen(true)
+                            }}
+                        >
+                            <Plus className="mr-1.5 h-4 w-4" />
+                            Add publication
+                        </Button>
+                    </div>
                 )}
             </div>
 
@@ -888,255 +1042,298 @@ export default function CampaignDetailPage() {
             {/* ================= OVERVIEW TAB ================= */}
             {activeTab === "overview" && (
                 <div className="grid gap-5 lg:grid-cols-12">
-                    {/* Left: Campaign Journal */}
+                    {/* Left: Publications & Changes Journal */}
                     <Card className="lg:col-span-7">
-                        <CardHeader className="pb-3">
-                            <CardTitle className="text-lg">Campaign journal</CardTitle>
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                            <div>
+                                <CardTitle className="text-lg">Publications &amp; changes</CardTitle>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                    Every push to Meta is a publication with its own metrics. Expand one to see each change.
+                                </p>
+                            </div>
+                            {canEdit && (
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setPubChanges([makeEmptyPubChange()])
+                                        setPubDate(format(new Date(), "yyyy-MM-dd"))
+                                        setPubTitle("")
+                                        setPubNotes("")
+                                        setPubModalOpen(true)
+                                    }}
+                                >
+                                    <Plus className="mr-1 h-3.5 w-3.5" />
+                                    Add publication
+                                </Button>
+                            )}
                         </CardHeader>
-                        <CardContent>
-                            {changeLogs.length === 0 ? (
+                        <CardContent className="space-y-3">
+                            {publications.length === 0 ? (
                                 <div className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
-                                    No changes logged yet.
+                                    No publications logged yet.
                                     {canEdit && (
                                         <div className="mt-3">
-                                            <Button variant="outline" size="sm" onClick={() => setLogModalOpen(true)}>
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => {
+                                                    setPubChanges([makeEmptyPubChange()])
+                                                    setPubDate(format(new Date(), "yyyy-MM-dd"))
+                                                    setPubTitle("")
+                                                    setPubNotes("")
+                                                    setPubModalOpen(true)
+                                                }}
+                                            >
                                                 <Plus className="mr-1 h-3.5 w-3.5" />
-                                                Log first change
+                                                Add first publication
                                             </Button>
                                         </div>
                                     )}
                                 </div>
                             ) : (
-                                <div className="relative space-y-5 pl-2">
-                                    <div className="absolute bottom-3 left-[21px] top-3 w-px bg-border" />
-                                    {changeLogs.map((log) => {
-                                        const isExpanded = Boolean(expandedLogIds[log.id])
-                                        const comparison = comparisonsByLogId.get(log.id)
-                                        const isMessageChange =
-                                            log.category === "audience" ||
-                                            log.category === "ad_copy" ||
-                                            log.summary.toLowerCase().includes("message")
+                                <div className="space-y-3">
+                                    {publications.map((pub) => {
+                                        const isPubExpanded = Boolean(expandedPubIds[pub.id])
+                                        const pubLabel = pub.title || `Publication ${pub.publication_number}`
+                                        const m = pub.metrics
                                         return (
-                                            <div key={log.id} className="relative flex gap-3.5">
-                                                <div className="relative z-10 mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/60">
-                                                    <ChangeCategoryIcon category={log.category} />
-                                                </div>
-                                                <div className="min-w-0 flex-1 rounded-lg border bg-card/50 p-3.5">
-                                                    <div className="flex items-start justify-between gap-2">
-                                                        <div className="min-w-0">
-                                                            <p className="text-xs text-muted-foreground">
-                                                                {fmtShortDate(log.effective_at)}
-                                                                {log.created_by_name ? ` · ${log.created_by_name}` : ""}
-                                                            </p>
-                                                            <p className="mt-0.5 font-semibold leading-snug">
-                                                                {log.summary}
-                                                            </p>
+                                            <div
+                                                key={pub.id}
+                                                className="rounded-lg border border-l-[3px] border-l-blue-600 bg-card overflow-hidden shadow-2xs"
+                                            >
+                                                <div
+                                                    className="p-4 bg-card cursor-pointer hover:bg-muted/20 transition-colors"
+                                                    onClick={() =>
+                                                        setExpandedPubIds((prev) => ({
+                                                            ...prev,
+                                                            [pub.id]: !isPubExpanded,
+                                                        }))
+                                                    }
+                                                >
+                                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                                        <div className="flex items-start gap-2 min-w-0">
+                                                            <span className="mt-0.5 text-blue-600 dark:text-blue-400">
+                                                                {isPubExpanded ? (
+                                                                    <ChevronDown className="h-4 w-4" />
+                                                                ) : (
+                                                                    <ChevronRight className="h-4 w-4" />
+                                                                )}
+                                                            </span>
+                                                            <div className="min-w-0">
+                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                    <span className="font-semibold text-sm text-foreground">
+                                                                        {pubLabel}
+                                                                    </span>
+                                                                    <Badge
+                                                                        variant="secondary"
+                                                                        className="h-5 px-1.5 text-[11px] font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 border-0"
+                                                                    >
+                                                                        {pub.changes.length} {pub.changes.length === 1 ? "change" : "changes"}
+                                                                    </Badge>
+                                                                </div>
+                                                                <p className="text-xs text-muted-foreground mt-0.5">
+                                                                    Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
+                                                                    {m && (
+                                                                        <span className="ml-2 text-[11px] text-muted-foreground/80">
+                                                                            · {m.is_baseline
+                                                                                ? "Baseline: first push after launch"
+                                                                                : `vs Publication ${m.vs_publication_number}`}
+                                                                        </span>
+                                                                    )}
+                                                                </p>
+                                                            </div>
                                                         </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                setExpandedLogIds((prev) => ({
-                                                                    ...prev,
-                                                                    [log.id]: !prev[log.id],
-                                                                }))
-                                                            }
-                                                            className="rounded p-1 text-muted-foreground hover:bg-muted"
-                                                            aria-label="Toggle change details"
-                                                        >
-                                                            {isExpanded ? (
-                                                                <ChevronUp className="h-4 w-4" />
-                                                            ) : (
-                                                                <ChevronDown className="h-4 w-4" />
-                                                            )}
-                                                        </button>
+                                                        {canEdit && (
+                                                            <div
+                                                                className="flex items-center gap-1 shrink-0"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                            >
+                                                                <Button
+                                                                    size="sm"
+                                                                    variant="outline"
+                                                                    className="h-7 px-2 text-xs"
+                                                                    onClick={() => {
+                                                                        setAddToPubTarget(pub)
+                                                                        setChangeCategory("offer")
+                                                                        setChangeScope("external")
+                                                                        setLogModalOpen(true)
+                                                                    }}
+                                                                >
+                                                                    <Plus className="mr-1 h-3 w-3" />
+                                                                    Add change
+                                                                </Button>
+                                                                <Button
+                                                                    size="icon"
+                                                                    variant="ghost"
+                                                                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                                                    title="Delete publication"
+                                                                    onClick={() => handleDeletePublication(pub)}
+                                                                >
+                                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                                </Button>
+                                                            </div>
+                                                        )}
                                                     </div>
 
-                                                    {/* Value diff pills (e.g. $75 -> $90) */}
-                                                    {(log.previous_value || log.new_value) && !isMessageChange && (
-                                                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium">
-                                                            {log.previous_value && (
-                                                                <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
-                                                                    {log.previous_value}
-                                                                </span>
-                                                            )}
-                                                            {log.previous_value && log.new_value && (
-                                                                <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
-                                                            )}
-                                                            {log.new_value && (
-                                                                <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
-                                                                    {log.new_value}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    )}
-
-                                                    {isMessageChange && log.new_value && (
-                                                        <div className="mt-1.5">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    setPreviewWordingLogId(
-                                                                        previewWordingLogId === log.id ? null : log.id
-                                                                    )
-                                                                }
-                                                                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-                                                            >
-                                                                View wording
-                                                                <ExternalLink className="h-3 w-3" />
-                                                            </button>
-                                                            {previewWordingLogId === log.id && (
-                                                                <div className="mt-2 rounded-md border bg-muted/40 p-2.5 text-xs whitespace-pre-wrap">
-                                                                    {log.new_value}
+                                                    {m && (
+                                                        <div className="mt-3.5 grid grid-cols-3 sm:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x rounded-md border bg-muted/20 text-xs">
+                                                            <div className="px-2.5 py-2">
+                                                                <div className="text-[10px] font-medium text-muted-foreground">Leads</div>
+                                                                <div className="mt-0.5 font-semibold tabular-nums">
+                                                                    {m.leads} <span className="text-[10px] font-normal text-muted-foreground">{m.share_pct}%</span>
                                                                 </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-
-                                                    {isExpanded && (
-                                                        <div className="mt-2.5 space-y-3">
-                                                            {log.reason && (
-                                                                <p className="text-sm text-muted-foreground">
-                                                                    <span className="font-medium text-foreground">Reason: </span>
-                                                                    {log.reason}
-                                                                </p>
-                                                            )}
-
-                                                            {log.video_url && (
-                                                                <ChangeVideoPlayer url={log.video_url} />
-                                                            )}
-
-                                                            {log.removed_at ? (
-                                                                <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                                                                    <span className="font-semibold">
-                                                                        Removed {format(parseISO(log.removed_at), "MMM d, yyyy")}
-                                                                    </span>
-                                                                    {log.removal_reason ? ` — ${log.removal_reason}` : ""}
+                                                            </div>
+                                                            <div className="px-2.5 py-2">
+                                                                <div className="text-[10px] font-medium text-muted-foreground">Daily Budget</div>
+                                                                <div className="mt-0.5 font-semibold tabular-nums">
+                                                                    {m.daily_budget != null ? `${fmtMoney(m.daily_budget, currency)}/d` : "—"}
                                                                 </div>
-                                                            ) : (
-                                                                canEdit && (
-                                                                    removingLogId === log.id ? (
-                                                                        <div className="rounded-md border bg-muted/30 p-3 space-y-2.5">
-                                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                                                <div className="space-y-1">
-                                                                                    <Label className="text-xs">Change removed date</Label>
-                                                                                    <Input
-                                                                                        type="date"
-                                                                                        value={removeDateDraft}
-                                                                                        onChange={(e) => setRemoveDateDraft(e.target.value)}
-                                                                                        className="h-8 text-xs"
-                                                                                    />
-                                                                                </div>
-                                                                                <div className="space-y-1">
-                                                                                    <Label className="text-xs">Reason for removing</Label>
-                                                                                    <Input
-                                                                                        placeholder="Why was this change removed?"
-                                                                                        value={removeReasonDraft}
-                                                                                        onChange={(e) => setRemoveReasonDraft(e.target.value)}
-                                                                                        className="h-8 text-xs"
-                                                                                    />
-                                                                                </div>
-                                                                            </div>
-                                                                            <div className="flex items-center gap-2">
-                                                                                <Button
-                                                                                    type="button"
-                                                                                    size="sm"
-                                                                                    disabled={savingRemoval}
-                                                                                    onClick={() => handleSaveRemoval(log.id)}
-                                                                                    className="h-7 text-xs"
-                                                                                >
-                                                                                    {savingRemoval && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                                                                                    Save removal
-                                                                                </Button>
-                                                                                <Button
-                                                                                    type="button"
-                                                                                    variant="ghost"
-                                                                                    size="sm"
-                                                                                    onClick={() => setRemovingLogId(null)}
-                                                                                    className="h-7 text-xs"
-                                                                                >
-                                                                                    Cancel
-                                                                                </Button>
-                                                                            </div>
-                                                                        </div>
-                                                                    ) : (
-                                                                        <div className="flex items-center justify-between pt-1">
-                                                                            <Badge variant="outline" className="text-[11px] border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-                                                                                Active since {format(parseISO(log.effective_at), "MMM d, yyyy")}
-                                                                            </Badge>
-                                                                            <Button
-                                                                                type="button"
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
-                                                                                onClick={() => {
-                                                                                    setRemovingLogId(log.id)
-                                                                                    setRemoveDateDraft(format(new Date(), "yyyy-MM-dd"))
-                                                                                    setRemoveReasonDraft("")
-                                                                                }}
-                                                                            >
-                                                                                Mark removed
-                                                                            </Button>
-                                                                        </div>
-                                                                    )
-                                                                )
-                                                            )}
-
-                                                            {comparison && (
-                                                                <div className="overflow-hidden rounded-md border">
-                                                                    <Table>
-                                                                        <TableHeader>
-                                                                            <TableRow className="bg-muted/40 hover:bg-muted/40">
-                                                                                <TableHead className="h-8 text-xs">Period</TableHead>
-                                                                                <TableHead className="h-8 text-xs">Spend</TableHead>
-                                                                                <TableHead className="h-8 text-xs">Leads</TableHead>
-                                                                                <TableHead className="h-8 text-xs">CPL</TableHead>
-                                                                            </TableRow>
-                                                                        </TableHeader>
-                                                                        <TableBody>
-                                                                            <TableRow>
-                                                                                <TableCell className="py-2 text-xs font-medium">
-                                                                                    {comparison.before.period_label}
-                                                                                </TableCell>
-                                                                                <TableCell className="py-2 text-xs tabular-nums">
-                                                                                    {fmtMoney(comparison.before.spend, currency)}
-                                                                                </TableCell>
-                                                                                <TableCell className="py-2 text-xs tabular-nums">
-                                                                                    {comparison.before.leads}
-                                                                                </TableCell>
-                                                                                <TableCell className="py-2 text-xs tabular-nums">
-                                                                                    {comparison.before.cpl != null
-                                                                                        ? fmtMoney(comparison.before.cpl, currency)
-                                                                                        : "—"}
-                                                                                </TableCell>
-                                                                            </TableRow>
-                                                                            <TableRow>
-                                                                                <TableCell className="py-2 text-xs font-medium">
-                                                                                    {comparison.after.period_label}
-                                                                                </TableCell>
-                                                                                <TableCell className="py-2 text-xs tabular-nums">
-                                                                                    {fmtMoney(comparison.after.spend, currency)}
-                                                                                </TableCell>
-                                                                                <TableCell className="py-2 text-xs tabular-nums">
-                                                                                    {comparison.after.leads}
-                                                                                </TableCell>
-                                                                                <TableCell className="py-2 text-xs tabular-nums">
-                                                                                    {comparison.after.cpl != null
-                                                                                        ? fmtMoney(comparison.after.cpl, currency)
-                                                                                        : "—"}
-                                                                                </TableCell>
-                                                                            </TableRow>
-                                                                        </TableBody>
-                                                                    </Table>
+                                                            </div>
+                                                            <div className="px-2.5 py-2">
+                                                                <div className="text-[10px] font-medium text-muted-foreground">Spend</div>
+                                                                <div className="mt-0.5 font-semibold tabular-nums">
+                                                                    {m.spend > 0 ? `${fmtMoney(m.spend, currency)}${m.spend_estimated ? " est." : ""}` : "—"}
                                                                 </div>
-                                                            )}
+                                                            </div>
+                                                            <div className="px-2.5 py-2">
+                                                                <div className="text-[10px] font-medium text-muted-foreground">CPL</div>
+                                                                <div className="mt-0.5 font-semibold tabular-nums flex flex-wrap items-center gap-1">
+                                                                    <span>{m.cpl != null ? fmtMoney(m.cpl, currency) : "—"}</span>
+                                                                    {!m.is_baseline && m.cpl_delta != null && Math.abs(m.cpl_delta) >= 0.01 && (
+                                                                        <span
+                                                                            className={cn(
+                                                                                "rounded px-1 text-[10px] font-medium",
+                                                                                m.cpl_delta < 0
+                                                                                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                                                                    : "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                                                                            )}
+                                                                        >
+                                                                            {m.cpl_delta > 0 ? "+" : "-"}{fmtMoney(Math.abs(m.cpl_delta), currency)}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                            <div className="px-2.5 py-2">
+                                                                <div className="text-[10px] font-medium text-muted-foreground">Interested</div>
+                                                                <div className="mt-0.5 font-semibold tabular-nums flex flex-wrap items-center gap-1">
+                                                                    <span>{m.interested}</span>
+                                                                    <span className="text-[10px] font-normal text-muted-foreground">{m.interested_pct}%</span>
+                                                                </div>
+                                                            </div>
+                                                            <div className="px-2.5 py-2">
+                                                                <div className="text-[10px] font-medium text-muted-foreground">Appt / Sold</div>
+                                                                <div className="mt-0.5 font-semibold tabular-nums">
+                                                                    {m.appt_set} / {m.converted}
+                                                                </div>
+                                                            </div>
                                                         </div>
                                                     )}
                                                 </div>
+
+                                                {isPubExpanded && (
+                                                    <div className="divide-y border-t bg-background">
+                                                        {pub.changes.length === 0 ? (
+                                                            <div className="px-4 py-3 text-xs text-muted-foreground">
+                                                                No changes attached to this publication yet.
+                                                            </div>
+                                                        ) : (
+                                                            pub.changes.map((ch) => (
+                                                                <div
+                                                                    key={ch.id}
+                                                                    className="border-l-[3px] border-l-indigo-200 dark:border-l-indigo-700 px-5 py-3.5 space-y-2 bg-background"
+                                                                >
+                                                                    <div className="flex items-start justify-between gap-3">
+                                                                        <div className="space-y-1 min-w-0">
+                                                                            <Badge
+                                                                                variant="outline"
+                                                                                className={cn(
+                                                                                    "text-[10px] h-4 px-1.5 font-semibold capitalize",
+                                                                                    ch.category === "offer" && "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
+                                                                                    ch.category === "audience" && "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300",
+                                                                                    ch.category === "budget" && "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300",
+                                                                                    ch.category === "creative" && "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300",
+                                                                                    ch.category === "ad_copy" && "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
+                                                                                )}
+                                                                            >
+                                                                                {ch.category.replace(/_/g, " ")}
+                                                                            </Badge>
+                                                                            <div className="font-semibold text-sm text-foreground leading-snug">
+                                                                                {ch.summary}
+                                                                            </div>
+                                                                            {(ch.previous_value || ch.new_value) && (
+                                                                                <div className="text-xs text-muted-foreground">
+                                                                                    {ch.previous_value && <span>{ch.previous_value}</span>}
+                                                                                    {ch.previous_value && ch.new_value && <span> → </span>}
+                                                                                    {ch.new_value && <span className="font-medium text-foreground">{ch.new_value}</span>}
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+                                                                        <div className="flex items-center gap-2 shrink-0">
+                                                                            <span className="text-[11px] text-muted-foreground">
+                                                                                Results roll up to {pubLabel}
+                                                                            </span>
+                                                                            {canEdit && (
+                                                                                <Button
+                                                                                    size="icon"
+                                                                                    variant="ghost"
+                                                                                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                                                                                    title="Remove change"
+                                                                                    onClick={() => handleDeleteChangeLogItem(ch.id)}
+                                                                                >
+                                                                                    <Trash2 className="h-3 w-3" />
+                                                                                </Button>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                    {ch.reason && (
+                                                                        <p className="text-xs text-muted-foreground leading-relaxed">
+                                                                            {ch.reason}
+                                                                        </p>
+                                                                    )}
+                                                                    {ch.video_url && (
+                                                                        <ChangeVideoPlayer url={ch.video_url} />
+                                                                    )}
+                                                                </div>
+                                                            ))
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                         )
                                     })}
                                 </div>
                             )}
+
+                            {(() => {
+                                const ungrouped = changeLogs.filter((l) => !l.publication_id)
+                                if (ungrouped.length === 0) return null
+                                return (
+                                    <div className="pt-2 border-t space-y-2">
+                                        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                            CRM / Internal logs ({ungrouped.length})
+                                        </p>
+                                        <div className="divide-y rounded-md border text-xs">
+                                            {ungrouped.slice(0, 6).map((log) => (
+                                                <div key={log.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <span className="font-medium text-foreground">{log.summary}</span>
+                                                        {(log.previous_value || log.new_value) && (
+                                                            <span className="ml-2 text-muted-foreground">
+                                                                {log.previous_value ? `${log.previous_value} → ` : ""}
+                                                                {log.new_value}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[11px] text-muted-foreground shrink-0">
+                                                        {fmtShortDate(log.effective_at)}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )
+                            })()}
                         </CardContent>
                     </Card>
 
@@ -1596,10 +1793,33 @@ export default function CampaignDetailPage() {
                         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
                             <CardTitle className="text-base">Change history ({changeLogs.length})</CardTitle>
                             {canEdit && (
-                                <Button size="sm" variant="outline" onClick={() => setLogModalOpen(true)}>
-                                    <Plus className="mr-1 h-3.5 w-3.5" />
-                                    Log change
-                                </Button>
+                                <div className="flex items-center gap-2">
+                                    <Button
+                                        size="sm"
+                                        className="bg-blue-600 text-white hover:bg-blue-700"
+                                        onClick={() => {
+                                            setPubChanges([makeEmptyPubChange()])
+                                            setPubDate(format(new Date(), "yyyy-MM-dd"))
+                                            setPubTitle("")
+                                            setPubNotes("")
+                                            setPubModalOpen(true)
+                                        }}
+                                    >
+                                        <Plus className="mr-1 h-3.5 w-3.5" />
+                                        Add publication
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                            setAddToPubTarget(null)
+                                            setLogModalOpen(true)
+                                        }}
+                                    >
+                                        <Plus className="mr-1 h-3.5 w-3.5" />
+                                        Log single change
+                                    </Button>
+                                </div>
                             )}
                         </CardHeader>
                         <CardContent className="space-y-3">
@@ -2184,13 +2404,269 @@ export default function CampaignDetailPage() {
                 </form>
             )}
 
-            {/* + Log Change Modal */}
-            <Dialog open={logModalOpen} onOpenChange={setLogModalOpen}>
+            {/* + Add Publication Modal (with multiple changes inside) */}
+            <Dialog open={pubModalOpen} onOpenChange={setPubModalOpen}>
+                <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle>Add Publication (Push to Meta)</DialogTitle>
+                        <p className="text-xs text-muted-foreground">
+                            Group all edits that went out in one Meta push under a single publication. Results roll up to the publication.
+                        </p>
+                    </DialogHeader>
+                    <form onSubmit={handleCreatePublication} className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                                <Label>Published date *</Label>
+                                <Input
+                                    type="date"
+                                    value={pubDate}
+                                    onChange={(e) => setPubDate(e.target.value)}
+                                    required
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label>Publication title (optional)</Label>
+                                <Input
+                                    value={pubTitle}
+                                    onChange={(e) => setPubTitle(e.target.value)}
+                                    placeholder={`Publication ${(publications[0]?.publication_number ?? 0) + 1} (auto)`}
+                                />
+                            </div>
+                        </div>
+
+                        <div className="space-y-2.5">
+                            <div className="flex items-center justify-between">
+                                <Label className="text-sm font-semibold">
+                                    Changes in this publication ({pubChanges.length})
+                                </Label>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-xs"
+                                    onClick={() => setPubChanges((prev) => [...prev, makeEmptyPubChange()])}
+                                >
+                                    <Plus className="mr-1 h-3 w-3" />
+                                    Add another change
+                                </Button>
+                            </div>
+
+                            <div className="space-y-3">
+                                {pubChanges.map((draft, idx) => (
+                                    <div
+                                        key={draft.key}
+                                        className="rounded-lg border border-l-[3px] border-l-indigo-400 bg-muted/20 p-3.5 space-y-3"
+                                    >
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-xs font-semibold text-foreground">
+                                                Change #{idx + 1}
+                                            </span>
+                                            {pubChanges.length > 1 && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                                                    onClick={() =>
+                                                        setPubChanges((prev) => prev.filter((item) => item.key !== draft.key))
+                                                    }
+                                                >
+                                                    <Trash2 className="mr-1 h-3 w-3" />
+                                                    Remove
+                                                </Button>
+                                            )}
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">Category</Label>
+                                                <Select
+                                                    value={draft.category}
+                                                    onValueChange={(v) =>
+                                                        setPubChanges((prev) =>
+                                                            prev.map((it) =>
+                                                                it.key === draft.key ? { ...it, category: v as ChangeCategory } : it
+                                                            )
+                                                        )
+                                                    }
+                                                >
+                                                    <SelectTrigger className="h-8 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="offer">Offer</SelectItem>
+                                                        <SelectItem value="audience">Audience</SelectItem>
+                                                        <SelectItem value="creative">Creative</SelectItem>
+                                                        <SelectItem value="budget">Budget</SelectItem>
+                                                        <SelectItem value="ad_copy">Ad copy</SelectItem>
+                                                        <SelectItem value="schedule">Schedule</SelectItem>
+                                                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                                                        <SelectItem value="other">Other</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                            <div className="sm:col-span-2 space-y-1">
+                                                <Label className="text-xs">Change summary *</Label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    value={draft.summary}
+                                                    onChange={(e) =>
+                                                        setPubChanges((prev) =>
+                                                            prev.map((it) =>
+                                                                it.key === draft.key ? { ...it, summary: e.target.value } : it
+                                                            )
+                                                        )
+                                                    }
+                                                    placeholder="e.g. Tested $1,000 down-payment callout"
+                                                    required
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">From (previous)</Label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    value={draft.previous_value}
+                                                    onChange={(e) =>
+                                                        setPubChanges((prev) =>
+                                                            prev.map((it) =>
+                                                                it.key === draft.key ? { ...it, previous_value: e.target.value } : it
+                                                            )
+                                                        )
+                                                    }
+                                                    placeholder="e.g. Bajo pago inicial disponible"
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label className="text-xs">To (new)</Label>
+                                                <Input
+                                                    className="h-8 text-xs"
+                                                    value={draft.new_value}
+                                                    onChange={(e) =>
+                                                        setPubChanges((prev) =>
+                                                            prev.map((it) =>
+                                                                it.key === draft.key ? { ...it, new_value: e.target.value } : it
+                                                            )
+                                                        )
+                                                    }
+                                                    placeholder="e.g. Desde $1,000 de enganche + Sin crédito OK"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-xs">Why / Description</Label>
+                                            <Textarea
+                                                rows={2}
+                                                className="text-xs"
+                                                value={draft.reason}
+                                                onChange={(e) =>
+                                                    setPubChanges((prev) =>
+                                                        prev.map((it) =>
+                                                            it.key === draft.key ? { ...it, reason: e.target.value } : it
+                                                        )
+                                                    )
+                                                }
+                                                placeholder="e.g. A concrete down-payment number in the Meta ad copy to improve buyer qualification."
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <Label className="text-xs">Video (optional — upload or paste link)</Label>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <Input
+                                                    className="h-8 text-xs flex-1 min-w-[180px]"
+                                                    value={draft.video_url}
+                                                    disabled={Boolean(draft.videoFile)}
+                                                    onChange={(e) =>
+                                                        setPubChanges((prev) =>
+                                                            prev.map((it) =>
+                                                                it.key === draft.key ? { ...it, video_url: e.target.value } : it
+                                                            )
+                                                        )
+                                                    }
+                                                    placeholder="https://… (or upload MP4/MOV/WebM)"
+                                                />
+                                                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-muted">
+                                                    <Upload className="h-3.5 w-3.5" />
+                                                    <span>{draft.videoFile ? draft.videoFile.name.slice(0, 18) : "Upload video"}</span>
+                                                    <input
+                                                        type="file"
+                                                        accept="video/*"
+                                                        className="hidden"
+                                                        onChange={(e) => {
+                                                            const file = e.target.files?.[0] || null
+                                                            setPubChanges((prev) =>
+                                                                prev.map((it) =>
+                                                                    it.key === draft.key
+                                                                        ? { ...it, videoFile: file, video_url: file ? "" : it.video_url }
+                                                                        : it
+                                                                )
+                                                            )
+                                                        }}
+                                                    />
+                                                </label>
+                                                {draft.videoFile && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        className="h-8 px-2 text-xs"
+                                                        onClick={() =>
+                                                            setPubChanges((prev) =>
+                                                                prev.map((it) =>
+                                                                    it.key === draft.key ? { ...it, videoFile: null } : it
+                                                                )
+                                                            )
+                                                        }
+                                                    >
+                                                        Clear
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setPubModalOpen(false)}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={pubSaving}
+                                className="bg-blue-600 text-white hover:bg-blue-700"
+                            >
+                                {pubSaving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                                Save publication ({pubChanges.filter((c) => c.summary.trim()).length || pubChanges.length} changes)
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* + Log Change Modal (also used for "+ Add change" inside an existing Publication) */}
+            <Dialog
+                open={logModalOpen}
+                onOpenChange={(open) => {
+                    setLogModalOpen(open)
+                    if (!open) setAddToPubTarget(null)
+                }}
+            >
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>Log campaign change</DialogTitle>
+                        <DialogTitle>
+                            {addToPubTarget
+                                ? `Add change to ${addToPubTarget.title || `Publication ${addToPubTarget.publication_number}`}`
+                                : "Log campaign change"}
+                        </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={handleLogChange} className="space-y-4">
+                        {!addToPubTarget && (
                         <div className="space-y-1.5">
                             <Label>Change type *</Label>
                             <div className="grid grid-cols-2 gap-2">
@@ -2216,6 +2692,7 @@ export default function CampaignDetailPage() {
                                 ))}
                             </div>
                         </div>
+                        )}
                         <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1.5">
                                 <Label>Category</Label>
@@ -2227,6 +2704,9 @@ export default function CampaignDetailPage() {
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
+                                        <SelectItem value="offer">Offer</SelectItem>
+                                        <SelectItem value="audience">Audience</SelectItem>
+                                        <SelectItem value="creative">Creative</SelectItem>
                                         <SelectItem value="budget">Budget</SelectItem>
                                         <SelectItem value="audience">Audience / Message</SelectItem>
                                         <SelectItem value="ad_copy">Ad copy</SelectItem>
