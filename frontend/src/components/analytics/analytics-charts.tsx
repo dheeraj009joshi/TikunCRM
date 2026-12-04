@@ -11,6 +11,7 @@ import {
     Pie,
     Cell,
     ComposedChart as RechartsComposedChart,
+    LineChart as RechartsLineChart,
     Line,
     XAxis,
     YAxis,
@@ -185,6 +186,69 @@ export function AnalyticsBarChart({
                         )
                     })}
                 </RechartsBarChart>
+            </ResponsiveContainer>
+        </div>
+    )
+}
+
+export interface AnalyticsLineChartProps {
+    data: Array<Record<string, unknown>>
+    index: string
+    categories: string[]
+    colors?: string[]
+    height?: number
+    valueFormatter?: (v: number) => string
+}
+
+export function AnalyticsLineChart({
+    data,
+    index,
+    categories,
+    colors = ["blue", "amber", "emerald", "violet"],
+    height = 260,
+    valueFormatter,
+}: AnalyticsLineChartProps) {
+    return (
+        <div style={{ width: "100%", height }}>
+            <ResponsiveContainer width="100%" height="100%">
+                <RechartsLineChart data={data} margin={{ top: 8, right: 16, left: -12, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.1} vertical={false} />
+                    <XAxis
+                        dataKey={index}
+                        tick={{ fontSize: 11, fill: "currentColor", opacity: 0.7 }}
+                        axisLine={false}
+                        tickLine={false}
+                        interval="preserveStartEnd"
+                    />
+                    <YAxis
+                        tick={{ fontSize: 11, fill: "currentColor", opacity: 0.65 }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={valueFormatter}
+                    />
+                    <Tooltip content={<ChartTooltip valueFormatter={valueFormatter} />} />
+                    {categories.length > 1 && (
+                        <Legend
+                            iconType="circle"
+                            iconSize={8}
+                            wrapperStyle={{ fontSize: 12, paddingTop: 6 }}
+                        />
+                    )}
+                    {categories.map((cat, i) => {
+                        const stroke = resolveColor(colors[i] ?? "", i)
+                        return (
+                            <Line
+                                key={cat}
+                                type="monotone"
+                                dataKey={cat}
+                                stroke={stroke}
+                                strokeWidth={2.5}
+                                dot={{ r: 3.5, strokeWidth: 2, fill: "#ffffff", stroke }}
+                                activeDot={{ r: 5, strokeWidth: 0, fill: stroke }}
+                            />
+                        )
+                    })}
+                </RechartsLineChart>
             </ResponsiveContainer>
         </div>
     )

@@ -156,6 +156,7 @@ class TeamActivityResponse(BaseModel):
 class DealershipSummary(BaseModel):
     total_leads: int
     total_notes: int
+    total_calls: int = 0
     total_appointments: int
     total_follow_ups: int
     active_leads: int
@@ -1134,6 +1135,7 @@ async def get_dealership_analysis(
 
     if no_matching_leads:
         total_notes = 0
+        total_calls = 0
     else:
         total_notes_result = await db.execute(
             select(func.count()).select_from(Activity).where(
@@ -1141,6 +1143,21 @@ async def get_dealership_analysis(
             )
         )
         total_notes = total_notes_result.scalar() or 0
+
+        call_filters = [CallLog.dealership_id == resolved_dealership_id]
+        if overview_actor_ids:
+            call_filters.append(CallLog.user_id.in_(overview_actor_ids))
+        call_lead_scope_all = _matching_lead_scope(CallLog.lead_id)
+        if call_lead_scope_all is not None:
+            call_filters.append(call_lead_scope_all)
+        if activity_date_from is not None:
+            call_filters.append(CallLog.started_at >= activity_date_from)
+        if activity_date_to is not None:
+            call_filters.append(CallLog.started_at <= activity_date_to)
+        total_calls_result = await db.execute(
+            select(func.count()).select_from(CallLog).where(and_(*call_filters))
+        )
+        total_calls = total_calls_result.scalar() or 0
 
     appt_filters = [Appointment.dealership_id == resolved_dealership_id]
     if overview_actor_ids:
@@ -1291,6 +1308,7 @@ async def get_dealership_analysis(
     summary = DealershipSummary(
         total_leads=total_leads,
         total_notes=total_notes,
+        total_calls=total_calls,
         total_appointments=total_appointments,
         total_follow_ups=total_follow_ups,
         active_leads=active_leads,
@@ -1805,11 +1823,22 @@ async def get_dealership_analysis(
     dow_checkins = {i: 0 for i in range(7)}
     if activity_date_from is not None and activity_date_to is not None and not no_matching_leads:
         # PostgreSQL extract('isodow', ...) returns 1=Mon .. 7=Sun
-        local_appt_ts = func.timezone("America/New_York", Appointment.created_at)
+        # Use scheduled_at (the day the appointment is set FOR, not created_at when it was booked)
+        local_appt_ts = func.timezone("America/New_York", Appointment.scheduled_at)
+        dow_appt_filters = [
+            Appointment.dealership_id == resolved_dealership_id,
+            Appointment.scheduled_at >= activity_date_from,
+            Appointment.scheduled_at <= activity_date_to,
+            Appointment.status.in_(APPOINTMENT_SET_STATUSES),
+        ]
+        if overview_actor_ids:
+            dow_appt_filters.append(Appointment.scheduled_by.in_(overview_actor_ids))
+        if appt_lead_scope is not None:
+            dow_appt_filters.append(appt_lead_scope)
         dow_appt_res = await db.execute(
             select(extract("isodow", local_appt_ts).label("d"), func.count())
             .select_from(Appointment)
-            .where(and_(appt_filters_base, Appointment.status.in_(APPOINTMENT_SET_STATUSES)))
+            .where(and_(*dow_appt_filters))
             .group_by("d")
         )
         for d_val, cnt in dow_appt_res.all():

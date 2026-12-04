@@ -86,6 +86,7 @@ export interface TeamActivityResponse {
 export interface DealershipSummary {
     total_leads: number;
     total_notes: number;
+    total_calls?: number;
     total_appointments: number;
     total_follow_ups: number;
     active_leads: number;

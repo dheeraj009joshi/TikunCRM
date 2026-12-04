@@ -51,6 +51,7 @@ import {
     X,
     Flame,
     TrendingUp,
+    Phone,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { useRole } from "@/hooks/use-role"
@@ -63,16 +64,8 @@ import {
     type PartnerStoreSoldRow,
     type PartnerStoreCheckInRow,
     type AnalyticsFilters,
-    type LeadsOverTimeResponse,
-    type LeadsByStageResponse,
-    type LeadsBySourceResponse,
-    type ActivitiesOverTimeResponse,
 } from "@/services/reports-service"
-import {
-    AnalyticsBarChart,
-    AnalyticsAreaChart,
-    AnalyticsDonutChart,
-} from "@/components/analytics/analytics-charts"
+import { AnalyticsBarChart, AnalyticsLineChart } from "@/components/analytics/analytics-charts"
 import { PartnerStoreService, type PartnerStore } from "@/services/partner-store-service"
 import { TeamService } from "@/services/team-service"
 import { LeadStageService, type LeadStage } from "@/services/lead-stage-service"
@@ -503,10 +496,6 @@ function AnalyticsPageContent() {
         router.replace(target, { scroll: false })
     }
     const [analysis, setAnalysis] = React.useState<DealershipAnalysisResponse | null>(null)
-    const [leadsOverTime, setLeadsOverTime] = React.useState<LeadsOverTimeResponse | null>(null)
-    const [leadsByStage, setLeadsByStage] = React.useState<LeadsByStageResponse | null>(null)
-    const [leadsBySource, setLeadsBySource] = React.useState<LeadsBySourceResponse | null>(null)
-    const [activitiesOverTime, setActivitiesOverTime] = React.useState<ActivitiesOverTimeResponse | null>(null)
     const [loading, setLoading] = React.useState(true)
     const [error, setError] = React.useState<string | null>(null)
 
@@ -592,18 +581,8 @@ function AnalyticsPageContent() {
         setError(null)
         const filters = buildFilters(dateFrom, dateTo, singleDate, dateMode, effectiveDealershipId, assignedTo, bdcAgentId, source, stageId, partnerStoreId)
         try {
-            const [analysisRes, overTimeRes, byStageRes, bySourceRes, activitiesRes] = await Promise.all([
-                ReportsService.getDealershipAnalysis(filters),
-                ReportsService.getLeadsOverTime(filters, "day"),
-                ReportsService.getLeadsByStage(filters),
-                ReportsService.getLeadsBySource(filters),
-                ReportsService.getActivitiesOverTime(filters),
-            ])
+            const analysisRes = await ReportsService.getDealershipAnalysis(filters)
             setAnalysis(analysisRes)
-            setLeadsOverTime(overTimeRes)
-            setLeadsByStage(byStageRes)
-            setLeadsBySource(bySourceRes)
-            setActivitiesOverTime(activitiesRes)
         } catch (e: unknown) {
             const message =
                 e && typeof e === "object" && "response" in e
@@ -1006,13 +985,13 @@ function AnalyticsPageContent() {
                         {/* Secondary Activity Strip */}
                         <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border/60 bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">
                             <span className="inline-flex items-center gap-1.5">
-                                <FileText className="h-3.5 w-3.5" />
-                                Notes added: <strong className="text-foreground tabular-nums">{analysis.summary.total_notes.toLocaleString()}</strong>
+                                <Phone className="h-3.5 w-3.5" />
+                                Calls: <strong className="text-foreground tabular-nums">{(analysis.summary.total_calls ?? 0).toLocaleString()}</strong>
                             </span>
                             <span className="text-border">|</span>
                             <span className="inline-flex items-center gap-1.5">
-                                <ClipboardList className="h-3.5 w-3.5" />
-                                Follow-ups: <strong className="text-foreground tabular-nums">{analysis.summary.total_follow_ups.toLocaleString()}</strong>
+                                <FileText className="h-3.5 w-3.5" />
+                                Notes added: <strong className="text-foreground tabular-nums">{analysis.summary.total_notes.toLocaleString()}</strong>
                             </span>
                         </div>
 
@@ -1025,22 +1004,21 @@ function AnalyticsPageContent() {
                                         Performance Over Time (Monthly)
                                     </CardTitle>
                                     <p className="text-xs text-muted-foreground">
-                                        Compare leads, appointments set, check-ins, and conversions across the last 6 months
+                                        Compare appointments set, check-ins, and conversions across the last 6 months
                                     </p>
                                 </CardHeader>
                                 <CardContent>
                                     {analysis.monthly_trend && analysis.monthly_trend.length > 0 ? (
-                                        <AnalyticsBarChart
+                                        <AnalyticsLineChart
                                             data={analysis.monthly_trend.map((m) => ({
                                                 Month: m.label,
-                                                Leads: m.leads,
                                                 "Appts Set": m.appointments_set,
                                                 "Check-ins": m.check_ins,
                                                 Converted: m.converted,
                                             }))}
                                             index="Month"
-                                            categories={["Leads", "Appts Set", "Check-ins", "Converted"]}
-                                            colors={["slate", "blue", "amber", "emerald"]}
+                                            categories={["Appts Set", "Check-ins", "Converted"]}
+                                            colors={["blue", "amber", "emerald"]}
                                             height={260}
                                             valueFormatter={(v) => v.toLocaleString()}
                                         />
@@ -1057,7 +1035,7 @@ function AnalyticsPageContent() {
                                         Hot Days (Day-of-Week Grid)
                                     </CardTitle>
                                     <p className="text-xs text-muted-foreground">
-                                        When appointments are set vs. when customers check in
+                                        Appointments scheduled on each day vs. showroom check-ins
                                     </p>
                                 </CardHeader>
                                 <CardContent className="space-y-4">
@@ -1118,101 +1096,6 @@ function AnalyticsPageContent() {
                                 </CardContent>
                             </Card>
                         </div>
-                    </div>
-
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <Card className="border-border/70 shadow-sm">
-                            <CardHeader className="pb-2">
-                                <CardTitle className="text-base">Leads Over Time</CardTitle>
-                                <p className="text-xs text-muted-foreground">Created vs. converted by day</p>
-                            </CardHeader>
-                            <CardContent>
-                                {leadsOverTime && leadsOverTime.series.length > 0 ? (
-                                    <AnalyticsAreaChart
-                                        data={leadsOverTime.series.map((d) => ({
-                                            date: d.date,
-                                            Created: d.leads_created,
-                                            Converted: d.leads_converted,
-                                        }))}
-                                        index="date"
-                                        categories={["Created", "Converted"]}
-                                        colors={["blue", "emerald"]}
-                                        height={250}
-                                        valueFormatter={(v) => v.toLocaleString()}
-                                    />
-                                ) : (
-                                    <p className="text-sm text-muted-foreground py-8 text-center">No data for selected filters</p>
-                                )}
-                            </CardContent>
-                        </Card>
-                        <Card className="border-border/70 shadow-sm">
-                            <CardHeader className="pb-2">
-                                <CardTitle className="text-base">Leads by Stage</CardTitle>
-                                <p className="text-xs text-muted-foreground">Current pipeline distribution</p>
-                            </CardHeader>
-                            <CardContent>
-                                {leadsByStage && leadsByStage.items.length > 0 ? (
-                                    <AnalyticsDonutChart
-                                        data={leadsByStage.items.map((item) => ({
-                                            name: item.stage_name,
-                                            value: item.count,
-                                        }))}
-                                        colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
-                                        height={230}
-                                        centerLabel="Leads"
-                                    />
-                                ) : (
-                                    <p className="text-sm text-muted-foreground py-8 text-center">No data for selected filters</p>
-                                )}
-                            </CardContent>
-                        </Card>
-                    </div>
-
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <Card className="border-border/70 shadow-sm">
-                            <CardHeader className="pb-2">
-                                <CardTitle className="text-base">Leads by Source</CardTitle>
-                                <p className="text-xs text-muted-foreground">Inbound channel mix</p>
-                            </CardHeader>
-                            <CardContent>
-                                {leadsBySource && leadsBySource.items.length > 0 ? (
-                                    <AnalyticsDonutChart
-                                        data={leadsBySource.items.map((item) => ({
-                                            name: item.source.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-                                            value: item.count,
-                                        }))}
-                                        colors={["emerald", "blue", "amber", "violet", "rose", "teal"]}
-                                        height={230}
-                                        centerLabel="Sources"
-                                    />
-                                ) : (
-                                    <p className="text-sm text-muted-foreground py-8 text-center">No data for selected filters</p>
-                                )}
-                            </CardContent>
-                        </Card>
-                        <Card className="border-border/70 shadow-sm">
-                            <CardHeader className="pb-2">
-                                <CardTitle className="text-base">Notes Over Time</CardTitle>
-                                <p className="text-xs text-muted-foreground">Daily team notes activity</p>
-                            </CardHeader>
-                            <CardContent>
-                                {activitiesOverTime && activitiesOverTime.series.length > 0 ? (
-                                    <AnalyticsBarChart
-                                        data={activitiesOverTime.series.map((d) => ({
-                                            date: d.date,
-                                            Notes: d.notes,
-                                        }))}
-                                        index="date"
-                                        categories={["Notes"]}
-                                        colors={["emerald"]}
-                                        height={250}
-                                        valueFormatter={(v) => v.toLocaleString()}
-                                    />
-                                ) : (
-                                    <p className="text-sm text-muted-foreground py-8 text-center">No data for selected filters</p>
-                                )}
-                            </CardContent>
-                        </Card>
                     </div>
 
                     <Card>
