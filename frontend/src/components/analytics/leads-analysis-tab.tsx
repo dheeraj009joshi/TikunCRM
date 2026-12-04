@@ -197,6 +197,122 @@ function toggleValue(list: string[], value: string): string[] {
     return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
 
+const CHANGE_CATEGORY_META: Record<string, { label: string; className: string }> = {
+    creative: {
+        label: "Creative",
+        className: "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300",
+    },
+    budget: {
+        label: "Budget",
+        className: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300",
+    },
+    audience: {
+        label: "Audience",
+        className: "border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300",
+    },
+    offer: {
+        label: "Offer",
+        className: "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
+    },
+    schedule: {
+        label: "Schedule",
+        className: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300",
+    },
+    status: {
+        label: "Status",
+        className: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300",
+    },
+    display_name: {
+        label: "Name",
+        className: "border-slate-300 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300",
+    },
+    other: {
+        label: "General",
+        className: "border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300",
+    },
+}
+
+function getEmbeddedVideoInfo(rawUrl: string): { kind: "native" | "iframe" | "link"; src: string } {
+    const url = rawUrl.trim()
+    const clean = url.split("?")[0].toLowerCase()
+    if (
+        /\.(mp4|webm|mov|m4v|ogg|3gp)$/.test(clean) ||
+        clean.includes(".blob.core.windows.net/")
+    ) {
+        return { kind: "native", src: url }
+    }
+    const gdrive = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/)
+    if (gdrive) {
+        return { kind: "iframe", src: `https://drive.google.com/file/d/${gdrive[1]}/preview` }
+    }
+    const yt =
+        url.match(/youtube\.com\/watch\?v=([a-zA-Z0-9_-]+)/) ||
+        url.match(/youtu\.be\/([a-zA-Z0-9_-]+)/) ||
+        url.match(/youtube\.com\/shorts\/([a-zA-Z0-9_-]+)/)
+    if (yt) {
+        return { kind: "iframe", src: `https://www.youtube.com/embed/${yt[1]}` }
+    }
+    const loom = url.match(/loom\.com\/share\/([a-zA-Z0-9]+)/)
+    if (loom) {
+        return { kind: "iframe", src: `https://www.loom.com/embed/${loom[1]}` }
+    }
+    const vimeo = url.match(/vimeo\.com\/(\d+)/)
+    if (vimeo) {
+        return { kind: "iframe", src: `https://player.vimeo.com/video/${vimeo[1]}` }
+    }
+    return { kind: "link", src: url }
+}
+
+function EmbeddedChangeVideo({ url }: { url: string }) {
+    const info = getEmbeddedVideoInfo(url)
+    if (info.kind === "native") {
+        return (
+            <div
+                className="mt-2 w-full max-w-sm overflow-hidden rounded-lg border bg-black shadow-sm"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <video
+                    controls
+                    playsInline
+                    preload="metadata"
+                    src={info.src}
+                    className="max-h-64 w-full object-contain bg-black"
+                />
+            </div>
+        )
+    }
+    if (info.kind === "iframe") {
+        return (
+            <div
+                className="mt-2 w-full max-w-md overflow-hidden rounded-lg border bg-black shadow-sm aspect-video"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <iframe
+                    src={info.src}
+                    title="Campaign change video"
+                    className="h-full w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                    allowFullScreen
+                />
+            </div>
+        )
+    }
+    return (
+        <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
+            <a
+                href={info.src}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-muted dark:text-emerald-400"
+            >
+                <Video className="h-3.5 w-3.5" />
+                Open external video folder / link
+                <ExternalLink className="h-3 w-3" />
+            </a>
+        </div>
+    )
+}
+
 function MultiFilterSelect({
     label,
     emptyLabel,
@@ -2113,84 +2229,132 @@ export function LeadsAnalysisTab({
 
                                                                         return (
                                                                             <div className="space-y-3">
-                                                                                <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                                                                                <div className="grid grid-cols-1 gap-2.5 max-h-[540px] overflow-y-auto pr-1">
                                                                                     {row.change_history.map((ch) => {
                                                                                         const isChecked = selectedSet.has(ch.change_log_id)
-                                                                                        const windowLabel = `${fmtShortDate(ch.effective_at)} → ${ch.removed_at ? fmtShortDate(ch.removed_at) : "Ongoing"}`
+                                                                                        const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
+                                                                                        const isRemoved = Boolean(ch.removed_at)
+                                                                                        const windowLabel = ch.removed_at
+                                                                                            ? `Removed · ${fmtShortDate(ch.effective_at)} → ${fmtShortDate(ch.removed_at)}`
+                                                                                            : `Active · Since ${fmtShortDate(ch.effective_at)}`
                                                                                         return (
-                                                                                            <label
+                                                                                            <div
                                                                                                 key={ch.change_log_id}
                                                                                                 className={cn(
-                                                                                                    "flex items-start gap-2.5 rounded-md border px-3 py-2 text-xs cursor-pointer transition-colors",
+                                                                                                    "rounded-lg border p-3 text-xs transition-colors",
                                                                                                     isChecked
-                                                                                                        ? "border-primary/60 bg-primary/5"
-                                                                                                        : "bg-muted/20 hover:bg-muted/40"
+                                                                                                        ? "border-primary/70 bg-primary/5 shadow-xs"
+                                                                                                        : "bg-background hover:bg-muted/25"
                                                                                                 )}
                                                                                             >
-                                                                                                <Checkbox
-                                                                                                    checked={isChecked}
-                                                                                                    onCheckedChange={() => toggleChange(ch.change_log_id)}
-                                                                                                    className="mt-0.5"
-                                                                                                />
-                                                                                                <div className="flex-1 min-w-0 space-y-1">
-                                                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                                                        <div className="flex flex-wrap items-center gap-1.5">
-                                                                                                            <span className="font-semibold text-foreground">{ch.summary}</span>
-                                                                                                            <Badge variant="outline" className="text-[10px] h-4 px-1.5 capitalize">
-                                                                                                                {ch.category.replace("_", " ")}
-                                                                                                            </Badge>
-                                                                                                            <Badge
-                                                                                                                variant={ch.removed_at ? "secondary" : "outline"}
-                                                                                                                className={cn(
-                                                                                                                    "text-[10px] h-4 px-1.5",
-                                                                                                                    !ch.removed_at && "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                                                                                                                )}
-                                                                                                            >
-                                                                                                                {windowLabel}
-                                                                                                            </Badge>
-                                                                                                            {ch.video_url && (
-                                                                                                                <a
-                                                                                                                    href={ch.video_url}
-                                                                                                                    target="_blank"
-                                                                                                                    rel="noreferrer"
-                                                                                                                    onClick={(e) => e.stopPropagation()}
-                                                                                                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                                                                                                <div className="flex items-start gap-2.5">
+                                                                                                    <Checkbox
+                                                                                                        checked={isChecked}
+                                                                                                        onCheckedChange={() => toggleChange(ch.change_log_id)}
+                                                                                                        className="mt-0.5 shrink-0"
+                                                                                                        aria-label={`Compare ${ch.summary}`}
+                                                                                                    />
+                                                                                                    <div className="flex-1 min-w-0 space-y-2">
+                                                                                                        {/* Header row: title + category + status window + quick funnel counts */}
+                                                                                                        <div
+                                                                                                            className="flex flex-wrap items-start justify-between gap-2 cursor-pointer"
+                                                                                                            onClick={() => toggleChange(ch.change_log_id)}
+                                                                                                        >
+                                                                                                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                                                                                                <Badge
+                                                                                                                    variant="outline"
+                                                                                                                    className={cn("text-[10px] h-5 px-2 font-semibold", catMeta.className)}
                                                                                                                 >
-                                                                                                                    <Video className="h-3 w-3" />
-                                                                                                                    Video
-                                                                                                                </a>
-                                                                                                            )}
-                                                                                                        </div>
-                                                                                                        <span className="text-[11px] font-medium text-muted-foreground shrink-0">
-                                                                                                            {ch.leads} lead{ch.leads === 1 ? "" : "s"} · {ch.converted} sold
-                                                                                                        </span>
-                                                                                                    </div>
-                                                                                                    {(ch.previous_value || ch.new_value) && (
-                                                                                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                                                                                            {ch.previous_value && (
-                                                                                                                <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">{ch.previous_value}</span>
-                                                                                                            )}
-                                                                                                            {ch.previous_value && ch.new_value && <span className="text-muted-foreground">→</span>}
-                                                                                                            {ch.new_value && (
-                                                                                                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
-                                                                                                                    {ch.new_value}
+                                                                                                                    {catMeta.label}
+                                                                                                                </Badge>
+                                                                                                                <span className="text-[13px] font-semibold text-foreground leading-snug">
+                                                                                                                    {ch.summary}
                                                                                                                 </span>
-                                                                                                            )}
+                                                                                                                <Badge
+                                                                                                                    variant="outline"
+                                                                                                                    className={cn(
+                                                                                                                        "text-[10px] h-5 px-2 font-medium",
+                                                                                                                        isRemoved
+                                                                                                                            ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                                                                                                                            : "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                                                                                                    )}
+                                                                                                                >
+                                                                                                                    {windowLabel}
+                                                                                                                </Badge>
+                                                                                                                {ch.created_by_name && (
+                                                                                                                    <span className="text-[11px] text-muted-foreground">
+                                                                                                                        by {ch.created_by_name}
+                                                                                                                    </span>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                                                                                                <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">
+                                                                                                                    {ch.leads} lead{ch.leads === 1 ? "" : "s"}
+                                                                                                                </span>
+                                                                                                                <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-blue-800 dark:bg-blue-950/50 dark:text-blue-300">
+                                                                                                                    {ch.worked} worked
+                                                                                                                </span>
+                                                                                                                <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                                                                                                                    {ch.appt_set} appt
+                                                                                                                </span>
+                                                                                                                <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                                                                                                    {ch.converted} sold
+                                                                                                                </span>
+                                                                                                            </div>
                                                                                                         </div>
-                                                                                                    )}
-                                                                                                    {ch.reason && (
-                                                                                                        <div className="text-[11px] text-muted-foreground">
-                                                                                                            <span className="font-medium text-foreground">Reason made:</span> {ch.reason}
-                                                                                                        </div>
-                                                                                                    )}
-                                                                                                    {ch.removed_at && (
-                                                                                                        <div className="text-[11px] text-amber-800 dark:text-amber-300">
-                                                                                                            <span className="font-medium">Removed {fmtShortDate(ch.removed_at)}</span>
-                                                                                                            {ch.removal_reason ? ` — ${ch.removal_reason}` : ""}
-                                                                                                        </div>
-                                                                                                    )}
+
+                                                                                                        {/* Before -> After diff */}
+                                                                                                        {(ch.previous_value || ch.new_value) && (
+                                                                                                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                                                                                {ch.previous_value && (
+                                                                                                                    <span className="inline-flex items-center gap-1 rounded border bg-muted/60 px-2 py-0.5 text-muted-foreground">
+                                                                                                                        <span className="font-semibold uppercase text-[9px] tracking-wide">Before</span>
+                                                                                                                        <span>{ch.previous_value}</span>
+                                                                                                                    </span>
+                                                                                                                )}
+                                                                                                                {ch.previous_value && ch.new_value && (
+                                                                                                                    <span className="text-muted-foreground font-semibold">→</span>
+                                                                                                                )}
+                                                                                                                {ch.new_value && (
+                                                                                                                    <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 font-medium text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+                                                                                                                        <span className="font-semibold uppercase text-[9px] tracking-wide opacity-80">After</span>
+                                                                                                                        <span>{ch.new_value}</span>
+                                                                                                                    </span>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                        )}
+
+                                                                                                        {/* Reason */}
+                                                                                                        {ch.reason && (
+                                                                                                            <div className="rounded-md bg-muted/30 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                                                                                                                <span className="font-semibold text-foreground">Why this change was made: </span>
+                                                                                                                {ch.reason}
+                                                                                                            </div>
+                                                                                                        )}
+
+                                                                                                        {/* Removal callout */}
+                                                                                                        {ch.removed_at && (
+                                                                                                            <div className="rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                                                                                                                <span className="font-semibold">
+                                                                                                                    Removed on {fmtShortDate(ch.removed_at)}
+                                                                                                                </span>
+                                                                                                                {ch.removal_reason ? ` — ${ch.removal_reason}` : ""}
+                                                                                                            </div>
+                                                                                                        )}
+
+                                                                                                        {/* Inline embedded video player (full-screen supported, no new tab) */}
+                                                                                                        {ch.video_url && (
+                                                                                                            <div className="pt-0.5">
+                                                                                                                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                                                                                                                    <Video className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                                                                                                                    <span>Attached creative / walkthrough video (click fullscreen to expand)</span>
+                                                                                                                </div>
+                                                                                                                <EmbeddedChangeVideo url={ch.video_url} />
+                                                                                                            </div>
+                                                                                                        )}
+                                                                                                    </div>
                                                                                                 </div>
-                                                                                            </label>
+                                                                                            </div>
                                                                                         )
                                                                                     })}
                                                                                 </div>
