@@ -386,6 +386,7 @@ export interface CampaignChangeMatrixRow {
 export interface CampaignMatrixRow {
     campaign_mapping_id?: string | null;
     campaign_name: string;
+    is_active?: boolean;
     brand_category?: string;
     targeting_message?: string | null;
     leads: number;
@@ -495,6 +496,7 @@ export interface LeadCohortAnalysisResponse {
     bdc_mode: "activity" | "cohort";
     include_returning: boolean;
     available_campaigns: string[];
+    available_campaign_options?: Array<{ name: string; is_active: boolean }>;
     available_brands?: string[];
     summary: CohortSummary;
     funnel: CohortFunnelStep[];

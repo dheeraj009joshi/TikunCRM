@@ -208,7 +208,7 @@ function MultiFilterSelect({
     label: string
     emptyLabel: string
     className?: string
-    options: Array<{ value: string; label: string }>
+    options: Array<{ value: string; label: string; muted?: boolean; dotColor?: "emerald" | "muted"; badge?: string }>
     selected: string[]
     onChange: (next: string[]) => void
 }) {
@@ -263,11 +263,29 @@ function MultiFilterSelect({
                                 <button
                                     key={option.value}
                                     type="button"
-                                    className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted"
+                                    className={cn(
+                                        "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted",
+                                        option.muted && "text-muted-foreground"
+                                    )}
                                     onClick={() => onChange(toggleValue(selected, option.value))}
                                 >
                                     <Checkbox checked={selectedSet.has(option.value)} className="pointer-events-none" tabIndex={-1} />
-                                    <span className="truncate">{option.label}</span>
+                                    {option.dotColor && (
+                                        <span
+                                            className={cn(
+                                                "h-2 w-2 shrink-0 rounded-full",
+                                                option.dotColor === "emerald"
+                                                    ? "bg-emerald-500"
+                                                    : "bg-muted-foreground/40"
+                                            )}
+                                        />
+                                    )}
+                                    <span className="truncate flex-1">{option.label}</span>
+                                    {option.badge && (
+                                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                            {option.badge}
+                                        </span>
+                                    )}
                                 </button>
                             ))
                         )}
@@ -1103,9 +1121,19 @@ export function LeadsAnalysisTab({
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <MultiFilterSelect
                                     label="Campaign"
-                                    emptyLabel="All active campaigns"
+                                    emptyLabel="All campaigns"
                                     className="w-full"
-                                    options={(data?.available_campaigns ?? []).map((name) => ({ value: name, label: name }))}
+                                    options={
+                                        data?.available_campaign_options && data.available_campaign_options.length > 0
+                                            ? data.available_campaign_options.map((opt) => ({
+                                                  value: opt.name,
+                                                  label: opt.name,
+                                                  muted: !opt.is_active,
+                                                  dotColor: opt.is_active ? "emerald" : "muted",
+                                                  badge: opt.is_active ? undefined : "Inactive",
+                                              }))
+                                            : (data?.available_campaigns ?? []).map((name) => ({ value: name, label: name }))
+                                    }
                                     selected={campaigns}
                                     onChange={setCampaigns}
                                 />
@@ -1846,7 +1874,31 @@ export function LeadsAnalysisTab({
                                                                     <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
                                                                 )}
                                                             </button>
-                                                            <span className="truncate">{row.campaign_name}</span>
+                                                            <span
+                                                                className={cn(
+                                                                    "h-2 w-2 shrink-0 rounded-full",
+                                                                    row.is_active === false
+                                                                        ? "bg-muted-foreground/40"
+                                                                        : "bg-emerald-500"
+                                                                )}
+                                                                title={row.is_active === false ? "Inactive / past campaign" : "Active campaign"}
+                                                            />
+                                                            <span
+                                                                className={cn(
+                                                                    "truncate",
+                                                                    row.is_active === false && "text-muted-foreground"
+                                                                )}
+                                                            >
+                                                                {row.campaign_name}
+                                                            </span>
+                                                            {row.is_active === false && (
+                                                                <Badge
+                                                                    variant="secondary"
+                                                                    className="text-[10px] px-1.5 py-0 h-4 shrink-0 bg-muted text-muted-foreground border-0"
+                                                                >
+                                                                    Inactive
+                                                                </Badge>
+                                                            )}
                                                             {row.brand_category && (
                                                                 <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 shrink-0">
                                                                     {row.brand_category}

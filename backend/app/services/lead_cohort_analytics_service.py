@@ -283,9 +283,15 @@ class CampaignChangeMatrixRow(BaseModel):
     lost_pct: float = 0.0
 
 
+class CampaignOptionBrief(BaseModel):
+    name: str
+    is_active: bool = True
+
+
 class CampaignMatrixRow(BaseModel):
     campaign_mapping_id: Optional[str] = None
     campaign_name: str
+    is_active: bool = True
     brand_category: str = "General"
     targeting_message: Optional[str] = None
     leads: int
@@ -396,6 +402,7 @@ class LeadCohortAnalysisResponse(BaseModel):
     bdc_mode: str = "activity"
     include_returning: bool = False
     available_campaigns: List[str] = []
+    available_campaign_options: List[CampaignOptionBrief] = []
     available_brands: List[str] = []
     summary: CohortSummary
     funnel: List[CohortFunnelStep]
@@ -718,22 +725,36 @@ async def build_lead_cohort_analysis(
             )
         )
         version_names = {row[0]: row[1] for row in v_res.all()}
-    if mapping_ids:
-        m_res = await db.execute(
-            select(
-                CampaignMapping.id,
-                CampaignMapping.display_name,
-                CampaignMapping.is_active,
-                CampaignMapping.targeting_message,
-            ).where(CampaignMapping.id.in_(mapping_ids))
+    # Load all campaign mappings (active AND paused/inactive) for this scope so
+    # paused campaigns can still be selected in the filter and shown in the matrix.
+    all_mappings_q = select(
+        CampaignMapping.id,
+        CampaignMapping.display_name,
+        CampaignMapping.is_active,
+        CampaignMapping.targeting_message,
+    )
+    if dealership_id:
+        all_mappings_q = all_mappings_q.where(
+            or_(
+                CampaignMapping.dealership_id == dealership_id,
+                CampaignMapping.id.in_(mapping_ids) if mapping_ids else False,
+            )
         )
-        for mid, dname, is_act, tmsg in m_res.all():
-            mapping_names[mid] = dname
-            mapping_messages[mid] = tmsg
-            if is_act:
-                active_mapping_ids.add(mid)
-                if tmsg and dname not in campaign_messages:
-                    campaign_messages[dname] = tmsg
+    m_res = await db.execute(all_mappings_q)
+    campaign_is_active_by_name: Dict[str, bool] = {}
+    for mid, dname, is_act, tmsg in m_res.all():
+        clean_name = (dname or "").strip()
+        if not clean_name:
+            continue
+        mapping_names[mid] = clean_name
+        mapping_messages[mid] = tmsg
+        if is_act:
+            active_mapping_ids.add(mid)
+            campaign_is_active_by_name[clean_name] = True
+        else:
+            campaign_is_active_by_name.setdefault(clean_name, False)
+        if tmsg and clean_name not in campaign_messages:
+            campaign_messages[clean_name] = tmsg
 
     lead_campaign_map: Dict[UUID, str] = {}
     for l in all_period_leads:
@@ -743,17 +764,29 @@ async def build_lead_cohort_analysis(
         else:
             lead_campaign_map[l.id] = _resolve_campaign_name(l, version_names, mapping_names)
 
-    # Only active campaigns appear in the campaign filter dropdown and matrix
-    available_campaigns = sorted(
-        {
-            lead_campaign_map[l.id]
-            for l in all_period_leads
-            if effective_mapping_id_by_lead.get(l.id) in active_mapping_ids
-        },
-        key=str.lower,
-    )
+    # Include ALL campaigns (active + paused + past/historical unmapped campaigns)
+    # in the filter dropdown and matrix. Active campaigns appear first with green dot;
+    # paused/past campaigns appear below in grey marked "Inactive".
+    for l in all_period_leads:
+        cname = (lead_campaign_map.get(l.id) or "").strip()
+        if not cname or cname.lower() == "unattributed":
+            continue
+        eff_mid = effective_mapping_id_by_lead.get(l.id)
+        if eff_mid and eff_mid in active_mapping_ids:
+            campaign_is_active_by_name[cname] = True
+        else:
+            campaign_is_active_by_name.setdefault(cname, False)
 
-    # Filter by any of the selected campaigns (active campaigns only)
+    available_campaign_options = sorted(
+        [
+            CampaignOptionBrief(name=name, is_active=is_act)
+            for name, is_act in campaign_is_active_by_name.items()
+        ],
+        key=lambda o: (0 if o.is_active else 1, o.name.lower()),
+    )
+    available_campaigns = [o.name for o in available_campaign_options]
+
+    # Filter by any of the selected campaigns (supports both active and paused campaigns)
     leads = all_period_leads
     campaign_targets = {
         name.strip().lower()
@@ -764,8 +797,7 @@ async def build_lead_cohort_analysis(
         leads = [
             l
             for l in leads
-            if effective_mapping_id_by_lead.get(l.id) in active_mapping_ids
-            and lead_campaign_map[l.id].lower() in campaign_targets
+            if lead_campaign_map[l.id].lower() in campaign_targets
         ]
 
     bdc_agent_ids = list(dict.fromkeys(aid for aid in (bdc_agent_id or []) if aid))
@@ -1089,11 +1121,11 @@ async def build_lead_cohort_analysis(
 
     for l in leads:
         eff_mid = effective_mapping_id_by_lead.get(l.id)
-        is_active_campaign = eff_mid in active_mapping_ids
+        resolved_cname = (lead_campaign_map.get(l.id) or "").strip()
         cb: Optional[Dict[str, int]] = None
         c_name: Optional[str] = None
-        if is_active_campaign:
-            c_name = lead_campaign_map[l.id]
+        if resolved_cname and resolved_cname.lower() != "unattributed":
+            c_name = resolved_cname
             cb = campaign_buckets[c_name]
             cb["leads"] += 1
             if eff_mid and c_name not in campaign_messages and mapping_messages.get(eff_mid):
@@ -1282,13 +1314,22 @@ async def build_lead_cohort_analysis(
         dname = (mapping_names.get(mid) or "").strip()
         if dname and dname not in mapping_id_by_campaign_name:
             mapping_id_by_campaign_name[dname] = mid
+    for mid, dname in mapping_names.items():
+        clean = (dname or "").strip()
+        if clean and clean not in mapping_id_by_campaign_name:
+            mapping_id_by_campaign_name[clean] = mid
 
+    matrix_mapping_ids = {
+        mapping_id_by_campaign_name[c_name]
+        for c_name in campaign_buckets.keys()
+        if c_name in mapping_id_by_campaign_name
+    }
     change_history_by_mapping: Dict[UUID, List[CampaignChangeMatrixRow]] = defaultdict(list)
     change_leads_map_by_mapping: Dict[UUID, Dict[str, CampaignChangeLeadSummary]] = defaultdict(dict)
-    if active_mapping_ids:
+    if matrix_mapping_ids:
         cl_res = await db.execute(
             select(CampaignChangeLog)
-            .where(CampaignChangeLog.campaign_mapping_id.in_(active_mapping_ids))
+            .where(CampaignChangeLog.campaign_mapping_id.in_(matrix_mapping_ids))
             .order_by(CampaignChangeLog.effective_at.desc(), CampaignChangeLog.created_at.desc())
         )
         all_change_logs = list(cl_res.scalars().all())
@@ -1551,6 +1592,7 @@ async def build_lead_cohort_analysis(
             CampaignMatrixRow(
                 campaign_mapping_id=str(c_mid) if c_mid else None,
                 campaign_name=c_name,
+                is_active=campaign_is_active_by_name.get(c_name, True),
                 brand_category=_infer_brand_category(c_name),
                 targeting_message=campaign_messages.get(c_name),
                 leads=n,
@@ -1704,6 +1746,7 @@ async def build_lead_cohort_analysis(
         bdc_mode=mode,
         include_returning=include_returning,
         available_campaigns=available_campaigns,
+        available_campaign_options=available_campaign_options,
         available_brands=available_brands,
         summary=summary,
         funnel=funnel,
