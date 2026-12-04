@@ -257,6 +257,7 @@ class DealershipAnalysisResponse(BaseModel):
     check_ins_by_partner_store: List[PartnerStoreCheckInRow] = []
     day_of_week_heatmap: List[DayOfWeekHeatRow] = []
     monthly_trend: List[MonthlyTrendRow] = []
+    trend_granularity: str = "monthly"
 
 
 class LeadsOverTimeItem(BaseModel):
@@ -1951,40 +1952,105 @@ async def get_dealership_analysis(
         for i in range(7)
     ]
 
-    # Monthly performance trend (last 6 months ending at activity_date_to or now)
+    # Performance Over Time trend: strictly respects the selected date range and adapts
+    # granularity automatically (daily <= 35d, weekly <= 105d, monthly otherwise).
     from zoneinfo import ZoneInfo
     ny_tz = ZoneInfo("America/New_York")
-    anchor_dt = (activity_date_to or utc_now()).astimezone(ny_tz)
-    trend_months: list[tuple[str, str, datetime, datetime]] = []
-    for offset in range(5, -1, -1):
-        m_idx = (anchor_dt.year * 12 + (anchor_dt.month - 1)) - offset
-        y_m, mo_m = divmod(m_idx, 12)
-        mo_m += 1
-        m_start_ny = datetime(y_m, mo_m, 1, 0, 0, 0, tzinfo=ny_tz)
-        if mo_m == 12:
-            m_next_ny = datetime(y_m + 1, 1, 1, 0, 0, 0, tzinfo=ny_tz)
-        else:
-            m_next_ny = datetime(y_m, mo_m + 1, 1, 0, 0, 0, tzinfo=ny_tz)
-        trend_months.append((
-            f"{y_m:04d}-{mo_m:02d}",
-            m_start_ny.strftime("%b %Y"),
-            m_start_ny.astimezone(ZoneInfo("UTC")),
-            m_next_ny.astimezone(ZoneInfo("UTC")),
-        ))
+    now_utc = utc_now()
+    trend_granularity = "monthly"
+    trend_buckets: list[tuple[str, str]] = []
 
-    trend_start_utc = trend_months[0][2]
-    trend_end_utc = trend_months[-1][3]
+    if activity_date_from is not None and activity_date_to is not None:
+        start_ny = activity_date_from.astimezone(ny_tz)
+        end_ny = activity_date_to.astimezone(ny_tz)
+        if end_ny < start_ny:
+            end_ny = start_ny
+        span_days = max(1, (end_ny.date() - start_ny.date()).days + 1)
+        trend_start_utc = activity_date_from
+        trend_end_utc = activity_date_to
+        use_inclusive_end = True
+
+        if span_days <= 35:
+            trend_granularity = "daily"
+            cur_d = start_ny.date()
+            end_d = end_ny.date()
+            while cur_d <= end_d:
+                trend_buckets.append((
+                    cur_d.strftime("%Y-%m-%d"),
+                    f"{cur_d.strftime('%b')} {cur_d.day}",
+                ))
+                cur_d += timedelta(days=1)
+        elif span_days <= 105:
+            trend_granularity = "weekly"
+            first_mon = start_ny.date() - timedelta(days=start_ny.date().weekday())
+            last_mon = end_ny.date() - timedelta(days=end_ny.date().weekday())
+            cur_mon = first_mon
+            while cur_mon <= last_mon:
+                display_d = max(cur_mon, start_ny.date())
+                trend_buckets.append((
+                    cur_mon.strftime("%Y-%m-%d"),
+                    f"{display_d.strftime('%b')} {display_d.day}",
+                ))
+                cur_mon += timedelta(days=7)
+        else:
+            trend_granularity = "monthly"
+            start_m_idx = start_ny.year * 12 + (start_ny.month - 1)
+            end_m_idx = end_ny.year * 12 + (end_ny.month - 1)
+            for m_idx in range(start_m_idx, end_m_idx + 1):
+                y_m, mo_m = divmod(m_idx, 12)
+                mo_m += 1
+                m_start_ny = datetime(y_m, mo_m, 1, 0, 0, 0, tzinfo=ny_tz)
+                trend_buckets.append((
+                    f"{y_m:04d}-{mo_m:02d}",
+                    m_start_ny.strftime("%b %Y"),
+                ))
+    else:
+        # All-time / unbounded fallback: last 6 months ending at activity_date_to or now
+        trend_granularity = "monthly"
+        anchor_dt = (activity_date_to or now_utc).astimezone(ny_tz)
+        month_bounds: list[tuple[str, str, datetime, datetime]] = []
+        for offset in range(5, -1, -1):
+            m_idx = (anchor_dt.year * 12 + (anchor_dt.month - 1)) - offset
+            y_m, mo_m = divmod(m_idx, 12)
+            mo_m += 1
+            m_start_ny = datetime(y_m, mo_m, 1, 0, 0, 0, tzinfo=ny_tz)
+            if mo_m == 12:
+                m_next_ny = datetime(y_m + 1, 1, 1, 0, 0, 0, tzinfo=ny_tz)
+            else:
+                m_next_ny = datetime(y_m, mo_m + 1, 1, 0, 0, 0, tzinfo=ny_tz)
+            month_bounds.append((
+                f"{y_m:04d}-{mo_m:02d}",
+                m_start_ny.strftime("%b %Y"),
+                m_start_ny.astimezone(ZoneInfo("UTC")),
+                m_next_ny.astimezone(ZoneInfo("UTC")),
+            ))
+        trend_buckets = [(mk, lbl) for mk, lbl, _, _ in month_bounds]
+        trend_start_utc = month_bounds[0][2]
+        trend_end_utc = month_bounds[-1][3]
+        use_inclusive_end = False
+
+    def _bucket_expr(col):
+        local_ts = func.timezone("America/New_York", col)
+        if trend_granularity == "daily":
+            return func.to_char(local_ts, "YYYY-MM-DD")
+        if trend_granularity == "weekly":
+            return func.to_char(func.date_trunc("week", local_ts), "YYYY-MM-DD")
+        return func.to_char(local_ts, "YYYY-MM")
+
+    def _end_cond(col):
+        return col <= trend_end_utc if use_inclusive_end else col < trend_end_utc
+
     leads_by_m: dict[str, int] = {}
     appts_by_m: dict[str, int] = {}
     cis_by_m: dict[str, int] = {}
     conv_by_m: dict[str, int] = {}
 
     if not no_matching_leads:
-        m_lead_ts = func.to_char(func.timezone("America/New_York", Lead.created_at), "YYYY-MM")
+        m_lead_ts = _bucket_expr(Lead.created_at)
         m_lead_filters = [
             Lead.dealership_id == resolved_dealership_id,
             Lead.created_at >= trend_start_utc,
-            Lead.created_at < trend_end_utc,
+            _end_cond(Lead.created_at),
         ]
         if partner_store_id:
             m_lead_filters.append(
@@ -1993,59 +2059,64 @@ async def get_dealership_analysis(
                     Lead.sold_partner_store_id == partner_store_id,
                 )
             )
+        m_lead_scope = _matching_lead_scope(Lead.id)
+        if m_lead_scope is not None:
+            m_lead_filters.append(m_lead_scope)
         for mk, cnt in (await db.execute(select(m_lead_ts, func.count()).where(and_(*m_lead_filters)).group_by(m_lead_ts))).all():
             if mk:
                 leads_by_m[mk] = cnt or 0
 
-        m_appt_ts = func.to_char(func.timezone("America/New_York", Appointment.created_at), "YYYY-MM")
+        m_appt_ts = _bucket_expr(Appointment.created_at)
         m_appt_filters = [
             Appointment.dealership_id == resolved_dealership_id,
             Appointment.created_at >= trend_start_utc,
-            Appointment.created_at < trend_end_utc,
+            _end_cond(Appointment.created_at),
             Appointment.status.in_(APPOINTMENT_SET_STATUSES),
         ]
         if partner_store_id:
             m_appt_filters.append(Appointment.partner_store_id == partner_store_id)
+        m_appt_scope = _matching_lead_scope(Appointment.lead_id)
+        if m_appt_scope is not None:
+            m_appt_filters.append(m_appt_scope)
         for mk, cnt in (await db.execute(select(m_appt_ts, func.count()).where(and_(*m_appt_filters)).group_by(m_appt_ts))).all():
             if mk:
                 appts_by_m[mk] = cnt or 0
 
-        m_ci_ts = func.to_char(func.timezone("America/New_York", ShowroomVisit.checked_in_at), "YYYY-MM")
+        m_ci_ts = _bucket_expr(ShowroomVisit.checked_in_at)
+        m_ci_conds = [
+            ShowroomVisit.dealership_id == resolved_dealership_id,
+            ShowroomVisit.checked_in_at >= trend_start_utc,
+            _end_cond(ShowroomVisit.checked_in_at),
+        ]
+        if partner_store_id:
+            m_ci_conds.append(
+                or_(
+                    Lead.sold_partner_store_id == partner_store_id,
+                    Appointment.partner_store_id == partner_store_id,
+                    Lead.partner_store_id == partner_store_id,
+                )
+            )
+        m_ci_scope = _matching_lead_scope(ShowroomVisit.lead_id)
+        if m_ci_scope is not None:
+            m_ci_conds.append(m_ci_scope)
         m_ci_q = (
             select(m_ci_ts, func.count())
             .select_from(ShowroomVisit)
             .join(Lead, Lead.id == ShowroomVisit.lead_id)
             .outerjoin(Appointment, Appointment.id == ShowroomVisit.appointment_id)
-            .where(
-                and_(
-                    ShowroomVisit.dealership_id == resolved_dealership_id,
-                    ShowroomVisit.checked_in_at >= trend_start_utc,
-                    ShowroomVisit.checked_in_at < trend_end_utc,
-                    *(
-                        [
-                            or_(
-                                Lead.sold_partner_store_id == partner_store_id,
-                                Appointment.partner_store_id == partner_store_id,
-                                Lead.partner_store_id == partner_store_id,
-                            )
-                        ]
-                        if partner_store_id
-                        else []
-                    ),
-                )
-            )
+            .where(and_(*m_ci_conds))
             .group_by(m_ci_ts)
         )
         for mk, cnt in (await db.execute(m_ci_q)).all():
             if mk:
                 cis_by_m[mk] = cnt or 0
 
-        m_conv_ts = func.to_char(func.timezone("America/New_York", Lead.converted_at), "YYYY-MM")
+        m_conv_ts = _bucket_expr(Lead.converted_at)
         m_conv_filters = [
             Lead.dealership_id == resolved_dealership_id,
             Lead.converted_at.isnot(None),
             Lead.converted_at >= trend_start_utc,
-            Lead.converted_at < trend_end_utc,
+            _end_cond(Lead.converted_at),
         ]
         if partner_store_id:
             m_conv_filters.append(
@@ -2054,6 +2125,9 @@ async def get_dealership_analysis(
                     and_(Lead.sold_partner_store_id.is_(None), Lead.partner_store_id == partner_store_id),
                 )
             )
+        m_conv_scope = _matching_lead_scope(Lead.id)
+        if m_conv_scope is not None:
+            m_conv_filters.append(m_conv_scope)
         for mk, cnt in (await db.execute(select(m_conv_ts, func.count()).where(and_(*m_conv_filters)).group_by(m_conv_ts))).all():
             if mk:
                 conv_by_m[mk] = cnt or 0
@@ -2067,8 +2141,21 @@ async def get_dealership_analysis(
             check_ins=cis_by_m.get(mk, 0),
             converted=conv_by_m.get(mk, 0),
         )
-        for mk, lbl, _, _ in trend_months
+        for mk, lbl in trend_buckets
     ]
+
+    # In unbounded (All Time) monthly mode, drop leading all-zero months before the store/filter had activity
+    if activity_date_from is None and trend_granularity == "monthly" and len(monthly_trend) > 1:
+        first_nonzero = next(
+            (
+                idx
+                for idx, row in enumerate(monthly_trend)
+                if (row.appointments_set > 0 or row.check_ins > 0 or row.converted > 0)
+            ),
+            None,
+        )
+        if first_nonzero is not None and first_nonzero > 0:
+            monthly_trend = monthly_trend[first_nonzero:]
 
     return DealershipAnalysisResponse(
         summary=summary,
@@ -2078,6 +2165,7 @@ async def get_dealership_analysis(
         check_ins_by_partner_store=check_ins_by_store,
         day_of_week_heatmap=day_of_week_heatmap,
         monthly_trend=monthly_trend,
+        trend_granularity=trend_granularity,
     )
 
 

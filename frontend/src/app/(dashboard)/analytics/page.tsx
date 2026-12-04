@@ -979,35 +979,41 @@ function AnalyticsPageContent() {
                         </div>
                         </div>
 
-                        {/* Monthly Performance Over Time Chart + Day-of-Week Heat Grid */}
+                        {/* Performance Over Time Chart + Day-of-Week Heat Grid */}
                         <div data-pdf-section className="grid gap-4 lg:grid-cols-5">
                             <Card className="lg:col-span-3">
                                 <CardHeader className="pb-2">
                                     <CardTitle className="text-base flex items-center gap-2">
                                         <TrendingUp className="h-4 w-4 text-primary" />
-                                        Performance Over Time (Monthly)
+                                        Performance Over Time (
+                                        {analysis.trend_granularity === "daily"
+                                            ? "Daily"
+                                            : analysis.trend_granularity === "weekly"
+                                            ? "Weekly"
+                                            : "Monthly"}
+                                        )
                                     </CardTitle>
                                     <p className="text-xs text-muted-foreground">
-                                        Compare appointments set, check-ins, and conversions across the last 6 months
+                                        Compare appointments set, check-ins, and conversions across the selected period
                                     </p>
                                 </CardHeader>
                                 <CardContent>
                                     {analysis.monthly_trend && analysis.monthly_trend.length > 0 ? (
                                         <AnalyticsLineChart
                                             data={analysis.monthly_trend.map((m) => ({
-                                                Month: m.label,
+                                                Period: m.label,
                                                 "Appts Set": m.appointments_set,
                                                 "Check-ins": m.check_ins,
                                                 Converted: m.converted,
                                             }))}
-                                            index="Month"
+                                            index="Period"
                                             categories={["Appts Set", "Check-ins", "Converted"]}
                                             colors={["blue", "amber", "emerald"]}
                                             height={260}
                                             valueFormatter={(v) => v.toLocaleString()}
                                         />
                                     ) : (
-                                        <p className="text-sm text-muted-foreground py-8 text-center">No monthly trend data</p>
+                                        <p className="text-sm text-muted-foreground py-8 text-center">No trend data for this period</p>
                                     )}
                                 </CardContent>
                             </Card>

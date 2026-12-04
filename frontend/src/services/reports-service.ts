@@ -232,6 +232,7 @@ export interface DealershipAnalysisResponse {
     check_ins_by_partner_store?: PartnerStoreCheckInRow[];
     day_of_week_heatmap?: DayOfWeekHeatRow[];
     monthly_trend?: MonthlyTrendRow[];
+    trend_granularity?: "daily" | "weekly" | "monthly";
 }
 
 /** Shared filters for all analytics endpoints */
