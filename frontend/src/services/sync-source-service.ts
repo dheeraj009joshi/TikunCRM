@@ -326,6 +326,9 @@ export interface CampaignMetricsBrief {
     first_lead_at?: string | null;
     last_lead_at?: string | null;
     total_spend: number;
+    spend_estimated?: boolean;
+    daily_budget?: number | null;
+    active_days?: number;
     impressions: number;
     clicks: number;
     cpl?: number | null;

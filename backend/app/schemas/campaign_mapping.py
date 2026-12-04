@@ -180,6 +180,9 @@ class CampaignMetricsBrief(BaseModel):
     first_lead_at: Optional[datetime] = None
     last_lead_at: Optional[datetime] = None
     total_spend: float = 0.0
+    spend_estimated: bool = False
+    daily_budget: Optional[float] = None
+    active_days: int = 0
     impressions: int = 0
     clicks: int = 0
     cpl: Optional[float] = None

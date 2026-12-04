@@ -17,7 +17,7 @@ Computes:
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from statistics import median
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.call_log import CallDirection, CallLog, CallStatus
-from app.models.campaign_extensions import CampaignChangeLog
+from app.models.campaign_extensions import CampaignChangeLog, CampaignSpendEntry
 from app.models.campaign_mapping import CampaignMapping
 from app.models.campaign_mapping_version import CampaignMappingVersion
 from app.models.customer import Customer
@@ -42,6 +42,12 @@ from app.models.lead_stip_document import LeadStipDocument
 from app.models.partner_store import PartnerStore
 from app.models.user import User, UserRole
 from app.models.user_dealership_access import UserDealershipAccess
+from app.services.campaign_analytics_service import (
+    _is_daily_budget_rate_change,
+    _parse_money_value,
+    compute_campaign_window_spend,
+    resolve_campaign_active_bounds,
+)
 
 # Status groups for appointments
 APPT_SET_STATUSES = {
@@ -282,6 +288,10 @@ class CampaignChangeMatrixRow(BaseModel):
     converted_pct: float = 0.0
     lost: int = 0
     lost_pct: float = 0.0
+    daily_budget: Optional[float] = None
+    spend: float = 0.0
+    spend_estimated: bool = False
+    cpl: Optional[float] = None
 
 
 class CampaignOptionBrief(BaseModel):
@@ -296,6 +306,14 @@ class CampaignMatrixRow(BaseModel):
     started_at: Optional[datetime] = None
     brand_category: str = "General"
     targeting_message: Optional[str] = None
+    currency: str = "USD"
+    budget_type: Optional[str] = None
+    daily_budget: Optional[float] = None
+    total_spend: float = 0.0
+    spend_estimated: bool = False
+    cpl: Optional[float] = None
+    cost_per_appt: Optional[float] = None
+    cost_per_sale: Optional[float] = None
     leads: int
     share_pct: float
     worked: int
@@ -735,6 +753,10 @@ async def build_lead_cohort_analysis(
         CampaignMapping.is_active,
         CampaignMapping.targeting_message,
         CampaignMapping.started_at,
+        CampaignMapping.ended_at,
+        CampaignMapping.budget_type,
+        CampaignMapping.budget_amount,
+        CampaignMapping.currency,
     )
     if dealership_id:
         all_mappings_q = all_mappings_q.where(
@@ -746,12 +768,21 @@ async def build_lead_cohort_analysis(
     m_res = await db.execute(all_mappings_q)
     campaign_is_active_by_name: Dict[str, bool] = {}
     campaign_started_at_by_name: Dict[str, datetime] = {}
-    for mid, dname, is_act, tmsg, started_at_val in m_res.all():
+    mapping_budget_meta: Dict[UUID, Dict[str, Any]] = {}
+    for mid, dname, is_act, tmsg, started_at_val, ended_at_val, b_type, b_amt, curr in m_res.all():
         clean_name = (dname or "").strip()
         if not clean_name:
             continue
         mapping_names[mid] = clean_name
         mapping_messages[mid] = tmsg
+        mapping_budget_meta[mid] = {
+            "started_at": started_at_val,
+            "ended_at": ended_at_val,
+            "is_active": bool(is_act),
+            "budget_type": b_type,
+            "budget_amount": float(b_amt) if b_amt is not None else None,
+            "currency": curr or "USD",
+        }
         if started_at_val and clean_name not in campaign_started_at_by_name:
             campaign_started_at_by_name[clean_name] = started_at_val
         if is_act:
@@ -1110,6 +1141,8 @@ async def build_lead_cohort_analysis(
 
     # Buckets for Campaign, Stage, Partner Store
     campaign_buckets: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    campaign_first_lead_at: Dict[str, datetime] = {}
+    campaign_last_lead_at: Dict[str, datetime] = {}
     campaign_stores_sold: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
     campaign_customers: Dict[str, List[CampaignCustomerRow]] = defaultdict(list)
     stage_counts: Dict[UUID, int] = defaultdict(int)
@@ -1134,6 +1167,11 @@ async def build_lead_cohort_analysis(
             c_name = resolved_cname
             cb = campaign_buckets[c_name]
             cb["leads"] += 1
+            if l.created_at and (c_name not in campaign_first_lead_at or l.created_at < campaign_first_lead_at[c_name]):
+                campaign_first_lead_at[c_name] = l.created_at
+            ev_ts = l.last_inbound_at or l.created_at
+            if ev_ts and (c_name not in campaign_last_lead_at or ev_ts > campaign_last_lead_at[c_name]):
+                campaign_last_lead_at[c_name] = ev_ts
             if eff_mid and c_name not in campaign_messages and mapping_messages.get(eff_mid):
                 campaign_messages[c_name] = mapping_messages[eff_mid]
 
@@ -1332,13 +1370,33 @@ async def build_lead_cohort_analysis(
     }
     change_history_by_mapping: Dict[UUID, List[CampaignChangeMatrixRow]] = defaultdict(list)
     change_leads_map_by_mapping: Dict[UUID, Dict[str, CampaignChangeLeadSummary]] = defaultdict(dict)
+    manual_spend_by_mapping: Dict[UUID, Dict[date, float]] = defaultdict(dict)
+    budget_logs_by_mapping: Dict[UUID, List[CampaignChangeLog]] = defaultdict(list)
     if matrix_mapping_ids:
+        # Load manual daily spend entries for all campaigns in the matrix
+        sp_rows = (
+            await db.execute(
+                select(
+                    CampaignSpendEntry.campaign_mapping_id,
+                    CampaignSpendEntry.spend_date,
+                    func.coalesce(func.sum(CampaignSpendEntry.amount), 0),
+                )
+                .where(CampaignSpendEntry.campaign_mapping_id.in_(matrix_mapping_ids))
+                .group_by(CampaignSpendEntry.campaign_mapping_id, CampaignSpendEntry.spend_date)
+            )
+        ).all()
+        for mid, sp_d, amt in sp_rows:
+            manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
+
         cl_res = await db.execute(
             select(CampaignChangeLog)
             .where(CampaignChangeLog.campaign_mapping_id.in_(matrix_mapping_ids))
             .order_by(CampaignChangeLog.effective_at.desc(), CampaignChangeLog.created_at.desc())
         )
         all_change_logs = list(cl_res.scalars().all())
+        for cl in all_change_logs:
+            if str(getattr(cl, "category", "") or "").lower() == "budget":
+                budget_logs_by_mapping[cl.campaign_mapping_id].append(cl)
         if all_change_logs:
             # Resolve creator names
             creator_ids = {cl.created_by for cl in all_change_logs if cl.created_by}
@@ -1544,6 +1602,36 @@ async def build_lead_cohort_analysis(
                             lost=bool(is_l),
                         )
 
+                # Compute spend & CPL for this change's time frame using daily budget + manual spend
+                cl_meta = mapping_budget_meta.get(cl.campaign_mapping_id, {})
+                cl_ref_today = now_utc.date()
+                cl_camp_start, cl_camp_end = resolve_campaign_active_bounds(
+                    started_at=cl_meta.get("started_at"),
+                    ended_at=cl_meta.get("ended_at"),
+                    is_active=bool(cl_meta.get("is_active", True)),
+                    first_lead_at=win_start_day,
+                    last_lead_at=win_end_day,
+                    today=cl_ref_today,
+                )
+                cl_spend_info = compute_campaign_window_spend(
+                    window_start=win_start_day.date(),
+                    window_end=win_end_day.date(),
+                    campaign_start=cl_camp_start,
+                    campaign_end=cl_camp_end,
+                    budget_type=cl_meta.get("budget_type"),
+                    budget_amount=cl_meta.get("budget_amount"),
+                    manual_spend_by_date=manual_spend_by_mapping.get(cl.campaign_mapping_id, {}),
+                    budget_change_logs=budget_logs_by_mapping.get(cl.campaign_mapping_id, []),
+                    today=cl_ref_today,
+                )
+                cl_spend = cl_spend_info["total_spend"]
+                cl_cpl = round(cl_spend / m_leads, 2) if (cl_spend > 0 and m_leads > 0) else None
+                cl_daily_budget = (
+                    _parse_money_value(cl.new_value)
+                    if _is_daily_budget_rate_change(cl) and _parse_money_value(cl.new_value) is not None
+                    else cl_spend_info["daily_budget"]
+                )
+
                 change_history_by_mapping[cl.campaign_mapping_id].append(
                     CampaignChangeMatrixRow(
                         change_log_id=str(cl.id),
@@ -1578,13 +1666,22 @@ async def build_lead_cohort_analysis(
                         converted_pct=_pct(m_conv, m_leads),
                         lost=m_lost,
                         lost_pct=_pct(m_lost, m_leads),
+                        daily_budget=cl_daily_budget,
+                        spend=cl_spend,
+                        spend_estimated=cl_spend_info["spend_estimated"],
+                        cpl=cl_cpl,
                     )
                 )
+
+    ref_today = datetime.now(timezone.utc).date()
+    win_from_d = date_from.date() if date_from is not None else None
+    win_to_d = date_to.date() if date_to is not None else None
 
     campaigns: List[CampaignMatrixRow] = []
     for c_name, cb in campaign_buckets.items():
         n = cb["leads"]
         appt_n = cb["appt_set"]
+        conv_n = cb["converted"]
         sold_map = campaign_stores_sold.get(c_name, {})
         stores_sold_rows = [
             CampaignStoreSoldRow(partner_store_name=sn, count=cnt)
@@ -1595,6 +1692,40 @@ async def build_lead_cohort_analysis(
             key=lambda r: (not r.converted, not r.showed_up, not r.appt_set, r.customer_name.lower()),
         )
         c_mid = mapping_id_by_campaign_name.get(c_name)
+        c_meta = mapping_budget_meta.get(c_mid, {}) if c_mid else {}
+        c_curr = c_meta.get("currency", "USD")
+        c_btype = c_meta.get("budget_type")
+        c_daily_budget: Optional[float] = None
+        c_total_spend = 0.0
+        c_spend_estimated = False
+        if c_mid:
+            c_start, c_end = resolve_campaign_active_bounds(
+                started_at=c_meta.get("started_at"),
+                ended_at=c_meta.get("ended_at"),
+                is_active=bool(c_meta.get("is_active", campaign_is_active_by_name.get(c_name, True))),
+                first_lead_at=campaign_first_lead_at.get(c_name),
+                last_lead_at=campaign_last_lead_at.get(c_name),
+                today=ref_today,
+            )
+            c_spend_info = compute_campaign_window_spend(
+                window_start=win_from_d,
+                window_end=win_to_d,
+                campaign_start=c_start,
+                campaign_end=c_end,
+                budget_type=c_btype,
+                budget_amount=c_meta.get("budget_amount"),
+                manual_spend_by_date=manual_spend_by_mapping.get(c_mid, {}),
+                budget_change_logs=budget_logs_by_mapping.get(c_mid, []),
+                today=ref_today,
+            )
+            c_daily_budget = c_spend_info["daily_budget"]
+            c_total_spend = c_spend_info["total_spend"]
+            c_spend_estimated = c_spend_info["spend_estimated"]
+
+        c_cpl = round(c_total_spend / n, 2) if (c_total_spend > 0 and n > 0) else None
+        c_cost_per_appt = round(c_total_spend / appt_n, 2) if (c_total_spend > 0 and appt_n > 0) else None
+        c_cost_per_sale = round(c_total_spend / conv_n, 2) if (c_total_spend > 0 and conv_n > 0) else None
+
         campaigns.append(
             CampaignMatrixRow(
                 campaign_mapping_id=str(c_mid) if c_mid else None,
@@ -1603,6 +1734,14 @@ async def build_lead_cohort_analysis(
                 started_at=campaign_started_at_by_name.get(c_name),
                 brand_category=_infer_brand_category(c_name),
                 targeting_message=campaign_messages.get(c_name),
+                currency=c_curr,
+                budget_type=c_btype,
+                daily_budget=c_daily_budget,
+                total_spend=c_total_spend,
+                spend_estimated=c_spend_estimated,
+                cpl=c_cpl,
+                cost_per_appt=c_cost_per_appt,
+                cost_per_sale=c_cost_per_sale,
                 leads=n,
                 share_pct=_pct(n, total_leads),
                 worked=cb["worked"],
@@ -1619,8 +1758,8 @@ async def build_lead_cohort_analysis(
                 show_rate_pct=_pct(cb["showed_up"], appt_n),
                 no_show=cb["no_show"],
                 no_show_pct=_pct(cb["no_show"], appt_n),
-                converted=cb["converted"],
-                converted_pct=_pct(cb["converted"], n),
+                converted=conv_n,
+                converted_pct=_pct(conv_n, n),
                 lost=cb["lost"],
                 lost_pct=_pct(cb["lost"], n),
                 stores_sold=stores_sold_rows,

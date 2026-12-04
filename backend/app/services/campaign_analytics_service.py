@@ -18,9 +18,11 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.timezone import utc_now
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.campaign_extensions import CampaignChangeLog, CampaignSpendEntry
+from app.models.campaign_mapping import CampaignMapping
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.lead_campaign import LeadCampaign
@@ -146,6 +148,247 @@ async def _load_campaign_lead_links(
     return links
 
 
+def _parse_money_value(raw: Optional[str]) -> Optional[float]:
+    if not raw:
+        return None
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)", raw.replace(",", ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
+def _is_daily_budget_rate_change(log: Any) -> bool:
+    """Return True if a CampaignChangeLog represents a daily budget rate change."""
+    cat = str(getattr(log, "category", "") or "").lower()
+    if cat != "budget":
+        return False
+    summary = str(getattr(log, "summary", "") or "").lower()
+    if (
+        summary.startswith("logged spend")
+        or "budget type" in summary
+        or "planned total" in summary
+    ):
+        return False
+    new_v = _parse_money_value(getattr(log, "new_value", None))
+    prev_v = _parse_money_value(getattr(log, "previous_value", None))
+    return (new_v is not None and new_v > 0) or (prev_v is not None and prev_v > 0)
+
+
+def _log_effective_date(log: Any) -> Optional[date]:
+    eff_at = getattr(log, "effective_at", None)
+    if not eff_at:
+        return None
+    return eff_at.date() if isinstance(eff_at, datetime) else eff_at
+
+
+def _prepare_budget_timeline(
+    budget_change_logs: List[Any],
+) -> List[Tuple[date, Optional[float], Optional[float]]]:
+    """Extract chronologically sorted (effective_date, prev_rate, new_rate) tuples."""
+    rate_logs = [
+        log for log in budget_change_logs
+        if _is_daily_budget_rate_change(log) and _log_effective_date(log) is not None
+    ]
+    rate_logs.sort(
+        key=lambda lg: (
+            _log_effective_date(lg) or date.min,
+            getattr(lg, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc),
+        )
+    )
+    timeline: List[Tuple[date, Optional[float], Optional[float]]] = []
+    for lg in rate_logs:
+        eff_d = _log_effective_date(lg)
+        if eff_d is None:
+            continue
+        prev_v = _parse_money_value(getattr(lg, "previous_value", None))
+        new_v = _parse_money_value(getattr(lg, "new_value", None))
+        timeline.append((eff_d, prev_v, new_v))
+    return timeline
+
+
+def resolve_daily_budget_rate_on_date(
+    target_date: date,
+    current_daily_budget: Optional[float],
+    timeline: List[Tuple[date, Optional[float], Optional[float]]],
+) -> Optional[float]:
+    """Determine the effective daily budget rate on a specific calendar date."""
+    if not timeline:
+        return current_daily_budget if (current_daily_budget is not None and current_daily_budget > 0) else None
+
+    first_eff, first_prev, first_new = timeline[0]
+    if target_date < first_eff:
+        if first_prev is not None and first_prev > 0:
+            return first_prev
+        if first_new is not None and first_new > 0:
+            return first_new
+        return current_daily_budget if (current_daily_budget is not None and current_daily_budget > 0) else None
+
+    latest_idx = -1
+    for idx, (eff_d, _prev_v, _new_v) in enumerate(timeline):
+        if eff_d <= target_date:
+            latest_idx = idx
+        else:
+            break
+
+    if latest_idx == -1:
+        return current_daily_budget if (current_daily_budget is not None and current_daily_budget > 0) else None
+
+    _eff_d, _prev_v, latest_new = timeline[latest_idx]
+    if latest_idx == len(timeline) - 1 and current_daily_budget is not None and current_daily_budget > 0:
+        return current_daily_budget
+    if latest_new is not None and latest_new > 0:
+        return latest_new
+    return current_daily_budget if (current_daily_budget is not None and current_daily_budget > 0) else None
+
+
+def resolve_campaign_active_bounds(
+    *,
+    started_at: Optional[datetime],
+    ended_at: Optional[datetime],
+    is_active: bool,
+    first_lead_at: Optional[datetime],
+    last_lead_at: Optional[datetime],
+    today: Optional[date] = None,
+) -> Tuple[Optional[date], Optional[date]]:
+    """Resolve the active [start_date, end_date] of a campaign, never extending into the future."""
+    ref_today = today or utc_now().date()
+    camp_start: Optional[date] = None
+    if started_at is not None:
+        camp_start = started_at.date() if isinstance(started_at, datetime) else started_at
+    elif first_lead_at is not None:
+        camp_start = first_lead_at.date() if isinstance(first_lead_at, datetime) else first_lead_at
+
+    camp_end: Optional[date] = None
+    if ended_at is not None:
+        ed = ended_at.date() if isinstance(ended_at, datetime) else ended_at
+        camp_end = min(ed, ref_today)
+    elif not is_active:
+        if last_lead_at is not None:
+            ld = last_lead_at.date() if isinstance(last_lead_at, datetime) else last_lead_at
+            camp_end = min(ld, ref_today)
+        elif camp_start is not None:
+            camp_end = min(camp_start, ref_today)
+    else:
+        camp_end = ref_today
+
+    if camp_start is not None and camp_end is not None and camp_start > camp_end:
+        camp_end = camp_start
+    return camp_start, camp_end
+
+
+def compute_campaign_window_spend(
+    *,
+    window_start: Optional[date],
+    window_end: Optional[date],
+    campaign_start: Optional[date],
+    campaign_end: Optional[date],
+    budget_type: Optional[str],
+    budget_amount: Optional[float],
+    manual_spend_by_date: Dict[date, float],
+    budget_change_logs: List[Any],
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    """
+    Compute total spend for a campaign across [window_start, window_end], combining:
+    - Exact manual CampaignSpendEntry amounts for dates where spend was logged
+    - Daily budget rate (respecting historical budget changes) for active days without manual spend
+    - Prorated lifetime budget when budget_type == 'lifetime'
+    """
+    ref_today = today or utc_now().date()
+    btype = (budget_type or "daily").lower()
+    b_amt = float(budget_amount) if (budget_amount is not None and float(budget_amount) > 0) else None
+
+    # Clamp query window end to today so future days never accrue spend
+    q_start = window_start
+    q_end = min(window_end, ref_today) if window_end is not None else ref_today
+
+    # Effective active window for budget estimation
+    eff_start: Optional[date] = None
+    eff_end: Optional[date] = None
+    if campaign_start is not None and campaign_end is not None:
+        eff_start = max(q_start, campaign_start) if q_start is not None else campaign_start
+        eff_end = min(q_end, campaign_end)
+    elif q_start is not None and campaign_end is not None:
+        eff_start = q_start
+        eff_end = min(q_end, campaign_end)
+
+    if eff_start is not None and eff_end is not None and eff_start > eff_end:
+        eff_start = None
+        eff_end = None
+
+    # Pre-calculate lifetime daily rate if applicable
+    lifetime_daily_rate: Optional[float] = None
+    if btype == "lifetime" and b_amt is not None:
+        if campaign_start is not None and campaign_end is not None and campaign_end >= campaign_start:
+            total_campaign_days = (campaign_end - campaign_start).days + 1
+            lifetime_daily_rate = b_amt / max(1, total_campaign_days)
+        elif eff_start is not None and eff_end is not None:
+            total_campaign_days = (eff_end - eff_start).days + 1
+            lifetime_daily_rate = b_amt / max(1, total_campaign_days)
+
+    timeline = _prepare_budget_timeline(budget_change_logs) if btype != "lifetime" else []
+
+    actual_spend = 0.0
+    estimated_spend = 0.0
+    daily_spend_map: Dict[date, float] = {}
+
+    # 1. Include all manual spend entries within query window
+    for sp_d, amt in manual_spend_by_date.items():
+        if q_start is not None and sp_d < q_start:
+            continue
+        if q_end is not None and sp_d > q_end:
+            continue
+        val = float(amt or 0.0)
+        if val > 0:
+            actual_spend += val
+            daily_spend_map[sp_d] = round(val, 2)
+
+    # 2. Fill remaining active days with budget estimate
+    active_days = 0
+    rate_sum = 0.0
+    rate_days = 0
+    if eff_start is not None and eff_end is not None:
+        cursor = eff_start
+        while cursor <= eff_end:
+            active_days += 1
+            if btype == "lifetime":
+                rate = lifetime_daily_rate
+            else:
+                rate = resolve_daily_budget_rate_on_date(cursor, b_amt, timeline)
+
+            if rate is not None and rate > 0:
+                rate_sum += rate
+                rate_days += 1
+                if cursor not in daily_spend_map:
+                    estimated_spend += rate
+                    daily_spend_map[cursor] = round(rate, 2)
+            cursor += timedelta(days=1)
+
+    total_spend = round(actual_spend + estimated_spend, 2)
+    spend_estimated = estimated_spend > 0
+
+    # Effective daily budget to display: current daily budget or derived daily rate
+    if btype == "lifetime":
+        effective_daily_budget = round(lifetime_daily_rate, 2) if lifetime_daily_rate is not None else None
+    elif rate_days > 0:
+        effective_daily_budget = round(rate_sum / rate_days, 2)
+    else:
+        effective_daily_budget = round(b_amt, 2) if b_amt is not None else None
+
+    return {
+        "total_spend": total_spend,
+        "actual_spend": round(actual_spend, 2),
+        "estimated_spend": round(estimated_spend, 2),
+        "spend_estimated": spend_estimated,
+        "active_days": active_days,
+        "daily_budget": effective_daily_budget,
+        "daily_spend_map": daily_spend_map,
+    }
+
+
 async def get_campaigns_metrics_map(
     db: AsyncSession,
     mapping_ids: Set[UUID],
@@ -154,12 +397,29 @@ async def get_campaigns_metrics_map(
 ) -> Dict[UUID, Dict[str, Any]]:
     """
     Batch compute key funnel + spend metrics for a set of campaign mappings.
+    Combines logged CampaignSpendEntry amounts with configured daily/lifetime
+    budgets (and historical budget change logs) so Spend and CPL are always accurate.
     """
     if not mapping_ids:
         return {}
 
     start_dt, end_dt = _date_bounds(date_from, date_to)
     links = await _load_campaign_lead_links(db, mapping_ids, start_dt, end_dt)
+
+    # Load campaign mapping budget & schedule metadata
+    mapping_meta_rows = (
+        await db.execute(
+            select(
+                CampaignMapping.id,
+                CampaignMapping.started_at,
+                CampaignMapping.ended_at,
+                CampaignMapping.is_active,
+                CampaignMapping.budget_type,
+                CampaignMapping.budget_amount,
+            ).where(CampaignMapping.id.in_(mapping_ids))
+        )
+    ).all()
+    mapping_meta: Dict[UUID, Any] = {r.id: r for r in mapping_meta_rows}
 
     all_lead_ids: Set[UUID] = set()
     for lids in links.values():
@@ -230,24 +490,47 @@ async def get_campaigns_metrics_map(
             if st_val == AppointmentStatus.NO_SHOW:
                 no_show_lead_ids.add(lid)
 
-    # Spend aggregation per campaign
-    spend_q = select(
+    # Manual daily spend aggregation per campaign & date
+    spend_daily_q = select(
         CampaignSpendEntry.campaign_mapping_id,
+        CampaignSpendEntry.spend_date,
         func.coalesce(func.sum(CampaignSpendEntry.amount), 0),
         func.coalesce(func.sum(CampaignSpendEntry.impressions), 0),
         func.coalesce(func.sum(CampaignSpendEntry.clicks), 0),
     ).where(CampaignSpendEntry.campaign_mapping_id.in_(mapping_ids))
     if date_from is not None:
-        spend_q = spend_q.where(CampaignSpendEntry.spend_date >= date_from)
+        spend_daily_q = spend_daily_q.where(CampaignSpendEntry.spend_date >= date_from)
     if date_to is not None:
-        spend_q = spend_q.where(CampaignSpendEntry.spend_date <= date_to)
-    spend_q = spend_q.group_by(CampaignSpendEntry.campaign_mapping_id)
+        spend_daily_q = spend_daily_q.where(CampaignSpendEntry.spend_date <= date_to)
+    spend_daily_q = spend_daily_q.group_by(
+        CampaignSpendEntry.campaign_mapping_id, CampaignSpendEntry.spend_date
+    )
 
-    spend_map: Dict[UUID, Tuple[float, int, int]] = {}
-    for mid, amt, imps, clicks in (await db.execute(spend_q)).all():
-        spend_map[mid] = (float(amt or 0), int(imps or 0), int(clicks or 0))
+    manual_spend_by_mapping: Dict[UUID, Dict[date, float]] = defaultdict(dict)
+    impressions_by_mapping: Dict[UUID, int] = defaultdict(int)
+    clicks_by_mapping: Dict[UUID, int] = defaultdict(int)
+    for mid, sp_d, amt, imps, clicks in (await db.execute(spend_daily_q)).all():
+        manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
+        impressions_by_mapping[mid] += int(imps or 0)
+        clicks_by_mapping[mid] += int(clicks or 0)
+
+    # Budget change logs per campaign for accurate historical daily rates
+    budget_logs_by_mapping: Dict[UUID, List[CampaignChangeLog]] = defaultdict(list)
+    b_logs = (
+        await db.execute(
+            select(CampaignChangeLog)
+            .where(
+                CampaignChangeLog.campaign_mapping_id.in_(mapping_ids),
+                CampaignChangeLog.category == "budget",
+            )
+            .order_by(CampaignChangeLog.effective_at.asc(), CampaignChangeLog.created_at.asc())
+        )
+    ).scalars().all()
+    for lg in b_logs:
+        budget_logs_by_mapping[lg.campaign_mapping_id].append(lg)
 
     # Build per-campaign summary
+    ref_today = utc_now().date()
     out: Dict[UUID, Dict[str, Any]] = {}
     for mid in mapping_ids:
         lids = links.get(mid, set())
@@ -298,7 +581,30 @@ async def get_campaigns_metrics_map(
             if ts and (last_lead_at is None or ts > last_lead_at):
                 last_lead_at = ts
 
-        total_spend, impressions, clicks = spend_map.get(mid, (0.0, 0, 0))
+        meta = mapping_meta.get(mid)
+        camp_start, camp_end = resolve_campaign_active_bounds(
+            started_at=meta.started_at if meta else None,
+            ended_at=meta.ended_at if meta else None,
+            is_active=bool(meta.is_active) if meta else True,
+            first_lead_at=first_lead_at,
+            last_lead_at=last_lead_at,
+            today=ref_today,
+        )
+        spend_info = compute_campaign_window_spend(
+            window_start=date_from,
+            window_end=date_to,
+            campaign_start=camp_start,
+            campaign_end=camp_end,
+            budget_type=meta.budget_type if meta else None,
+            budget_amount=float(meta.budget_amount) if (meta and meta.budget_amount is not None) else None,
+            manual_spend_by_date=manual_spend_by_mapping.get(mid, {}),
+            budget_change_logs=budget_logs_by_mapping.get(mid, []),
+            today=ref_today,
+        )
+
+        total_spend = spend_info["total_spend"]
+        impressions = impressions_by_mapping.get(mid, 0)
+        clicks = clicks_by_mapping.get(mid, 0)
         cpl = round(total_spend / total, 2) if (total_spend > 0 and total > 0) else None
         cost_per_appt = round(total_spend / appt_set, 2) if (total_spend > 0 and appt_set > 0) else None
         cost_per_sale = round(total_spend / converted, 2) if (total_spend > 0 and converted > 0) else None
@@ -321,7 +627,10 @@ async def get_campaigns_metrics_map(
             "lost_pct": _pct(lost, total),
             "first_lead_at": first_lead_at,
             "last_lead_at": last_lead_at,
-            "total_spend": round(total_spend, 2),
+            "total_spend": total_spend,
+            "spend_estimated": spend_info["spend_estimated"],
+            "daily_budget": spend_info["daily_budget"],
+            "active_days": spend_info["active_days"],
             "impressions": impressions,
             "clicks": clicks,
             "cpl": cpl,
@@ -336,18 +645,6 @@ def _format_period_label(start_d: date, end_d: date) -> str:
     if start_d.month == end_d.month and start_d.year == end_d.year:
         return f"{start_d.strftime('%b')} {start_d.day} – {end_d.day}"
     return f"{start_d.strftime('%b')} {start_d.day} – {end_d.strftime('%b')} {end_d.day}"
-
-
-def _parse_money_value(raw: Optional[str]) -> Optional[float]:
-    if not raw:
-        return None
-    m = re.search(r"([0-9]+(?:\.[0-9]+)?)", raw.replace(",", ""))
-    if not m:
-        return None
-    try:
-        return float(m.group(1))
-    except ValueError:
-        return None
 
 
 PERFORMANCE_COMPARISON_CATEGORIES = {"budget", "audience", "ad_copy", "schedule"}
@@ -559,7 +856,7 @@ async def get_campaign_detail_analytics(
         if is_conv:
             daily_leads[day_key]["converted"] += 1
 
-    # Merge daily spend into daily_trend
+    # Merge daily spend (manual entries + daily budget rate fallback) into daily_trend
     spend_q = select(CampaignSpendEntry.spend_date, func.sum(CampaignSpendEntry.amount)).where(
         CampaignSpendEntry.campaign_mapping_id == mapping_id
     )
@@ -568,9 +865,57 @@ async def get_campaign_detail_analytics(
     if date_to is not None:
         spend_q = spend_q.where(CampaignSpendEntry.spend_date <= date_to)
     spend_q = spend_q.group_by(CampaignSpendEntry.spend_date)
+    manual_daily_spend: Dict[date, float] = {}
     for sp_date, amt in (await db.execute(spend_q)).all():
-        day_key = sp_date.isoformat()
-        daily_leads[day_key]["spend"] = round(float(amt or 0), 2)
+        manual_daily_spend[sp_date] = round(float(amt or 0), 2)
+        daily_leads[sp_date.isoformat()]["spend"] = manual_daily_spend[sp_date]
+
+    # Fill estimated daily budget spend for days in daily_leads without manual spend entries
+    mapping_budget_row = (
+        await db.execute(
+            select(
+                CampaignMapping.started_at,
+                CampaignMapping.ended_at,
+                CampaignMapping.is_active,
+                CampaignMapping.budget_type,
+                CampaignMapping.budget_amount,
+            ).where(CampaignMapping.id == mapping_id)
+        )
+    ).first()
+    if mapping_budget_row and mapping_budget_row.budget_amount is not None:
+        b_logs_all = list(
+            (
+                await db.execute(
+                    select(CampaignChangeLog)
+                    .where(
+                        CampaignChangeLog.campaign_mapping_id == mapping_id,
+                        CampaignChangeLog.category == "budget",
+                    )
+                    .order_by(CampaignChangeLog.effective_at.asc(), CampaignChangeLog.created_at.asc())
+                )
+            ).scalars().all()
+        )
+        c_start, c_end = resolve_campaign_active_bounds(
+            started_at=mapping_budget_row.started_at,
+            ended_at=mapping_budget_row.ended_at,
+            is_active=bool(mapping_budget_row.is_active),
+            first_lead_at=summary.get("first_lead_at"),
+            last_lead_at=summary.get("last_lead_at"),
+        )
+        resolved = compute_campaign_window_spend(
+            window_start=date_from,
+            window_end=date_to,
+            campaign_start=c_start,
+            campaign_end=c_end,
+            budget_type=mapping_budget_row.budget_type,
+            budget_amount=float(mapping_budget_row.budget_amount),
+            manual_spend_by_date=manual_daily_spend,
+            budget_change_logs=b_logs_all,
+        )
+        for sp_d, sp_amt in resolved["daily_spend_map"].items():
+            dk = sp_d.isoformat()
+            if dk in daily_leads and daily_leads[dk]["spend"] <= 0:
+                daily_leads[dk]["spend"] = sp_amt
 
     daily_trend = [
         {"date": k, **v}

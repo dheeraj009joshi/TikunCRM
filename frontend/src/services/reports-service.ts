@@ -382,6 +382,10 @@ export interface CampaignChangeMatrixRow {
     converted_pct: number;
     lost: number;
     lost_pct: number;
+    daily_budget?: number | null;
+    spend?: number;
+    spend_estimated?: boolean;
+    cpl?: number | null;
 }
 
 export interface CampaignMatrixRow {
@@ -391,6 +395,14 @@ export interface CampaignMatrixRow {
     started_at?: string | null;
     brand_category?: string;
     targeting_message?: string | null;
+    currency?: string;
+    budget_type?: string | null;
+    daily_budget?: number | null;
+    total_spend?: number;
+    spend_estimated?: boolean;
+    cpl?: number | null;
+    cost_per_appt?: number | null;
+    cost_per_sale?: number | null;
     leads: number;
     share_pct: number;
     worked: number;

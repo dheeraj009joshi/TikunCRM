@@ -9,7 +9,11 @@ from fastapi import HTTPException
 
 from app.api.v1.endpoints.campaign_mappings import get_campaign_editor
 from app.core.permissions import UserRole
-from app.services.campaign_analytics_service import build_change_comparisons
+from app.services.campaign_analytics_service import (
+    build_change_comparisons,
+    compute_campaign_window_spend,
+    resolve_campaign_active_bounds,
+)
 from app.services.google_sheets_sync import _is_invalid_campaign_name
 
 
@@ -137,3 +141,130 @@ class TestChangeComparisons:
             today=date(2026, 12, 3),
         )
         assert comparisons == []
+
+
+class TestDailyBudgetAndSpendCalculation:
+    def test_calculates_spend_and_cpl_from_daily_budget_without_manual_entries(self):
+        info = compute_campaign_window_spend(
+            window_start=date(2026, 11, 1),
+            window_end=date(2026, 11, 10),
+            campaign_start=date(2026, 11, 1),
+            campaign_end=date(2026, 12, 5),
+            budget_type="daily",
+            budget_amount=50.0,
+            manual_spend_by_date={},
+            budget_change_logs=[],
+            today=date(2026, 12, 5),
+        )
+        assert info["active_days"] == 10
+        assert info["total_spend"] == 500.0
+        assert info["spend_estimated"] is True
+        assert info["daily_budget"] == 50.0
+        assert round(info["total_spend"] / 25, 2) == 20.0
+
+    def test_respects_historical_budget_changes_and_manual_overrides(self):
+        # Nov 1-5 at $50/day ($250), Nov 6-10 at $100/day, with manual $80 override on Nov 8
+        logs = [
+            SimpleNamespace(
+                category="budget",
+                summary="Increased daily budget",
+                previous_value="$50",
+                new_value="$100",
+                effective_at=datetime(2026, 11, 6, 10, 0, tzinfo=timezone.utc),
+                created_at=datetime(2026, 11, 6, 10, 0, tzinfo=timezone.utc),
+            ),
+            # Logged spend audit row should NOT distort daily rate timeline
+            SimpleNamespace(
+                category="budget",
+                summary="Logged spend of USD 80 for 2026-11-08",
+                previous_value=None,
+                new_value=None,
+                effective_at=datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc),
+                created_at=datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc),
+            ),
+        ]
+        info = compute_campaign_window_spend(
+            window_start=date(2026, 11, 1),
+            window_end=date(2026, 11, 10),
+            campaign_start=date(2026, 11, 1),
+            campaign_end=date(2026, 12, 5),
+            budget_type="daily",
+            budget_amount=100.0,
+            manual_spend_by_date={date(2026, 11, 8): 80.0},
+            budget_change_logs=logs,
+            today=date(2026, 12, 5),
+        )
+        # 5*50 (250) + 4*100 (400) + 1*80 (80) = 730
+        assert info["total_spend"] == 730.0
+        assert info["actual_spend"] == 80.0
+        assert info["estimated_spend"] == 650.0
+        assert info["spend_estimated"] is True
+        assert info["daily_budget"] == 75.0  # avg of 5d*$50 and 5d*$100
+
+    def test_first_time_budget_entry_applies_across_active_days(self):
+        logs = [
+            SimpleNamespace(
+                category="budget",
+                summary="Updated daily budget",
+                previous_value=None,
+                new_value="$40",
+                effective_at=datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc),
+                created_at=datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc),
+            ),
+        ]
+        info = compute_campaign_window_spend(
+            window_start=date(2026, 12, 1),
+            window_end=date(2026, 12, 5),
+            campaign_start=date(2026, 12, 1),
+            campaign_end=date(2026, 12, 5),
+            budget_type="daily",
+            budget_amount=40.0,
+            manual_spend_by_date={},
+            budget_change_logs=logs,
+            today=date(2026, 12, 5),
+        )
+        assert info["total_spend"] == 200.0
+        assert info["daily_budget"] == 40.0
+
+    def test_clamps_to_campaign_start_and_inactive_end(self):
+        c_start, c_end = resolve_campaign_active_bounds(
+            started_at=datetime(2026, 11, 10, 0, 0, tzinfo=timezone.utc),
+            ended_at=None,
+            is_active=False,
+            first_lead_at=datetime(2026, 11, 10, 5, 0, tzinfo=timezone.utc),
+            last_lead_at=datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc),
+            today=date(2026, 12, 5),
+        )
+        assert c_start == date(2026, 11, 10)
+        assert c_end == date(2026, 11, 14)
+
+        info = compute_campaign_window_spend(
+            window_start=date(2026, 11, 1),
+            window_end=date(2026, 12, 5),
+            campaign_start=c_start,
+            campaign_end=c_end,
+            budget_type="daily",
+            budget_amount=30.0,
+            manual_spend_by_date={},
+            budget_change_logs=[],
+            today=date(2026, 12, 5),
+        )
+        assert info["active_days"] == 5
+        assert info["total_spend"] == 150.0
+
+    def test_lifetime_budget_prorated_over_sub_window(self):
+        info = compute_campaign_window_spend(
+            window_start=date(2026, 11, 1),
+            window_end=date(2026, 11, 10),
+            campaign_start=date(2026, 11, 1),
+            campaign_end=date(2026, 11, 20),
+            budget_type="lifetime",
+            budget_amount=1000.0,
+            manual_spend_by_date={},
+            budget_change_logs=[],
+            today=date(2026, 12, 5),
+        )
+        assert info["daily_budget"] == 50.0
+        assert info["total_spend"] == 500.0
+        assert info["spend_estimated"] is True
+

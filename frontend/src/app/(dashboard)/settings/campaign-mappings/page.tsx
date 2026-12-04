@@ -697,11 +697,23 @@ export default function CampaignMappingsPage() {
 
                                                 <TableCell className="text-right tabular-nums">
                                                     <div className="font-medium">
-                                                        {spend > 0 ? fmtMoney(spend, m.currency) : "—"}
+                                                        {spend > 0 ? (
+                                                            <>
+                                                                {fmtMoney(spend, m.currency)}
+                                                                {mt?.spend_estimated && (
+                                                                    <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                                )}
+                                                            </>
+                                                        ) : "—"}
                                                     </div>
                                                     <div className="text-[11px] text-muted-foreground">
                                                         {cpl !== null ? `${fmtMoney(cpl, m.currency)}/lead` : "—"}
                                                     </div>
+                                                    {(mt?.daily_budget ?? m.budget_amount) != null && (
+                                                        <div className="text-[10px] text-muted-foreground/80">
+                                                            {fmtMoney((mt?.daily_budget ?? m.budget_amount) as number, m.currency)}/day
+                                                        </div>
+                                                    )}
                                                 </TableCell>
 
                                                 <TableCell className="text-right">
