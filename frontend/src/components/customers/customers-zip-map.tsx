@@ -643,6 +643,7 @@ interface CustomersZipMapProps {
     onSelectedStoreIdsChange?: (ids: string[] | null) => void
     filtersSlot?: React.ReactNode
     defaultLayerMode?: LayerMode
+    hideControls?: boolean
 }
 
 export function CustomersZipMap({
@@ -655,6 +656,7 @@ export function CustomersZipMap({
     onSelectedStoreIdsChange,
     filtersSlot,
     defaultLayerMode = "hybrid",
+    hideControls = false,
 }: CustomersZipMapProps) {
     const { resolvedTheme } = useTheme()
     const mapContainerRef = React.useRef<HTMLDivElement | null>(null)
@@ -821,7 +823,9 @@ export function CustomersZipMap({
             zoomControl: false,
         })
 
-        L.control.zoom({ position: "bottomright" }).addTo(map)
+        if (!hideControls) {
+            L.control.zoom({ position: "bottomright" }).addTo(map)
+        }
         mapRef.current = map
 
         return () => {
@@ -1340,6 +1344,7 @@ export function CustomersZipMap({
             )}
 
             {/* Compact Unified Toolbar: Hamburger Filters + Customers Dropdown + Map Controls */}
+            {!hideControls && (
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0 shrink-0">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     {filtersSlot}
@@ -1976,6 +1981,7 @@ export function CustomersZipMap({
                     </div>
                 </div>
             </div>
+            )}
 
             {/* Full-Size Interactive Map */}
             <Card className="relative isolate z-0 overflow-hidden p-0 border shadow-sm w-full flex-1 min-h-0 flex flex-col">
@@ -2130,7 +2136,7 @@ export function CustomersZipMap({
                         <span className="font-semibold text-foreground flex items-center gap-1">
                             🚗 Customer Density
                         </span>
-                        {hasOutliers && focusedView === "core" && (
+                        {!hideControls && hasOutliers && focusedView === "core" && (
                             <button
                                 type="button"
                                 onClick={fitAllClusters}

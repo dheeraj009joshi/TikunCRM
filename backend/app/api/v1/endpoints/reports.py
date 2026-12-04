@@ -207,6 +207,7 @@ class CheckInRow(BaseModel):
     visit_id: str
     lead_id: str
     lead_name: str
+    lead_phone: Optional[str] = None
     assigned_to_id: Optional[str] = None
     assigned_to_name: Optional[str] = None
     checked_in_at: datetime
@@ -1811,6 +1812,7 @@ async def get_dealership_analysis(
                 ShowroomVisit.lead_id,
                 Customer.first_name,
                 Customer.last_name,
+                Customer.phone.label("customer_phone"),
                 Lead.assigned_to,
                 ShowroomVisit.checked_in_at,
                 ShowroomVisit.checked_in_by,
@@ -1870,6 +1872,7 @@ async def get_dealership_analysis(
                     visit_id=str(r.id),
                     lead_id=str(r.lead_id),
                     lead_name=lead_name,
+                    lead_phone=r.customer_phone,
                     assigned_to_id=str(r.assigned_to) if r.assigned_to else None,
                     assigned_to_name=user_id_to_name.get(r.assigned_to) if r.assigned_to else None,
                     checked_in_at=r.checked_in_at,

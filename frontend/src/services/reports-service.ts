@@ -131,6 +131,7 @@ export interface CheckInRow {
     visit_id: string;
     lead_id: string;
     lead_name: string;
+    lead_phone?: string | null;
     assigned_to_id: string | null;
     assigned_to_name: string | null;
     checked_in_at: string;

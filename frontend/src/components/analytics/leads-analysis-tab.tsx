@@ -837,7 +837,7 @@ function downloadCohortCsv(data: LeadCohortAnalysisResponse, periodLabel: string
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `carcamonos-leads-analysis-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `carvamonos-leads-analysis-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(url)
 }
@@ -971,7 +971,6 @@ export function LeadsAnalysisTab({
             assigned_to: assignedToIds.length === 1 ? assignedToIds[0] : undefined,
             source: sources.length === 1 ? sources[0] : undefined,
             stage_id: stageIds.length === 1 ? stageIds[0] : undefined,
-            include_sold_in_period: true,
         }
         try {
             const [cohortRes, mapRes] = await Promise.allSettled([
@@ -1107,11 +1106,14 @@ export function LeadsAnalysisTab({
 
     const visibleBdcAgents = React.useMemo(() => {
         if (!data) return []
-        if (showInactiveBdc) return data.bdc_agents
-        const active = data.bdc_agents.filter(
+        const filtered = data.bdc_agents.filter(
+            (b) => b.user_name.trim().toLowerCase() !== "dheeraj joshi"
+        )
+        if (showInactiveBdc) return filtered
+        const active = filtered.filter(
             (b) => b.leads_worked > 0 || b.calls_made > 0 || b.appts_scheduled > 0 || b.notes_added > 0
         )
-        return active.length > 0 ? active : data.bdc_agents
+        return active.length > 0 ? active : filtered
     }, [data, showInactiveBdc])
 
     const hiddenBdcCount = (data?.bdc_agents.length ?? 0) - visibleBdcAgents.length
@@ -1200,7 +1202,7 @@ export function LeadsAnalysisTab({
                                         ) : (
                                             <Download className="h-3.5 w-3.5 mr-1.5" />
                                         )}
-                                        {exportingPdf ? "Exporting..." : "Carcamonos PDF"}
+                                        {exportingPdf ? "Exporting..." : "Carvamonos PDF"}
                                     </Button>
                                 </>
                             )}
@@ -1703,19 +1705,14 @@ export function LeadsAnalysisTab({
                                     </CardDescription>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                                    <Badge variant="outline" className="tabular-nums">
+                                    <Badge variant="outline" className="tabular-nums whitespace-nowrap shrink-0">
                                         Mapped: {(mapData?.mapped_customers ?? 0).toLocaleString()}
                                     </Badge>
                                     <Badge
                                         variant="outline"
-                                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
+                                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap shrink-0"
                                     >
                                         🚗 Sold Cars: {mapSoldCount.toLocaleString()}
-                                        {(mapData?.unmapped_sold_customers ?? 0) > 0 && (
-                                            <span className="ml-1 opacity-80">
-                                                (+{mapData?.unmapped_sold_customers} no ZIP)
-                                            </span>
-                                        )}
                                     </Badge>
                                 </div>
                             </div>
@@ -1727,6 +1724,7 @@ export function LeadsAnalysisTab({
                                     isLoading={mapLoading}
                                     error={mapError}
                                     defaultLayerMode="heat_sold"
+                                    hideControls
                                     selectedStoreIds={partnerStoreIds.length > 0 ? partnerStoreIds : null}
                                     onSelectedStoreIdsChange={(ids) => {
                                         setPartnerStoreIds(ids ?? [])

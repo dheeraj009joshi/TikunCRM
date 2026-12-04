@@ -277,6 +277,13 @@ function buildFilters(
     return params
 }
 
+const EXCLUDED_BDC_NAMES = new Set(["dheeraj joshi"])
+
+function isExcludedBdcRep(name?: string | null): boolean {
+    if (!name) return false
+    return EXCLUDED_BDC_NAMES.has(name.trim().toLowerCase())
+}
+
 function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
     const rows: string[][] = [
         [
@@ -326,7 +333,7 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
             "Check-ins",
             "Converted",
         ],
-        ...analysis.salespeople.map((r) => [
+        ...analysis.salespeople.filter((r) => !isExcludedBdcRep(r.user_name)).map((r) => [
             r.user_name,
             String(r.leads_assigned),
             (r.last_note_content ?? "").replace(/"/g, '""'),
@@ -349,9 +356,10 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
             String(r.sold_count),
         ]),
         [],
-        ["Lead", "Assigned to", "Checked in at", "Checked in by", "Partner store", "Outcome"],
+        ["Lead", "Phone", "Assigned to", "Checked in at", "Checked in by", "Partner store", "Outcome"],
         ...(analysis.check_ins ?? []).map((r) => [
             r.lead_name,
+            r.lead_phone ?? "",
             r.assigned_to_name ?? "",
             r.checked_in_at ? new Date(r.checked_in_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "",
             r.checked_in_by_name ?? "",
@@ -364,7 +372,7 @@ function downloadAnalysisCsv(analysis: DealershipAnalysisResponse) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `carcamonos-analytics-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `carvamonos-analytics-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(url)
 }
@@ -495,7 +503,6 @@ function AnalyticsPageContent() {
             assigned_to: assignedTo ?? undefined,
             source: source ?? undefined,
             stage_id: stageId ?? undefined,
-            include_sold_in_period: true,
         }
         try {
             const [analysisResult, mapResult] = await Promise.allSettled([
@@ -878,7 +885,7 @@ function AnalyticsPageContent() {
                                 ) : (
                                     <Download className="h-4 w-4 mr-2" />
                                 )}
-                                {exportingPdf ? "Exporting PDF..." : "Export Carcamonos PDF"}
+                                {exportingPdf ? "Exporting PDF..." : "Export Carvamonos PDF"}
                             </Button>
                         </>
                     )}
@@ -1104,19 +1111,14 @@ function AnalyticsPageContent() {
                                         </p>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        <Badge variant="outline" className="tabular-nums">
+                                        <Badge variant="outline" className="tabular-nums whitespace-nowrap shrink-0">
                                             Mapped: {(mapData?.mapped_customers ?? 0).toLocaleString()}
                                         </Badge>
                                         <Badge
                                             variant="outline"
-                                            className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
+                                            className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap shrink-0"
                                         >
                                             🚗 Sold Cars: {mapSoldCount.toLocaleString()}
-                                            {(mapData?.unmapped_sold_customers ?? 0) > 0 && (
-                                                <span className="ml-1 opacity-80">
-                                                    (+{mapData?.unmapped_sold_customers} no ZIP)
-                                                </span>
-                                            )}
                                         </Badge>
                                     </div>
                                 </div>
@@ -1128,6 +1130,7 @@ function AnalyticsPageContent() {
                                         isLoading={mapLoading}
                                         error={mapError}
                                         defaultLayerMode="heat_sold"
+                                        hideControls
                                         selectedStoreIds={partnerStoreId ? [partnerStoreId] : null}
                                         onSelectedStoreIdsChange={(ids) => {
                                             if (ids && ids.length === 1) {
@@ -1156,7 +1159,10 @@ function AnalyticsPageContent() {
                         <CardContent>
                             {(() => {
                                 const bdcRepsWithCalls = analysis.salespeople.filter(
-                                    (r) => r.user_id !== "unassigned" && (r.calls_in_period ?? 0) > 0
+                                    (r) =>
+                                        r.user_id !== "unassigned" &&
+                                        !isExcludedBdcRep(r.user_name) &&
+                                        (r.calls_in_period ?? 0) > 0
                                 )
                                 return bdcRepsWithCalls.length > 0 ? (
                                     <AnalyticsBarChart
@@ -1206,14 +1212,16 @@ function AnalyticsPageContent() {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {analysis.salespeople.length === 0 ? (
+                                    {analysis.salespeople.filter((r) => !isExcludedBdcRep(r.user_name)).length === 0 ? (
                                         <TableEmpty
                                             icon={<Users className="h-10 w-10" />}
                                             title="No salespeople"
                                             description="No active team members."
                                         />
                                     ) : (
-                                        analysis.salespeople.map((row: SalespersonAnalysisRow) => (
+                                        analysis.salespeople
+                                            .filter((r) => !isExcludedBdcRep(r.user_name))
+                                            .map((row: SalespersonAnalysisRow) => (
                                             <TableRow key={row.user_id}>
                                                 <TableCell className="font-medium">
                                                     {row.user_id === "unassigned" ? (
@@ -1352,6 +1360,7 @@ function AnalyticsPageContent() {
                                 <TableHeader>
                                     <TableRow className="bg-muted/50">
                                         <TableHead>Lead</TableHead>
+                                        <TableHead>Phone</TableHead>
                                         <TableHead>Assigned to</TableHead>
                                         <TableHead>Checked in at</TableHead>
                                         <TableHead>Checked in by</TableHead>
@@ -1373,6 +1382,9 @@ function AnalyticsPageContent() {
                                                     <Link href={`/leads/${row.lead_id}`} className="hover:underline">
                                                         {row.lead_name}
                                                     </Link>
+                                                </TableCell>
+                                                <TableCell className="tabular-nums whitespace-nowrap">
+                                                    {row.lead_phone || "—"}
                                                 </TableCell>
                                                 <TableCell>{row.assigned_to_name ?? "—"}</TableCell>
                                                 <TableCell>

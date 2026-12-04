@@ -47,7 +47,7 @@ function drawPageFooter(
     doc.setFont("helvetica", "bold")
     doc.setFontSize(8)
     doc.setTextColor(15, 23, 42)
-    doc.text("Carcamonos", margin, pageH - 6.5)
+    doc.text("Carvamonos", margin, pageH - 6.5)
 
     doc.setFont("helvetica", "normal")
     doc.setTextColor(100, 116, 139)
@@ -61,15 +61,62 @@ function drawPageFooter(
     })
 }
 
+const CARVAMONOS_LOGO_PATH = "/brand/carvamonos-logo.jpg"
+
+interface LoadedLogo {
+    dataUrl: string
+    aspectRatio: number
+}
+
+let cachedLogoPromise: Promise<LoadedLogo | null> | null = null
+
+function loadCarvamonosLogo(): Promise<LoadedLogo | null> {
+    if (typeof window === "undefined") return Promise.resolve(null)
+    if (cachedLogoPromise) return cachedLogoPromise
+
+    cachedLogoPromise = (async () => {
+        try {
+            const res = await fetch(CARVAMONOS_LOGO_PATH)
+            if (!res.ok) return null
+            const blob = await res.blob()
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader()
+                reader.onloadend = () => resolve(String(reader.result || ""))
+                reader.onerror = () => reject(reader.error)
+                reader.readAsDataURL(blob)
+            })
+            if (!dataUrl) return null
+
+            const aspectRatio = await new Promise<number>((resolve) => {
+                const img = new Image()
+                img.onload = () => {
+                    resolve(img.naturalWidth > 0 && img.naturalHeight > 0
+                        ? img.naturalWidth / img.naturalHeight
+                        : 1024 / 786)
+                }
+                img.onerror = () => resolve(1024 / 786)
+                img.src = dataUrl
+            })
+
+            return { dataUrl, aspectRatio }
+        } catch {
+            return null
+        }
+    })()
+
+    return cachedLogoPromise
+}
+
 function drawHeaderBanner(
     doc: jsPDF,
     reportTitle: string,
     dateRangeLabel: string,
-    filterTags: string[]
+    filterTags: string[],
+    logo: LoadedLogo | null
 ): number {
     const pageW = doc.internal.pageSize.getWidth()
     const margin = 12
-    const bannerH = filterTags.length > 0 ? 28 : 22
+    const bannerH = filterTags.length > 0 ? 31 : 25
 
     // Brand header bar
     doc.setFillColor(15, 23, 42) // slate-900
@@ -79,17 +126,44 @@ function drawHeaderBanner(
     doc.setFillColor(37, 99, 235) // blue-600
     doc.roundedRect(margin, margin, 3, bannerH, 1.5, 1.5, "F")
 
+    let textStartX = margin + 8
+    if (logo) {
+        const padY = 2.5
+        const boxH = bannerH - padY * 2
+        const imgPad = 1.4
+        const imgH = boxH - imgPad * 2
+        const imgW = imgH * logo.aspectRatio
+        const boxW = imgW + imgPad * 2
+        const boxX = margin + 6
+        const boxY = margin + padY
+
+        // White rounded badge behind the Carvamonos mascot logo so it pops on the dark header
+        doc.setFillColor(255, 255, 255)
+        doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, "F")
+        doc.addImage(
+            logo.dataUrl,
+            "JPEG",
+            boxX + imgPad,
+            boxY + imgPad,
+            imgW,
+            imgH,
+            undefined,
+            "FAST"
+        )
+        textStartX = boxX + boxW + 5
+    }
+
     // Brand name
     doc.setFont("helvetica", "bold")
     doc.setFontSize(17)
     doc.setTextColor(255, 255, 255)
-    doc.text("CARCAMONOS", margin + 8, margin + 9.5)
+    doc.text("CARVAMONOS", textStartX, margin + 10.5)
 
     // Subtitle
     doc.setFont("helvetica", "normal")
     doc.setFontSize(9.5)
     doc.setTextColor(203, 213, 225) // slate-300
-    doc.text(reportTitle, margin + 8, margin + 15.5)
+    doc.text(reportTitle, textStartX, margin + 16.8)
 
     // Right side: Date Range & Generated timestamp
     const generatedAt = new Date().toLocaleString("en-US", {
@@ -102,12 +176,12 @@ function drawHeaderBanner(
     doc.setFont("helvetica", "bold")
     doc.setFontSize(9.5)
     doc.setTextColor(255, 255, 255)
-    doc.text(dateRangeLabel, pageW - margin - 6, margin + 9.5, { align: "right" })
+    doc.text(dateRangeLabel, pageW - margin - 6, margin + 10.5, { align: "right" })
 
     doc.setFont("helvetica", "normal")
     doc.setFontSize(8)
     doc.setTextColor(148, 163, 184) // slate-400
-    doc.text(`Generated ${generatedAt}`, pageW - margin - 6, margin + 15.5, { align: "right" })
+    doc.text(`Generated ${generatedAt}`, pageW - margin - 6, margin + 16.8, { align: "right" })
 
     // Filter tags row inside banner
     if (filterTags.length > 0) {
@@ -115,9 +189,9 @@ function drawHeaderBanner(
         doc.setFontSize(8.2)
         doc.setTextColor(226, 232, 240)
         const summary = filterTags.join("   |   ")
-        const maxWidth = pageW - margin * 2 - 14
+        const maxWidth = pageW - margin - 6 - textStartX
         const truncated = doc.splitTextToSize(summary, maxWidth)[0] ?? summary
-        doc.text(truncated, margin + 8, margin + 23)
+        doc.text(truncated, textStartX, margin + 24.5)
     }
 
     return margin + bannerH + 6
@@ -163,8 +237,9 @@ export async function exportAnalyticsPageToCarcamonosPdf({
     const maxY = pageH - footerReserve
     const sectionGap = 5
     const bgColor = getEffectiveBgColor()
+    const logo = await loadCarvamonosLogo()
 
-    let cursorY = drawHeaderBanner(doc, reportTitle, dateRangeLabel, filterTags)
+    let cursorY = drawHeaderBanner(doc, reportTitle, dateRangeLabel, filterTags, logo)
 
     for (const el of targets) {
         let canvas: HTMLCanvasElement
@@ -274,5 +349,5 @@ export async function exportAnalyticsPageToCarcamonosPdf({
 
     const dateStamp = new Date().toISOString().slice(0, 10)
     const slugPart = fileSlug ? `-${slugify(fileSlug)}` : ""
-    doc.save(`Carcamonos-Analytics-Report${slugPart}-${dateStamp}.pdf`)
+    doc.save(`Carvamonos-Analytics-Report${slugPart}-${dateStamp}.pdf`)
 }
