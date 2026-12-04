@@ -1118,15 +1118,6 @@ export function LeadsAnalysisTab({
 
     const hiddenBdcCount = (data?.bdc_agents.length ?? 0) - visibleBdcAgents.length
 
-    const mapSoldCount = React.useMemo(
-        () =>
-            (mapData?.clusters ?? []).reduce(
-                (sum, c) => sum + c.customers.filter((cu) => Boolean(cu.is_converted)).length,
-                0
-            ),
-        [mapData]
-    )
-
     const selectedStoreNames = React.useMemo(
         () =>
             partnerStoreIds
@@ -1686,14 +1677,14 @@ export function LeadsAnalysisTab({
                         </div>
                     </div>
 
-                    {/* Linked Customer Heatmap & Sold Cars Map */}
+                    {/* Linked Customer Heatmap */}
                     <Card data-pdf-section>
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                     <CardTitle className="text-base flex items-center gap-2">
                                         <MapPin className="h-4 w-4 text-primary" />
-                                        Customer Heatmap &amp; Sold Cars Map
+                                        Customer Heatmap
                                         {selectedStoreNames.length > 0 && (
                                             <Badge variant="secondary" className="text-xs font-medium">
                                                 {selectedStoreNames.join(", ")}
@@ -1701,19 +1692,8 @@ export function LeadsAnalysisTab({
                                         )}
                                     </CardTitle>
                                     <CardDescription>
-                                        Linked to active filters — plots customer demand heatmap and sold cars across ZIP codes.
+                                        Linked to active filters — plots customer demand heatmap across ZIP codes.
                                     </CardDescription>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
-                                    <Badge variant="outline" className="tabular-nums whitespace-nowrap shrink-0">
-                                        Mapped: {(mapData?.mapped_customers ?? 0).toLocaleString()}
-                                    </Badge>
-                                    <Badge
-                                        variant="outline"
-                                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap shrink-0"
-                                    >
-                                        🚗 Sold Cars: {mapSoldCount.toLocaleString()}
-                                    </Badge>
                                 </div>
                             </div>
                         </CardHeader>
@@ -1723,7 +1703,7 @@ export function LeadsAnalysisTab({
                                     data={mapData}
                                     isLoading={mapLoading}
                                     error={mapError}
-                                    defaultLayerMode="heat_sold"
+                                    defaultLayerMode="heatmap"
                                     hideControls
                                     selectedStoreIds={partnerStoreIds.length > 0 ? partnerStoreIds : null}
                                     onSelectedStoreIdsChange={(ids) => {

@@ -2130,7 +2130,7 @@ export function CustomersZipMap({
                 )}
 
                 {/* Bottom-Left Heatmap & Car Density Legend */}
-                {!focusedCustomer && (
+                {!focusedCustomer && !hideControls && (
                 <div className="absolute bottom-3 left-3 z-[400] rounded-lg border bg-card/95 backdrop-blur-md px-3 py-2 text-xs shadow-md">
                     <div className="flex items-center justify-between gap-4 mb-1.5">
                         <span className="font-semibold text-foreground flex items-center gap-1">

@@ -555,15 +555,6 @@ function AnalyticsPageContent() {
         [partnerStoreId, partnerStores]
     )
 
-    const mapSoldCount = React.useMemo(
-        () =>
-            (mapData?.clusters ?? []).reduce(
-                (sum, c) => sum + c.customers.filter((cu) => Boolean(cu.is_converted)).length,
-                0
-            ),
-        [mapData]
-    )
-
     const handleExportOverviewPdf = React.useCallback(async () => {
         if (!overviewReportRef.current || exportingPdf) return
         setExportingPdf(true)
@@ -1097,7 +1088,7 @@ function AnalyticsPageContent() {
                                     <div>
                                         <CardTitle className="text-base flex items-center gap-2">
                                             <MapPin className="h-4 w-4 text-primary" />
-                                            Customer Heatmap &amp; Sold Cars Map
+                                            Customer Heatmap
                                             {selectedStoreObj && (
                                                 <Badge variant="secondary" className="text-xs font-medium">
                                                     {selectedStoreObj.brand
@@ -1107,19 +1098,8 @@ function AnalyticsPageContent() {
                                             )}
                                         </CardTitle>
                                         <p className="text-xs text-muted-foreground mt-0.5">
-                                            Synced with active filters — shows lead demand heatmap alongside sold cars across ZIP codes.
+                                            Synced with active filters — shows lead demand heatmap across ZIP codes.
                                         </p>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        <Badge variant="outline" className="tabular-nums whitespace-nowrap shrink-0">
-                                            Mapped: {(mapData?.mapped_customers ?? 0).toLocaleString()}
-                                        </Badge>
-                                        <Badge
-                                            variant="outline"
-                                            className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap shrink-0"
-                                        >
-                                            🚗 Sold Cars: {mapSoldCount.toLocaleString()}
-                                        </Badge>
                                     </div>
                                 </div>
                             </CardHeader>
@@ -1129,7 +1109,7 @@ function AnalyticsPageContent() {
                                         data={mapData}
                                         isLoading={mapLoading}
                                         error={mapError}
-                                        defaultLayerMode="heat_sold"
+                                        defaultLayerMode="heatmap"
                                         hideControls
                                         selectedStoreIds={partnerStoreId ? [partnerStoreId] : null}
                                         onSelectedStoreIdsChange={(ids) => {
@@ -1145,7 +1125,7 @@ function AnalyticsPageContent() {
                         </Card>
                     </div>
 
-                    <Card data-pdf-section>
+                    <Card>
                         <CardHeader className="flex flex-row items-center justify-between">
                             <div>
                                 <CardTitle className="text-base">BDC reps comparison</CardTitle>
@@ -1188,7 +1168,7 @@ function AnalyticsPageContent() {
                         </CardContent>
                     </Card>
 
-                    <div data-pdf-section>
+                    <div>
                         <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
                             <Users className="h-5 w-5" />
                             Salesperson table
@@ -1259,7 +1239,7 @@ function AnalyticsPageContent() {
                         </Card>
                     </div>
 
-                    <div data-pdf-section className="grid gap-6 lg:grid-cols-2">
+                    <div className="grid gap-6 lg:grid-cols-2">
                         <div>
                             <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
                                 <Store className="h-5 w-5" />
