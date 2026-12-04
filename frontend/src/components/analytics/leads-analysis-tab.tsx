@@ -971,6 +971,7 @@ export function LeadsAnalysisTab({
             assigned_to: assignedToIds.length === 1 ? assignedToIds[0] : undefined,
             source: sources.length === 1 ? sources[0] : undefined,
             stage_id: stageIds.length === 1 ? stageIds[0] : undefined,
+            include_sold_in_period: true,
         }
         try {
             const [cohortRes, mapRes] = await Promise.allSettled([
@@ -1710,6 +1711,11 @@ export function LeadsAnalysisTab({
                                         className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
                                     >
                                         🚗 Sold Cars: {mapSoldCount.toLocaleString()}
+                                        {(mapData?.unmapped_sold_customers ?? 0) > 0 && (
+                                            <span className="ml-1 opacity-80">
+                                                (+{mapData?.unmapped_sold_customers} no ZIP)
+                                            </span>
+                                        )}
                                     </Badge>
                                 </div>
                             </div>

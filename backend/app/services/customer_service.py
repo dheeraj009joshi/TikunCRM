@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import String, cast, exists, func, or_, select
+from sqlalchemy import String, and_, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -146,6 +146,7 @@ class CustomerService:
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
         lost_reason: Optional[str] = None,
+        include_sold_in_period: Optional[bool] = None,
     ):
         from app.models.appointment import Appointment
         from app.models.activity import Activity, ActivityType
@@ -255,6 +256,7 @@ class CustomerService:
         # Apply date_from/date_to to the relevant event timestamp:
         # - has_checkin: already applied to ShowroomVisit.checked_in_at above
         # - sold_only: apply to Lead.converted_at (fallback Lead.created_at)
+        # - include_sold_in_period: include leads created in period OR sold (converted_at) in period
         # - default: apply to Lead.created_at
         if not has_checkin:
             if sold_only:
@@ -264,6 +266,19 @@ class CustomerService:
                 if date_to is not None:
                     lead_conds.append(func.coalesce(Lead.converted_at, Lead.created_at) <= date_to)
                     has_any = True
+            elif include_sold_in_period and (date_from is not None or date_to is not None):
+                conv_stages = select(LeadStage.id).where(LeadStage.name == "converted")
+                is_conv_expr = or_(Lead.outcome == "converted", Lead.stage_id.in_(conv_stages))
+                created_clauses = []
+                sold_clauses = [is_conv_expr]
+                if date_from is not None:
+                    created_clauses.append(Lead.created_at >= date_from)
+                    sold_clauses.append(func.coalesce(Lead.converted_at, Lead.created_at) >= date_from)
+                if date_to is not None:
+                    created_clauses.append(Lead.created_at <= date_to)
+                    sold_clauses.append(func.coalesce(Lead.converted_at, Lead.created_at) <= date_to)
+                lead_conds.append(or_(and_(*created_clauses), and_(*sold_clauses)))
+                has_any = True
             else:
                 if date_from is not None:
                     lead_conds.append(Lead.created_at >= date_from)
@@ -353,6 +368,7 @@ class CustomerService:
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
         lost_reason: Optional[str] = None,
+        include_sold_in_period: Optional[bool] = None,
     ) -> List[Customer]:
         """Return matching customers for ZIP-code map clustering."""
         q = select(Customer).order_by(Customer.created_at.desc())
@@ -370,6 +386,7 @@ class CustomerService:
             date_from=date_from,
             date_to=date_to,
             lost_reason=lost_reason,
+            include_sold_in_period=include_sold_in_period,
         )
         if lead_filter is not None:
             q = q.where(lead_filter)

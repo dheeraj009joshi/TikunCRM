@@ -121,6 +121,8 @@ export interface CustomerMapResponse {
     mapped_customers: number;
     unmapped_customers: number;
     total_zip_codes: number;
+    mapped_sold_customers?: number;
+    unmapped_sold_customers?: number;
 }
 
 export function getCustomerFullName(c: CustomerBrief | Customer | CustomerMapItem): string {
@@ -142,6 +144,7 @@ export interface CustomerLeadFilterParams {
     date_from?: string;
     date_to?: string;
     lost_reason?: string;
+    include_sold_in_period?: boolean;
 }
 
 export const CustomerService = {

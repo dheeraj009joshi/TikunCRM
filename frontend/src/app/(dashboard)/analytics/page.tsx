@@ -495,6 +495,7 @@ function AnalyticsPageContent() {
             assigned_to: assignedTo ?? undefined,
             source: source ?? undefined,
             stage_id: stageId ?? undefined,
+            include_sold_in_period: true,
         }
         try {
             const [analysisResult, mapResult] = await Promise.allSettled([
@@ -1111,6 +1112,11 @@ function AnalyticsPageContent() {
                                             className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 tabular-nums"
                                         >
                                             🚗 Sold Cars: {mapSoldCount.toLocaleString()}
+                                            {(mapData?.unmapped_sold_customers ?? 0) > 0 && (
+                                                <span className="ml-1 opacity-80">
+                                                    (+{mapData?.unmapped_sold_customers} no ZIP)
+                                                </span>
+                                            )}
                                         </Badge>
                                     </div>
                                 </div>

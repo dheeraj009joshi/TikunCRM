@@ -130,6 +130,7 @@ async def get_customers_map(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     lost_reason: Optional[str] = Query(None),
+    include_sold_in_period: Optional[bool] = Query(None),
 ) -> Any:
     """Return customers clustered by 5-digit US ZIP code with lat/lng coordinates."""
     customers = await CustomerService.list_customers_for_map(
@@ -146,36 +147,22 @@ async def get_customers_map(
         date_from=date_from,
         date_to=date_to,
         lost_reason=lost_reason,
+        include_sold_in_period=include_sold_in_period,
     )
     total_customers = len(customers)
 
-    by_zip: dict[str, list[Customer]] = defaultdict(list)
-    unmapped_customers = 0
-    for customer in customers:
-        code = zip5(customer.postal_code)
-        if code is None:
-            unmapped_customers += 1
-            continue
-        by_zip[code].append(customer)
-
-    coords_by_zip = await lookup_zips_batch(by_zip.keys())
-
-    # Bulk-load latest lead status & partner store for all mapped customers
-    mapped_customer_ids = [
-        c.id
-        for code, group in by_zip.items()
-        if coords_by_zip.get(code) is not None
-        for c in group
-    ]
+    # Bulk-load latest lead status, partner store & fallback ZIP from lead meta_data for all matching customers
+    all_customer_ids = [c.id for c in customers]
     lead_info_by_customer: dict[UUID, dict[str, Any]] = {}
-    if mapped_customer_ids:
+    fallback_zip_by_customer: dict[UUID, str] = {}
+    if all_customer_ids:
         from sqlalchemy.orm import selectinload
         from app.models.activity import Activity, ActivityType
 
         lead_rows = (
             await db.execute(
                 select(Lead)
-                .where(Lead.customer_id.in_(mapped_customer_ids))
+                .where(Lead.customer_id.in_(all_customer_ids))
                 .options(
                     selectinload(Lead.stage),
                     selectinload(Lead.partner_store),
@@ -217,6 +204,15 @@ async def get_customers_map(
 
         for ld in lead_rows:
             cid = ld.customer_id
+            # Extract fallback 5-digit ZIP from lead meta_data if available
+            if cid not in fallback_zip_by_customer and isinstance(ld.meta_data, dict):
+                for zkey in ("postal_code", "zip_code", "zip", "zipcode", "postal", "codigo_postal", "código_postal"):
+                    zval = ld.meta_data.get(zkey)
+                    if zval is not None:
+                        zcode = zip5(str(zval))
+                        if zcode:
+                            fallback_zip_by_customer[cid] = zcode
+                            break
             stage_name = ld.stage.name if ld.stage else None
             is_conv = (ld.outcome == "converted") or (stage_name == "converted")
             existing = lead_info_by_customer.get(cid)
@@ -247,13 +243,31 @@ async def get_customers_map(
                 "lost_reason": l_reason,
             }
 
+    by_zip: dict[str, list[Customer]] = defaultdict(list)
+    unmapped_customers = 0
+    unmapped_sold_customers = 0
+    for customer in customers:
+        code = zip5(customer.postal_code) or fallback_zip_by_customer.get(customer.id)
+        if code is None:
+            unmapped_customers += 1
+            if (lead_info_by_customer.get(customer.id) or {}).get("is_converted"):
+                unmapped_sold_customers += 1
+            continue
+        by_zip[code].append(customer)
+
+    coords_by_zip = await lookup_zips_batch(by_zip.keys())
+
     clusters: list[CustomerZipCluster] = []
     mapped_customers = 0
+    mapped_sold_customers = 0
 
     for code, group in by_zip.items():
         geo = coords_by_zip.get(code)
         if geo is None:
             unmapped_customers += len(group)
+            for c in group:
+                if (lead_info_by_customer.get(c.id) or {}).get("is_converted"):
+                    unmapped_sold_customers += 1
             continue
 
         lat, lng, place = geo
@@ -278,6 +292,8 @@ async def get_customers_map(
                 item.source = info["source"]
                 item.campaign_name = info["campaign_name"]
                 item.lost_reason = info["lost_reason"]
+                if info["is_converted"]:
+                    mapped_sold_customers += 1
             items.append(item)
         mapped_customers += len(items)
         clusters.append(
@@ -344,6 +360,8 @@ async def get_customers_map(
         mapped_customers=mapped_customers,
         unmapped_customers=unmapped_customers,
         total_zip_codes=len(clusters),
+        mapped_sold_customers=mapped_sold_customers,
+        unmapped_sold_customers=unmapped_sold_customers,
     )
 
 

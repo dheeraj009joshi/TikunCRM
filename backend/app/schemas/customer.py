@@ -219,3 +219,5 @@ class CustomerMapResponse(BaseModel):
     mapped_customers: int
     unmapped_customers: int
     total_zip_codes: int
+    mapped_sold_customers: int = 0
+    unmapped_sold_customers: int = 0
