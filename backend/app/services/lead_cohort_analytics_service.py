@@ -1479,7 +1479,7 @@ async def build_lead_cohort_analysis(
                         m_lost += 1
 
                     if lid_str not in change_leads_map_by_mapping[cl.campaign_mapping_id]:
-                        ps_obj = stores_by_id.get(eff_ps) if eff_ps else None
+                        ps_obj = partner_stores_by_id.get(eff_ps) if eff_ps else None
                         change_leads_map_by_mapping[cl.campaign_mapping_id][lid_str] = CampaignChangeLeadSummary(
                             lead_id=lid_str,
                             customer_name=ch_customer_names.get(ld.customer_id, "Customer") if ld.customer_id else "Customer",
