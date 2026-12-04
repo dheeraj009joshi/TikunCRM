@@ -853,16 +853,31 @@ export default function CampaignDetailPage() {
                         <CardContent className="grid grid-cols-2 divide-y sm:grid-cols-5 sm:divide-x sm:divide-y-0 p-0">
                             <KpiMetric label="Leads" value={String(summary?.total_leads ?? 0)} />
                             <KpiMetric
-                                label="Actual spend"
+                                label={summary?.spend_estimated ? "Est. spend" : "Actual spend"}
                                 value={fmtMoney(summary?.total_spend ?? 0, currency)}
+                                sublabel={
+                                    summary?.spend_estimated && summary?.active_days
+                                        ? `${summary.active_days}d from daily budget`
+                                        : undefined
+                                }
                             />
                             <KpiMetric
                                 label="Cost per lead"
                                 value={summary?.cpl != null ? fmtMoney(summary.cpl, currency) : "—"}
+                                sublabel={
+                                    summary?.spend_estimated && summary?.cpl != null
+                                        ? "Est. from budget"
+                                        : undefined
+                                }
                             />
                             <KpiMetric
                                 label={campaign.budget_type === "lifetime" ? "Lifetime budget" : "Daily budget"}
                                 value={campaign.budget_amount != null ? fmtMoney(campaign.budget_amount, currency) : "—"}
+                                sublabel={
+                                    campaign.budget_type === "lifetime" && summary?.daily_budget != null
+                                        ? `≈ ${fmtMoney(summary.daily_budget, currency)}/day`
+                                        : undefined
+                                }
                             />
                             <KpiMetric label="Appointments" value={String(summary?.appt_set ?? 0)} />
                         </CardContent>
@@ -2061,8 +2076,8 @@ export default function CampaignDetailPage() {
                                     <div className="inline-flex rounded-md border bg-muted/30 p-0.5 text-xs">
                                         {(
                                             [
-                                                { value: "external", label: "External (Ad / Campaign)" },
-                                                { value: "internal", label: "Internal (CRM / Ops)" },
+                                                { value: "external", label: "Meta / Ad Change (Affects Leads)" },
+                                                { value: "internal", label: "CRM / Internal Update" },
                                             ] as const
                                         ).map((opt) => (
                                             <button
@@ -2181,8 +2196,8 @@ export default function CampaignDetailPage() {
                             <div className="grid grid-cols-2 gap-2">
                                 {(
                                     [
-                                        { value: "external", label: "External", desc: "Ad creative, budget, offer, targeting" },
-                                        { value: "internal", label: "Internal", desc: "CRM name, status, schedule, ops" },
+                                        { value: "external", label: "Meta / Ad Change", desc: "Seen by audience & affects leads (video, offer, budget, targeting)" },
+                                        { value: "internal", label: "CRM / Internal Update", desc: "Internal CRM only (naming, status, schedule, ops)" },
                                     ] as const
                                 ).map((opt) => (
                                     <button
@@ -2384,11 +2399,14 @@ export default function CampaignDetailPage() {
     )
 }
 
-function KpiMetric({ label, value }: { label: string; value: string }) {
+function KpiMetric({ label, value, sublabel }: { label: string; value: string; sublabel?: string }) {
     return (
         <div className="px-5 py-4">
             <div className="text-2xl font-bold tracking-tight tabular-nums">{value}</div>
             <div className="mt-0.5 text-xs text-muted-foreground">{label}</div>
+            {sublabel && (
+                <div className="mt-0.5 text-[11px] text-muted-foreground/80">{sublabel}</div>
+            )}
         </div>
     )
 }

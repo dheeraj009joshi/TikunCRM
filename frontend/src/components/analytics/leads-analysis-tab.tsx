@@ -197,6 +197,19 @@ function toggleValue(list: string[], value: string): string[] {
     return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
 
+function fmtMoney(amount: number | null | undefined, currency = "USD"): string {
+    if (amount == null || !Number.isFinite(amount)) return "—"
+    try {
+        return new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency: currency || "USD",
+            maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+        }).format(amount)
+    } catch {
+        return `$${amount.toFixed(2)}`
+    }
+}
+
 const CHANGE_CATEGORY_META: Record<string, { label: string; className: string }> = {
     creative: {
         label: "Creative",
@@ -1928,6 +1941,21 @@ export function LeadsAnalysisTab({
                                                     Leads (% share) <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">
+                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("daily_budget")}>
+                                                    Daily Budget <ArrowUpDown className="h-3 w-3" />
+                                                </button>
+                                            </TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">
+                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("total_spend")}>
+                                                    Spend <ArrowUpDown className="h-3 w-3" />
+                                                </button>
+                                            </TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">
+                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("cpl")}>
+                                                    CPL <ArrowUpDown className="h-3 w-3" />
+                                                </button>
+                                            </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">Worked</TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("interested_pct")}>
@@ -2032,6 +2060,37 @@ export function LeadsAnalysisTab({
                                                     <TableCell className="text-right">
                                                         <CountWithPct count={row.leads} pct={row.share_pct} />
                                                     </TableCell>
+                                                    <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                        {row.daily_budget != null ? (
+                                                            <span className="font-medium text-foreground">
+                                                                {fmtMoney(row.daily_budget, row.currency)}
+                                                                <span className="text-[10px] text-muted-foreground">/d</span>
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted-foreground">—</span>
+                                                        )}
+                                                    </TableCell>
+                                                    <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                        {(row.total_spend ?? 0) > 0 ? (
+                                                            <div className="font-medium text-foreground">
+                                                                {fmtMoney(row.total_spend, row.currency)}
+                                                                {row.spend_estimated && (
+                                                                    <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                                )}
+                                                            </div>
+                                                        ) : (
+                                                            <span className="text-muted-foreground">—</span>
+                                                        )}
+                                                    </TableCell>
+                                                    <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                        {row.cpl != null ? (
+                                                            <span className="font-semibold text-foreground">
+                                                                {fmtMoney(row.cpl, row.currency)}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted-foreground">—</span>
+                                                        )}
+                                                    </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct count={row.worked} pct={row.worked_pct} />
                                                     </TableCell>
@@ -2078,12 +2137,12 @@ export function LeadsAnalysisTab({
                                                 </TableRow>
                                                 {isExpanded && (
                                                     <TableRow className="bg-muted/20 hover:bg-muted/20">
-                                                        <TableCell colSpan={11} className="p-0">
+                                                        <TableCell colSpan={14} className="p-0">
                                                             <div
                                                                 className="sticky left-0 w-[min(100%,calc(100vw-4rem))] lg:w-[min(100%,calc(100vw-20rem))] p-4 space-y-3"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             >
-                                                                {/* Campaign Running Since + Message + Manage Link */}
+                                                                {/* Campaign Running Since + Budget/CPL + Message + Manage Link */}
                                                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                                                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                                                                         {row.started_at && (
@@ -2097,6 +2156,32 @@ export function LeadsAnalysisTab({
                                                                                             return row.started_at.slice(0, 10)
                                                                                         }
                                                                                     })()}
+                                                                                </span>
+                                                                            </div>
+                                                                        )}
+                                                                        {row.daily_budget != null && (
+                                                                            <div>
+                                                                                <span className="font-semibold text-muted-foreground uppercase tracking-wide">Daily Budget: </span>
+                                                                                <span className="font-medium text-foreground tabular-nums">
+                                                                                    {fmtMoney(row.daily_budget, row.currency)}/day
+                                                                                </span>
+                                                                            </div>
+                                                                        )}
+                                                                        {(row.total_spend ?? 0) > 0 && (
+                                                                            <div>
+                                                                                <span className="font-semibold text-muted-foreground uppercase tracking-wide">
+                                                                                    {row.spend_estimated ? "Est. Spend: " : "Spend: "}
+                                                                                </span>
+                                                                                <span className="font-medium text-foreground tabular-nums">
+                                                                                    {fmtMoney(row.total_spend, row.currency)}
+                                                                                </span>
+                                                                            </div>
+                                                                        )}
+                                                                        {row.cpl != null && (
+                                                                            <div>
+                                                                                <span className="font-semibold text-muted-foreground uppercase tracking-wide">CPL: </span>
+                                                                                <span className="font-semibold text-foreground tabular-nums">
+                                                                                    {fmtMoney(row.cpl, row.currency)}
                                                                                 </span>
                                                                             </div>
                                                                         )}
@@ -2160,7 +2245,7 @@ export function LeadsAnalysisTab({
                                                                                                 : "text-muted-foreground hover:text-foreground"
                                                                                         )}
                                                                                     >
-                                                                                        External Changes ({externalChanges.length})
+                                                                                        Meta / Ad Changes ({externalChanges.length})
                                                                                     </button>
                                                                                     <button
                                                                                         type="button"
@@ -2177,19 +2262,19 @@ export function LeadsAnalysisTab({
                                                                                                 : "text-muted-foreground hover:text-foreground"
                                                                                         )}
                                                                                     >
-                                                                                        Internal Changes ({internalChanges.length})
+                                                                                        CRM / Internal Updates ({internalChanges.length})
                                                                                     </button>
                                                                                 </div>
                                                                                 <span className="text-[11px] text-muted-foreground">
                                                                                     {activeScope === "external"
-                                                                                        ? "Ad creative, budget, offer & targeting changes"
-                                                                                        : "CRM display name, status & schedule updates"}
+                                                                                        ? "Changes made on Meta that audiences see & directly affect leads"
+                                                                                        : "Internal CRM updates only (naming, status, schedule) — no ad impact"}
                                                                                 </span>
                                                                             </div>
 
                                                                             {visibleChanges.length === 0 ? (
                                                                                 <p className="px-3 py-3 text-xs text-muted-foreground">
-                                                                                    No {activeScope} changes logged for this campaign yet. Open Manage campaign to log a change.
+                                                                                    No {activeScope === "external" ? "Meta / Ad changes" : "CRM / internal updates"} logged for this campaign yet. Open Manage campaign to log a change.
                                                                                 </p>
                                                                             ) : (
                                                                                 <div className="overflow-x-auto">
@@ -2201,6 +2286,9 @@ export function LeadsAnalysisTab({
                                                                                                 <TableHead className="text-[11px] min-w-[200px] whitespace-nowrap">Message</TableHead>
                                                                                                 <TableHead className="text-[11px] min-w-[168px] whitespace-nowrap">Video</TableHead>
                                                                                                 <TableHead className="text-[11px] text-right whitespace-nowrap">Leads</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Daily Budget</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">Spend</TableHead>
+                                                                                                <TableHead className="text-[11px] text-right whitespace-nowrap">CPL</TableHead>
                                                                                                 <TableHead className="text-[11px] text-right whitespace-nowrap">Worked</TableHead>
                                                                                                 <TableHead className="text-[11px] text-right whitespace-nowrap">Interested</TableHead>
                                                                                                 <TableHead className="text-[11px] text-right whitespace-nowrap">Stips</TableHead>
@@ -2265,6 +2353,37 @@ export function LeadsAnalysisTab({
                                                                                                         </TableCell>
                                                                                                         <TableCell className="py-2.5 text-right">
                                                                                                             <CountWithPct count={ch.leads} pct={sharePct} />
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right text-xs tabular-nums whitespace-nowrap">
+                                                                                                            {ch.daily_budget != null ? (
+                                                                                                                <span className="font-medium text-foreground">
+                                                                                                                    {fmtMoney(ch.daily_budget, row.currency)}
+                                                                                                                    <span className="text-[10px] text-muted-foreground">/d</span>
+                                                                                                                </span>
+                                                                                                            ) : (
+                                                                                                                <span className="text-muted-foreground">—</span>
+                                                                                                            )}
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right text-xs tabular-nums whitespace-nowrap">
+                                                                                                            {(ch.spend ?? 0) > 0 ? (
+                                                                                                                <span className="font-medium text-foreground">
+                                                                                                                    {fmtMoney(ch.spend, row.currency)}
+                                                                                                                    {ch.spend_estimated && (
+                                                                                                                        <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                                                                                    )}
+                                                                                                                </span>
+                                                                                                            ) : (
+                                                                                                                <span className="text-muted-foreground">—</span>
+                                                                                                            )}
+                                                                                                        </TableCell>
+                                                                                                        <TableCell className="py-2.5 text-right text-xs tabular-nums whitespace-nowrap">
+                                                                                                            {ch.cpl != null ? (
+                                                                                                                <span className="font-semibold text-foreground">
+                                                                                                                    {fmtMoney(ch.cpl, row.currency)}
+                                                                                                                </span>
+                                                                                                            ) : (
+                                                                                                                <span className="text-muted-foreground">—</span>
+                                                                                                            )}
                                                                                                         </TableCell>
                                                                                                         <TableCell className="py-2.5 text-right">
                                                                                                             <CountWithPct count={ch.worked} pct={ch.worked_pct} />
