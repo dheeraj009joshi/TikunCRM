@@ -193,6 +193,30 @@ function CountWithPct({
     )
 }
 
+type MetricTone = "neutral" | "good" | "warn" | "bad"
+
+function metricTone(
+    metric: "worked" | "interested" | "partner_sent" | "appt_set" | "showed" | "sold",
+    pct: number,
+    denominator = 1
+): MetricTone {
+    if (denominator <= 0) return "neutral"
+    switch (metric) {
+        case "worked":
+            return pct >= 70 ? "good" : pct >= 30 ? "warn" : "bad"
+        case "interested":
+            return pct >= 40 ? "good" : pct >= 30 ? "warn" : "bad"
+        case "partner_sent":
+            return pct >= 30 ? "good" : pct >= 20 ? "warn" : "bad"
+        case "appt_set":
+            return pct >= 20 ? "good" : pct >= 15 ? "warn" : "bad"
+        case "showed":
+            return pct > 50 ? "good" : pct >= 40 ? "warn" : "bad"
+        case "sold":
+            return pct >= 10 ? "good" : pct >= 7 ? "warn" : "bad"
+    }
+}
+
 function toggleValue(list: string[], value: string): string[] {
     return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
@@ -208,80 +232,6 @@ function fmtMoney(amount: number | null | undefined, currency = "USD"): string {
     } catch {
         return `$${amount.toFixed(2)}`
     }
-}
-
-function PublicationDeltaTag({
-    isBaseline,
-    delta,
-    kind,
-    goodWhenHigher = true,
-    currency = "USD",
-    suffix = "",
-}: {
-    isBaseline?: boolean
-    delta?: number | null
-    kind: "count" | "money" | "pts"
-    goodWhenHigher?: boolean
-    currency?: string
-    suffix?: string
-}) {
-    if (isBaseline) {
-        return <div className="text-[10px] text-muted-foreground/80 mt-0.5">baseline</div>
-    }
-    if (delta == null || !Number.isFinite(delta)) {
-        return <div className="text-[10px] text-muted-foreground/60 mt-0.5">—</div>
-    }
-    if (Math.abs(delta) < 0.005) {
-        return (
-            <div className="text-[10px] text-muted-foreground mt-0.5">
-                {kind === "pts" ? "+0 pts" : "no change"}
-            </div>
-        )
-    }
-    const isPositive = delta > 0
-    const isGood = goodWhenHigher ? isPositive : !isPositive
-    const sign = isPositive ? "+" : "-"
-    const absVal = Math.abs(delta)
-
-    let label = ""
-    if (kind === "count") {
-        label = `${sign}${absVal}`
-    } else if (kind === "pts") {
-        const formatted = absVal % 1 === 0 ? String(absVal) : absVal.toFixed(1)
-        label = `${sign}${formatted} pts`
-    } else {
-        label = `${sign}${fmtMoney(absVal, currency)}${suffix}`
-    }
-
-    const showPill = kind === "pts" || (kind === "money" && !goodWhenHigher)
-    if (showPill) {
-        return (
-            <div className="mt-0.5">
-                <span
-                    className={cn(
-                        "inline-block rounded px-1 py-0 text-[10px] font-medium tabular-nums",
-                        isGood
-                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                            : "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
-                    )}
-                >
-                    {label}
-                </span>
-            </div>
-        )
-    }
-    return (
-        <div
-            className={cn(
-                "text-[10px] font-medium tabular-nums mt-0.5",
-                isGood
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-muted-foreground"
-            )}
-        >
-            {label}
-        </div>
-    )
 }
 
 const CHANGE_CATEGORY_META: Record<string, { label: string; className: string }> = {
@@ -1020,6 +970,7 @@ export function LeadsAnalysisTab({
 
     const [campaigns, setCampaigns] = React.useState<string[]>([])
     const [selectedBrand, setSelectedBrand] = React.useState<string | null>(null)
+    const [campaignStatusFilter, setCampaignStatusFilter] = React.useState<"all" | "active" | "inactive">("all")
     const [expandedCampaigns, setExpandedCampaigns] = React.useState<Set<string>>(new Set())
     const [expandedPublications, setExpandedPublications] = React.useState<Set<string>>(new Set())
     const [showInternalByCampaign, setShowInternalByCampaign] = React.useState<Record<string, boolean>>({})
@@ -1142,11 +1093,24 @@ export function LeadsAnalysisTab({
         return "Selected period"
     }, [dateMode, singleDate, dateFrom, dateTo])
 
+    const campaignStatusCounts = React.useMemo(() => {
+        const all = data?.campaigns || []
+        const active = all.filter((c) => c.is_active !== false).length
+        const inactive = all.length - active
+        return { all: all.length, active, inactive }
+    }, [data])
+
     const sortedCampaigns = React.useMemo(() => {
         if (!data) return []
-        const list = selectedBrand
-            ? data.campaigns.filter((c) => (c.brand_category || "General") === selectedBrand)
-            : [...data.campaigns]
+        let list = [...data.campaigns]
+        if (campaignStatusFilter === "active") {
+            list = list.filter((c) => c.is_active !== false)
+        } else if (campaignStatusFilter === "inactive") {
+            list = list.filter((c) => c.is_active === false)
+        }
+        if (selectedBrand) {
+            list = list.filter((c) => (c.brand_category || "General") === selectedBrand)
+        }
         list.sort((a, b) => {
             const va = a[campaignSort]
             const vb = b[campaignSort]
@@ -1158,7 +1122,7 @@ export function LeadsAnalysisTab({
             return campaignSortAsc ? na - nb : nb - na
         })
         return list
-    }, [data, selectedBrand, campaignSort, campaignSortAsc])
+    }, [data, selectedBrand, campaignStatusFilter, campaignSort, campaignSortAsc])
 
     const toggleExpandCampaign = (name: string, newestPubId?: string | null) => {
         setExpandedCampaigns((prev) => {
@@ -1861,13 +1825,17 @@ export function LeadsAnalysisTab({
                                                             {row.stips_leads.toLocaleString()}
                                                         </TableCell>
                                                         <TableCell className="text-right">
-                                                            <CountWithPct count={row.appts_scheduled} pct={row.appt_set_rate_pct} />
+                                                            <CountWithPct
+                                                                count={row.appts_scheduled}
+                                                                pct={row.appt_set_rate_pct}
+                                                                tone={metricTone("appt_set", row.appt_set_rate_pct, row.leads_worked)}
+                                                            />
                                                         </TableCell>
                                                         <TableCell className="text-right">
                                                             <CountWithPct
                                                                 count={row.appts_arrived}
                                                                 pct={row.show_rate_pct}
-                                                                tone={row.show_rate_pct >= 50 ? "good" : row.appts_arrived > 0 ? "warn" : "neutral"}
+                                                                tone={metricTone("showed", row.show_rate_pct, row.appts_scheduled)}
                                                             />
                                                         </TableCell>
                                                         <TableCell className="text-right">
@@ -1881,7 +1849,7 @@ export function LeadsAnalysisTab({
                                                             <CountWithPct
                                                                 count={row.sold_leads}
                                                                 pct={row.sold_rate_pct}
-                                                                tone={row.sold_leads > 0 ? "good" : "neutral"}
+                                                                tone={metricTone("sold", row.sold_rate_pct, row.leads_worked)}
                                                             />
                                                         </TableCell>
                                                     </TableRow>
@@ -1919,13 +1887,14 @@ export function LeadsAnalysisTab({
                                                         <CountWithPct
                                                             count={data.bdc_totals.appts_scheduled}
                                                             pct={data.bdc_totals.appt_set_rate_pct}
+                                                            tone={metricTone("appt_set", data.bdc_totals.appt_set_rate_pct, data.bdc_totals.leads_worked)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={data.bdc_totals.appts_arrived}
                                                             pct={data.bdc_totals.show_rate_pct}
-                                                            tone="good"
+                                                            tone={metricTone("showed", data.bdc_totals.show_rate_pct, data.bdc_totals.appts_scheduled)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -1938,7 +1907,7 @@ export function LeadsAnalysisTab({
                                                         <CountWithPct
                                                             count={data.bdc_totals.sold_leads}
                                                             pct={data.bdc_totals.sold_rate_pct}
-                                                            tone="good"
+                                                            tone={metricTone("sold", data.bdc_totals.sold_rate_pct, data.bdc_totals.leads_worked)}
                                                         />
                                                     </TableCell>
                                                 </TableRow>
@@ -1972,51 +1941,74 @@ export function LeadsAnalysisTab({
                                     </Badge>
                                 )}
                             </div>
-                            {availableBrands.length > 1 && (
-                                <div className="flex flex-wrap items-center gap-1.5 pt-2">
-                                    <span className="text-xs text-muted-foreground mr-1">Brand / Category:</span>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant={selectedBrand === null ? "default" : "outline"}
-                                        className="h-6 px-2.5 text-xs"
-                                        onClick={() => {
-                                            setSelectedBrand(null)
-                                            setCampaigns([])
-                                        }}
-                                    >
-                                        All
-                                    </Button>
-                                    {availableBrands.map((brand) => {
-                                        const active = selectedBrand === brand
-                                        return (
-                                            <Button
-                                                key={brand}
-                                                type="button"
-                                                size="sm"
-                                                variant={active ? "default" : "outline"}
-                                                className="h-6 px-2.5 text-xs"
-                                                onClick={() => {
-                                                    if (active) {
-                                                        setSelectedBrand(null)
-                                                        setCampaigns([])
-                                                    } else {
-                                                        setSelectedBrand(brand)
-                                                        const brandCampaigns = (data?.campaigns || [])
-                                                            .filter((c) => (c.brand_category || "General") === brand)
-                                                            .map((c) => c.campaign_name)
-                                                        if (brandCampaigns.length > 0) {
-                                                            setCampaigns(brandCampaigns)
-                                                        }
-                                                    }
-                                                }}
-                                            >
-                                                {brand}
-                                            </Button>
-                                        )
-                                    })}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs text-muted-foreground mr-1">Status:</span>
+                                    {(
+                                        [
+                                            { key: "all", label: `All (${campaignStatusCounts.all})` },
+                                            { key: "active", label: `Active (${campaignStatusCounts.active})` },
+                                            { key: "inactive", label: `Inactive (${campaignStatusCounts.inactive})` },
+                                        ] as const
+                                    ).map((opt) => (
+                                        <Button
+                                            key={opt.key}
+                                            type="button"
+                                            size="sm"
+                                            variant={campaignStatusFilter === opt.key ? "default" : "outline"}
+                                            className="h-6 px-2.5 text-xs"
+                                            onClick={() => setCampaignStatusFilter(opt.key)}
+                                        >
+                                            {opt.label}
+                                        </Button>
+                                    ))}
                                 </div>
-                            )}
+                                {availableBrands.length > 1 && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-xs text-muted-foreground mr-1">Brand / Category:</span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant={selectedBrand === null ? "default" : "outline"}
+                                            className="h-6 px-2.5 text-xs"
+                                            onClick={() => {
+                                                setSelectedBrand(null)
+                                                setCampaigns([])
+                                            }}
+                                        >
+                                            All
+                                        </Button>
+                                        {availableBrands.map((brand) => {
+                                            const active = selectedBrand === brand
+                                            return (
+                                                <Button
+                                                    key={brand}
+                                                    type="button"
+                                                    size="sm"
+                                                    variant={active ? "default" : "outline"}
+                                                    className="h-6 px-2.5 text-xs"
+                                                    onClick={() => {
+                                                        if (active) {
+                                                            setSelectedBrand(null)
+                                                            setCampaigns([])
+                                                        } else {
+                                                            setSelectedBrand(brand)
+                                                            const brandCampaigns = (data?.campaigns || [])
+                                                                .filter((c) => (c.brand_category || "General") === brand)
+                                                                .map((c) => c.campaign_name)
+                                                            if (brandCampaigns.length > 0) {
+                                                                setCampaigns(brandCampaigns)
+                                                            }
+                                                        }
+                                                    }}
+                                                >
+                                                    {brand}
+                                                </Button>
+                                            )
+                                        })}
+                                    </div>
+                                )}
+                            </div>
                             <div className="flex flex-wrap items-center gap-2 pt-2.5">
                                 <span className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                                     <span className="h-2.5 w-2.5 rounded-[2px] bg-foreground" />
@@ -2218,29 +2210,41 @@ export function LeadsAnalysisTab({
                                                         )}
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.worked} pct={row.worked_pct} />
+                                                        <CountWithPct
+                                                            count={row.worked}
+                                                            pct={row.worked_pct}
+                                                            tone={metricTone("worked", row.worked_pct, row.leads)}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.interested}
                                                             pct={row.interested_pct}
-                                                            tone={row.interested_pct >= 30 ? "good" : "neutral"}
+                                                            tone={metricTone("interested", row.interested_pct, row.leads)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct count={row.stips} pct={row.stips_pct} />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.partner_sent} pct={row.partner_sent_pct} />
+                                                        <CountWithPct
+                                                            count={row.partner_sent}
+                                                            pct={row.partner_sent_pct}
+                                                            tone={metricTone("partner_sent", row.partner_sent_pct, row.leads)}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.appt_set} pct={row.appt_set_pct} />
+                                                        <CountWithPct
+                                                            count={row.appt_set}
+                                                            pct={row.appt_set_pct}
+                                                            tone={metricTone("appt_set", row.appt_set_pct, row.leads)}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.showed_up}
                                                             pct={row.show_rate_pct}
-                                                            tone={row.show_rate_pct >= 50 ? "good" : row.showed_up > 0 ? "warn" : "neutral"}
+                                                            tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2254,7 +2258,7 @@ export function LeadsAnalysisTab({
                                                         <CountWithPct
                                                             count={row.converted}
                                                             pct={row.converted_pct}
-                                                            tone={row.converted > 0 ? "good" : "neutral"}
+                                                            tone={metricTone("sold", row.converted_pct, row.leads)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2263,14 +2267,14 @@ export function LeadsAnalysisTab({
                                                 </TableRow>
                                                 {isExpanded && (
                                                     <>
-                                                        {/* Campaign Message + Manage Link bar */}
-                                                        <TableRow className="bg-muted/20 hover:bg-muted/20 border-b">
-                                                            <TableCell colSpan={14} className="py-2.5 px-6">
+                                                        {/* Campaign Message + Manage Link bar (visually nested under Campaign) */}
+                                                        <TableRow className="bg-slate-50/80 dark:bg-slate-900/40 hover:bg-slate-50/80 border-t border-b border-slate-200/80 dark:border-slate-800">
+                                                            <TableCell colSpan={14} className="py-2.5 pl-6 pr-4 border-l-[4px] border-l-slate-300 dark:border-l-slate-700">
                                                                 <div
-                                                                    className="sticky left-0 w-[min(100%,calc(100vw-4rem))] lg:w-[min(100%,calc(100vw-20rem))] flex flex-wrap items-center justify-between gap-2 text-xs"
+                                                                    className="sticky left-6 w-[min(100%,calc(100vw-6rem))] lg:w-[min(100%,calc(100vw-23rem))] flex flex-wrap items-center justify-between gap-3 text-xs pr-2"
                                                                     onClick={(e) => e.stopPropagation()}
                                                                 >
-                                                                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                                                    <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                                                                         {row.targeting_message ? (
                                                                             <div className="text-muted-foreground leading-relaxed">
                                                                                 <span className="font-semibold uppercase tracking-wider text-[10px] mr-2 text-muted-foreground/80">MESSAGE</span>
@@ -2318,10 +2322,10 @@ export function LeadsAnalysisTab({
                                                             </TableCell>
                                                         </TableRow>
 
-                                                        {/* Level 2: Publication rows (aligned with every metric column) */}
+                                                        {/* Level 2: Publication rows (clearly nested under Campaign with uniform tinted surface & clean numbers only) */}
                                                         {pubs.length === 0 ? (
-                                                            <TableRow className="bg-blue-50/15 dark:bg-blue-950/10 hover:bg-blue-50/15">
-                                                                <TableCell colSpan={14} className="py-3 px-6 text-xs text-muted-foreground">
+                                                            <TableRow className="bg-slate-50/70 dark:bg-slate-900/40 hover:bg-slate-50/70 border-b-2 border-b-slate-200 dark:border-b-slate-700">
+                                                                <TableCell colSpan={14} className="py-3 pl-8 pr-4 border-l-[4px] border-l-blue-500/60 text-xs text-muted-foreground">
                                                                     No publications logged for this campaign yet.{" "}
                                                                     {row.campaign_mapping_id && (
                                                                         <Link
@@ -2335,20 +2339,32 @@ export function LeadsAnalysisTab({
                                                                 </TableCell>
                                                             </TableRow>
                                                         ) : (
-                                                            pubs.map((pub) => {
+                                                            pubs.map((pub, pubIdx) => {
                                                                 const isPubExpanded = expandedPublications.has(pub.publication_id)
                                                                 const pubLabel = pub.title || `Publication ${pub.publication_number}`
+                                                                const isLastPub = pubIdx === pubs.length - 1
+                                                                const hasFooterBelow =
+                                                                    Boolean(showInternalByCampaign[row.campaign_name]) ||
+                                                                    (row.stores_sold && row.stores_sold.length > 0) ||
+                                                                    (row.customers && row.customers.length > 0)
+                                                                const endOfCampaignBorder =
+                                                                    isLastPub && (!isPubExpanded || pub.changes.length === 0) && !hasFooterBelow
+                                                                        ? "border-b-2 border-b-slate-200 dark:border-b-slate-700"
+                                                                        : "border-b border-slate-200/80 dark:border-slate-800"
                                                                 return (
                                                                     <React.Fragment key={pub.publication_id}>
                                                                         <TableRow
-                                                                            className="bg-background hover:bg-muted/25 cursor-pointer border-b transition-colors"
+                                                                            className={cn(
+                                                                                "bg-slate-50/95 dark:bg-slate-900/70 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 cursor-pointer transition-colors",
+                                                                                endOfCampaignBorder
+                                                                            )}
                                                                             onClick={(e) => {
                                                                                 e.stopPropagation()
                                                                                 toggleExpandPublication(pub.publication_id)
                                                                             }}
                                                                         >
-                                                                            <TableCell className="sticky left-0 z-10 bg-background border-r border-l-[3px] border-l-blue-600 py-3.5 pl-4 pr-3 min-w-[280px] max-w-[320px]">
-                                                                                <div className="flex items-start gap-1.5">
+                                                                            <TableCell className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 border-r border-l-[4px] border-l-blue-600 py-3 pl-6 pr-3 min-w-[280px] max-w-[320px]">
+                                                                                <div className="flex items-start gap-2">
                                                                                     <button
                                                                                         type="button"
                                                                                         className="p-0.5 mt-0.5 rounded hover:bg-blue-100/70 dark:hover:bg-blue-900/40 shrink-0"
@@ -2375,19 +2391,13 @@ export function LeadsAnalysisTab({
                                                                                         <div className="text-[11px] text-muted-foreground">
                                                                                             Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
                                                                                         </div>
-                                                                                        <div className="text-[10px] text-muted-foreground/80">
-                                                                                            {pub.is_baseline
-                                                                                                ? "Baseline: first push after launch"
-                                                                                                : `Change vs Publication ${pub.vs_publication_number} shown under each metric`}
-                                                                                        </div>
                                                                                     </div>
                                                                                 </div>
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct count={pub.leads} pct={pub.share_pct} />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.leads_delta} kind="count" />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3 tabular-nums whitespace-nowrap text-xs">
+                                                                            <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
                                                                                 {pub.daily_budget != null ? (
                                                                                     <span className="font-medium text-foreground">
                                                                                         {fmtMoney(pub.daily_budget, row.currency)}
@@ -2396,33 +2406,20 @@ export function LeadsAnalysisTab({
                                                                                 ) : (
                                                                                     <span className="text-muted-foreground">—</span>
                                                                                 )}
-                                                                                <PublicationDeltaTag
-                                                                                    isBaseline={pub.is_baseline}
-                                                                                    delta={pub.daily_budget_delta}
-                                                                                    kind="money"
-                                                                                    currency={row.currency}
-                                                                                    suffix="/d"
-                                                                                />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3 tabular-nums whitespace-nowrap text-xs">
+                                                                            <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
                                                                                 {pub.spend > 0 ? (
-                                                                                    <div className="font-medium text-foreground">
+                                                                                    <span className="font-medium text-foreground">
                                                                                         {fmtMoney(pub.spend, row.currency)}
                                                                                         {pub.spend_estimated && (
                                                                                             <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
                                                                                         )}
-                                                                                    </div>
+                                                                                    </span>
                                                                                 ) : (
                                                                                     <span className="text-muted-foreground">—</span>
                                                                                 )}
-                                                                                <PublicationDeltaTag
-                                                                                    isBaseline={pub.is_baseline}
-                                                                                    delta={pub.spend_delta}
-                                                                                    kind="money"
-                                                                                    currency={row.currency}
-                                                                                />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3 tabular-nums whitespace-nowrap text-xs">
+                                                                            <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
                                                                                 {pub.cpl != null ? (
                                                                                     <span className="font-semibold text-foreground">
                                                                                         {fmtMoney(pub.cpl, row.currency)}
@@ -2430,78 +2427,81 @@ export function LeadsAnalysisTab({
                                                                                 ) : (
                                                                                     <span className="text-muted-foreground">—</span>
                                                                                 )}
-                                                                                <PublicationDeltaTag
-                                                                                    isBaseline={pub.is_baseline}
-                                                                                    delta={pub.cpl_delta}
-                                                                                    kind="money"
-                                                                                    goodWhenHigher={false}
-                                                                                    currency={row.currency}
+                                                                            </TableCell>
+                                                                            <TableCell className="text-right py-3">
+                                                                                <CountWithPct
+                                                                                    count={pub.worked}
+                                                                                    pct={pub.worked_pct}
+                                                                                    tone={metricTone("worked", pub.worked_pct, pub.leads)}
                                                                                 />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
-                                                                                <CountWithPct count={pub.worked} pct={pub.worked_pct} />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.worked_pct_delta} kind="pts" />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct
                                                                                     count={pub.interested}
                                                                                     pct={pub.interested_pct}
-                                                                                    tone={pub.interested_pct >= 30 ? "good" : "neutral"}
+                                                                                    tone={metricTone("interested", pub.interested_pct, pub.leads)}
                                                                                 />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.interested_pct_delta} kind="pts" />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct count={pub.stips} pct={pub.stips_pct} />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.stips_pct_delta} kind="pts" />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
-                                                                                <CountWithPct count={pub.partner_sent} pct={pub.partner_sent_pct} />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.partner_sent_pct_delta} kind="pts" />
+                                                                            <TableCell className="text-right py-3">
+                                                                                <CountWithPct
+                                                                                    count={pub.partner_sent}
+                                                                                    pct={pub.partner_sent_pct}
+                                                                                    tone={metricTone("partner_sent", pub.partner_sent_pct, pub.leads)}
+                                                                                />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
-                                                                                <CountWithPct count={pub.appt_set} pct={pub.appt_set_pct} />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.appt_set_pct_delta} kind="pts" />
+                                                                            <TableCell className="text-right py-3">
+                                                                                <CountWithPct
+                                                                                    count={pub.appt_set}
+                                                                                    pct={pub.appt_set_pct}
+                                                                                    tone={metricTone("appt_set", pub.appt_set_pct, pub.leads)}
+                                                                                />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct
                                                                                     count={pub.showed_up}
                                                                                     pct={pub.show_rate_pct}
-                                                                                    tone={pub.show_rate_pct >= 50 ? "good" : pub.showed_up > 0 ? "warn" : "neutral"}
+                                                                                    tone={metricTone("showed", pub.show_rate_pct, pub.appt_set)}
                                                                                 />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.show_rate_pct_delta} kind="pts" />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct
                                                                                     count={pub.no_show}
                                                                                     pct={pub.no_show_pct}
                                                                                     tone={pub.no_show_pct >= 40 ? "bad" : "neutral"}
                                                                                 />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.no_show_pct_delta} kind="pts" goodWhenHigher={false} />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct
                                                                                     count={pub.converted}
                                                                                     pct={pub.converted_pct}
-                                                                                    tone={pub.converted > 0 ? "good" : "neutral"}
+                                                                                    tone={metricTone("sold", pub.converted_pct, pub.leads)}
                                                                                 />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.converted_pct_delta} kind="pts" />
                                                                             </TableCell>
-                                                                            <TableCell className="text-right align-top py-3">
+                                                                            <TableCell className="text-right py-3">
                                                                                 <CountWithPct count={pub.lost} pct={pub.lost_pct} />
-                                                                                <PublicationDeltaTag isBaseline={pub.is_baseline} delta={pub.lost_pct_delta} kind="pts" goodWhenHigher={false} />
                                                                             </TableCell>
                                                                         </TableRow>
 
-                                                                        {/* Level 3: Individual changes inside this Publication */}
-                                                                        {isPubExpanded && pub.changes.map((ch) => {
+                                                                        {/* Level 3: Individual changes deeply nested inside this Publication */}
+                                                                        {isPubExpanded && pub.changes.map((ch, chIdx) => {
                                                                             const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
+                                                                            const isLastChangeOfLastPub =
+                                                                                isLastPub && chIdx === pub.changes.length - 1 && !hasFooterBelow
                                                                             return (
                                                                                 <TableRow
                                                                                     key={ch.change_log_id}
-                                                                                    className="bg-background hover:bg-muted/15 border-b"
+                                                                                    className={cn(
+                                                                                        "bg-background hover:bg-muted/15",
+                                                                                        isLastChangeOfLastPub
+                                                                                            ? "border-b-2 border-b-slate-200 dark:border-b-slate-700"
+                                                                                            : "border-b border-slate-100 dark:border-slate-800/80"
+                                                                                    )}
                                                                                     onClick={(e) => e.stopPropagation()}
                                                                                 >
-                                                                                    <TableCell className="sticky left-0 z-10 bg-background border-r border-l-[3px] border-l-indigo-200 dark:border-l-indigo-700 py-3.5 pl-9 pr-3 min-w-[280px] max-w-[320px]">
+                                                                                    <TableCell className="sticky left-0 z-10 bg-background border-r border-l-[6px] border-l-indigo-200 dark:border-l-indigo-800 py-3 pl-12 pr-3 min-w-[280px] max-w-[320px]">
                                                                                         <div className="space-y-1">
                                                                                             <Badge
                                                                                                 variant="outline"
@@ -2521,7 +2521,7 @@ export function LeadsAnalysisTab({
                                                                                             )}
                                                                                         </div>
                                                                                     </TableCell>
-                                                                                    <TableCell colSpan={13} className="py-3 px-4 align-middle">
+                                                                                    <TableCell colSpan={13} className="py-3 px-5 align-middle">
                                                                                         <div className="flex flex-wrap items-center justify-between gap-4">
                                                                                             <div className="flex flex-wrap items-center gap-4 min-w-0 flex-1">
                                                                                                 {ch.video_url && (
@@ -2554,10 +2554,10 @@ export function LeadsAnalysisTab({
                                                         {(Boolean(showInternalByCampaign[row.campaign_name]) ||
                                                             (row.stores_sold && row.stores_sold.length > 0) ||
                                                             (row.customers && row.customers.length > 0)) && (
-                                                            <TableRow className="bg-muted/20 hover:bg-muted/20">
-                                                                <TableCell colSpan={14} className="p-0">
+                                                            <TableRow className="bg-slate-50/60 dark:bg-slate-900/30 hover:bg-slate-50/60 border-b-2 border-b-slate-200 dark:border-b-slate-700">
+                                                                <TableCell colSpan={14} className="p-0 border-l-[4px] border-l-slate-300 dark:border-l-slate-700">
                                                                     <div
-                                                                        className="sticky left-0 w-[min(100%,calc(100vw-4rem))] lg:w-[min(100%,calc(100vw-20rem))] p-4 space-y-3"
+                                                                        className="sticky left-0 w-[min(100%,calc(100vw-6rem))] lg:w-[min(100%,calc(100vw-23rem))] p-4 pl-6 space-y-3"
                                                                         onClick={(e) => e.stopPropagation()}
                                                                     >
                                                                         {Boolean(showInternalByCampaign[row.campaign_name]) && (() => {
@@ -2875,13 +2875,17 @@ export function LeadsAnalysisTab({
                                                         <CountWithPct count={row.leads_sent} pct={row.share_pct} />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.appt_set} pct={row.appt_set_pct} />
+                                                        <CountWithPct
+                                                            count={row.appt_set}
+                                                            pct={row.appt_set_pct}
+                                                            tone={metricTone("appt_set", row.appt_set_pct, row.leads_sent)}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.showed_up}
                                                             pct={row.show_rate_pct}
-                                                            tone={row.show_rate_pct >= 50 ? "good" : row.showed_up > 0 ? "warn" : "neutral"}
+                                                            tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2902,7 +2906,10 @@ export function LeadsAnalysisTab({
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <PctBadge value={row.sold_of_sent_pct} tone={row.sold > 0 ? "good" : "neutral"} />
+                                                        <PctBadge
+                                                            value={row.sold_of_sent_pct}
+                                                            tone={metricTone("sold", row.sold_of_sent_pct, row.leads_sent)}
+                                                        />
                                                     </TableCell>
                                                 </TableRow>
                                             ))
