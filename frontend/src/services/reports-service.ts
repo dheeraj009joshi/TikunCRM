@@ -387,6 +387,7 @@ export interface CampaignMatrixRow {
     campaign_mapping_id?: string | null;
     campaign_name: string;
     is_active?: boolean;
+    started_at?: string | null;
     brand_category?: string;
     targeting_message?: string | null;
     leads: number;

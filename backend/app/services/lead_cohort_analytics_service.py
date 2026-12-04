@@ -292,6 +292,7 @@ class CampaignMatrixRow(BaseModel):
     campaign_mapping_id: Optional[str] = None
     campaign_name: str
     is_active: bool = True
+    started_at: Optional[datetime] = None
     brand_category: str = "General"
     targeting_message: Optional[str] = None
     leads: int
@@ -732,6 +733,7 @@ async def build_lead_cohort_analysis(
         CampaignMapping.display_name,
         CampaignMapping.is_active,
         CampaignMapping.targeting_message,
+        CampaignMapping.started_at,
     )
     if dealership_id:
         all_mappings_q = all_mappings_q.where(
@@ -742,12 +744,15 @@ async def build_lead_cohort_analysis(
         )
     m_res = await db.execute(all_mappings_q)
     campaign_is_active_by_name: Dict[str, bool] = {}
-    for mid, dname, is_act, tmsg in m_res.all():
+    campaign_started_at_by_name: Dict[str, datetime] = {}
+    for mid, dname, is_act, tmsg, started_at_val in m_res.all():
         clean_name = (dname or "").strip()
         if not clean_name:
             continue
         mapping_names[mid] = clean_name
         mapping_messages[mid] = tmsg
+        if started_at_val and clean_name not in campaign_started_at_by_name:
+            campaign_started_at_by_name[clean_name] = started_at_val
         if is_act:
             active_mapping_ids.add(mid)
             campaign_is_active_by_name[clean_name] = True
@@ -1593,6 +1598,7 @@ async def build_lead_cohort_analysis(
                 campaign_mapping_id=str(c_mid) if c_mid else None,
                 campaign_name=c_name,
                 is_active=campaign_is_active_by_name.get(c_name, True),
+                started_at=campaign_started_at_by_name.get(c_name),
                 brand_category=_infer_brand_category(c_name),
                 targeting_message=campaign_messages.get(c_name),
                 leads=n,
