@@ -102,8 +102,10 @@ import {
     type LeadCohortAnalysisResponse,
     type LeadsCohortFilters,
     type CampaignMatrixRow,
+    type CampaignCustomerRow,
     type CohortDrillLead,
 } from "@/services/reports-service"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { ActivityService, ACTIVITY_TYPE_INFO, type Activity } from "@/services/activity-service"
 import { AnalyticsBarChart, AnalyticsDonutChart } from "@/components/analytics/analytics-charts"
 import type { PartnerStore } from "@/services/partner-store-service"
@@ -200,17 +202,68 @@ function CountWithPct({
     count,
     pct,
     tone = "neutral",
+    onClick,
 }: {
     count: number
     pct: number
     tone?: "neutral" | "good" | "warn" | "bad"
+    onClick?: () => void
 }) {
-    return (
-        <div className="inline-flex items-center justify-end gap-1.5 tabular-nums">
-            <span className="font-medium">{count.toLocaleString()}</span>
+    const body = (
+        <span className="inline-flex items-center justify-end gap-1.5 tabular-nums">
+            <span className={cn("font-medium", onClick && count > 0 && "underline decoration-dotted underline-offset-2")}>
+                {count.toLocaleString()}
+            </span>
             <PctBadge value={pct} tone={tone} />
-        </div>
+        </span>
     )
+    if (!onClick || count <= 0) return body
+    return (
+        <button
+            type="button"
+            onClick={(event) => {
+                event.stopPropagation()
+                onClick()
+            }}
+            className="inline-flex rounded-sm hover:text-primary"
+            title="Show these leads"
+        >
+            {body}
+        </button>
+    )
+}
+
+function customersToDrillLeads(customers: CampaignCustomerRow[], metric: string): CohortDrillLead[] {
+    const matched = customers.filter((customer) => {
+        switch (metric) {
+            case "worked":
+                return Boolean(customer.worked)
+            case "interested":
+                return Boolean(customer.interested)
+            case "stips":
+                return Boolean(customer.stips)
+            case "partner_sent":
+                return Boolean(customer.partner_sent)
+            case "appt_set":
+                return customer.appt_set
+            case "showed_up":
+                return customer.showed_up
+            case "no_show":
+                return Boolean(customer.no_show)
+            case "converted":
+                return customer.converted
+            case "lost":
+                return Boolean(customer.lost)
+            default:
+                return true
+        }
+    })
+    return matched.map((customer) => ({
+        id: customer.lead_id,
+        name: customer.customer_name,
+        stage: [customer.stage_name, customer.partner_store_name].filter(Boolean).join(" · "),
+        repeat_submission: false,
+    }))
 }
 
 type MetricTone = "neutral" | "good" | "warn" | "bad"
@@ -550,15 +603,64 @@ function logDetail(activity: Activity): string {
     return ""
 }
 
+function CohortLeadCards({
+    title,
+    customers,
+    onOpenLead,
+}: {
+    title: string
+    customers: CampaignCustomerRow[]
+    onOpenLead: (leadId: string) => void
+}) {
+    if (customers.length === 0) return null
+    return (
+        <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                {title} ({customers.length})
+            </div>
+            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-56 overflow-y-auto pr-1">
+                {customers.map((c) => (
+                    <button
+                        key={c.lead_id}
+                        type="button"
+                        onClick={() => onOpenLead(c.lead_id)}
+                        className="flex items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-left text-xs hover:border-primary/50 transition-colors"
+                    >
+                        <div className="min-w-0">
+                            <div className="font-medium truncate">{c.customer_name}</div>
+                            <div className="text-[11px] text-muted-foreground truncate">
+                                {c.stage_name}{c.partner_store_name ? ` · ${c.partner_store_name}` : ""}
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                            {c.converted && (
+                                <Badge className="text-[10px] h-4 px-1.5 bg-emerald-600 text-white">Sold</Badge>
+                            )}
+                            {!c.converted && c.showed_up && (
+                                <Badge variant="secondary" className="text-[10px] h-4 px-1.5">Showed</Badge>
+                            )}
+                            {!c.converted && !c.showed_up && c.appt_set && (
+                                <Badge variant="outline" className="text-[10px] h-4 px-1.5">Appt</Badge>
+                            )}
+                        </div>
+                    </button>
+                ))}
+            </div>
+        </div>
+    )
+}
+
 function CohortDrillDialog({
     metric,
     label,
     filters,
+    staticLeads,
     onClose,
 }: {
     metric: string | null
     label: string
     filters: LeadsCohortFilters | undefined
+    staticLeads?: CohortDrillLead[]
     onClose: () => void
 }) {
     const [leads, setLeads] = React.useState<CohortDrillLead[]>([])
@@ -569,9 +671,20 @@ function CohortDrillDialog({
     const [logs, setLogs] = React.useState<Activity[]>([])
     const [logsLoading, setLogsLoading] = React.useState(false)
     const [logFilter, setLogFilter] = React.useState<"all" | "notes" | "calls">("all")
+    const { openLead } = useLeadDetailDialog()
 
     React.useEffect(() => {
-        if (!metric || !filters) return
+        if (!metric) return
+        if (staticLeads) {
+            setLoading(false)
+            setError(null)
+            setQuery("")
+            setLogs([])
+            setLeads(staticLeads)
+            setSelectedId(staticLeads[0]?.id ?? null)
+            return
+        }
+        if (!filters) return
         let cancelled = false
         setLoading(true)
         setError(null)
@@ -593,7 +706,7 @@ function CohortDrillDialog({
         return () => {
             cancelled = true
         }
-    }, [metric, filters])
+    }, [metric, filters, staticLeads])
 
     React.useEffect(() => {
         if (!selectedId) return
@@ -644,7 +757,7 @@ function CohortDrillDialog({
                 <DialogHeader>
                     <DialogTitle>{label}</DialogTitle>
                     <DialogDescription>
-                        {loading ? "Loading leads…" : `${leads.length.toLocaleString()} leads. Open one to read notes and the full activity log.`}
+                        {loading ? "Loading leads…" : `${leads.length.toLocaleString()} leads. Click a lead to open it.`}
                     </DialogDescription>
                 </DialogHeader>
                 {error ? <p className="text-sm text-destructive">{error}</p> : null}
@@ -663,7 +776,10 @@ function CohortDrillDialog({
                                 <button
                                     key={lead.id}
                                     type="button"
-                                    onClick={() => setSelectedId(lead.id)}
+                                    onClick={() => {
+                                        setSelectedId(lead.id)
+                                        openLead(lead.id)
+                                    }}
                                     className={cn(
                                         "block w-full border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted/60",
                                         lead.id === selectedId && "bg-muted"
@@ -686,9 +802,13 @@ function CohortDrillDialog({
                                         {[selected.phone, selected.email, selected.outcome, selected.stage].filter(Boolean).join(" · ") || "No contact details"}
                                     </p>
                                 </div>
-                                <Link href={`/leads/${selected.id}`} className="text-sm font-medium text-primary hover:underline">
+                                <button
+                                    type="button"
+                                    onClick={() => openLead(selected.id)}
+                                    className="text-sm font-medium text-primary hover:underline"
+                                >
                                     Open lead
-                                </Link>
+                                </button>
                             </div>
                         ) : null}
                         <div className="flex gap-1">
@@ -890,9 +1010,15 @@ export function LeadsAnalysisTab({
     const [stageIds, setStageIds] = React.useState<string[]>([])
     const [hasStip, setHasStip] = React.useState<"yes" | "no" | null>(null)
     const [includeReturning, setIncludeReturning] = React.useState<boolean>(true)
-    const [drill, setDrill] = React.useState<{ metric: string; label: string; filters: LeadsCohortFilters } | null>(null)
+    const [drill, setDrill] = React.useState<{
+        metric: string
+        label: string
+        filters?: LeadsCohortFilters
+        staticLeads?: CohortDrillLead[]
+    } | null>(null)
     const [bdcMode, setBdcMode] = React.useState<"activity" | "cohort">("activity")
     const [showInactiveBdc, setShowInactiveBdc] = React.useState<boolean>(false)
+    const { openLead } = useLeadDetailDialog()
 
     const [campaignSort, setCampaignSort] = React.useState<keyof CampaignMatrixRow>("leads")
     const [campaignSortAsc, setCampaignSortAsc] = React.useState<boolean>(false)
@@ -954,8 +1080,12 @@ export function LeadsAnalysisTab({
         bdcMode,
     ])
 
-    const openDrill = (metric: string, label: string) => {
-        setDrill({ metric, label, filters: buildQueryFilters() })
+    const openDrill = (metric: string, label: string, scope?: Partial<LeadsCohortFilters>) => {
+        setDrill({ metric, label, filters: { ...buildQueryFilters(), ...scope } })
+    }
+
+    const openLeadList = (label: string, leads: CohortDrillLead[]) => {
+        setDrill({ metric: "list", label, staticLeads: leads })
     }
 
     const fetchData = React.useCallback(async () => {
@@ -1595,6 +1725,7 @@ export function LeadsAnalysisTab({
                                         <AnalyticsBarChart
                                             data={data.campaigns.slice(0, 7).map((c) => ({
                                                 Campaign: c.campaign_name.length > 18 ? `${c.campaign_name.slice(0, 17)}…` : c.campaign_name,
+                                                campaign_name: c.campaign_name,
                                                 Customers: c.leads,
                                                 "Appt Set": c.appt_set,
                                                 Showed: c.showed_up,
@@ -1604,6 +1735,18 @@ export function LeadsAnalysisTab({
                                             categories={["Customers", "Appt Set", "Showed", "Sold"]}
                                             colors={["slate", "blue", "amber", "emerald"]}
                                             height={260}
+                                            onBarClick={(row, category) => {
+                                                const name = String(row.campaign_name || row.Campaign || "")
+                                                if (!name) return
+                                                const metric = category === "Appt Set"
+                                                    ? "appt_set"
+                                                    : category === "Showed"
+                                                        ? "showed_up"
+                                                        : category === "Sold"
+                                                            ? "converted"
+                                                            : "total"
+                                                openDrill(metric, `${name} · ${category}`, { campaign: [name] })
+                                            }}
                                         />
                                     ) : (
                                         <p className="text-sm text-muted-foreground py-8 text-center">No campaign data in this period</p>
@@ -1631,6 +1774,13 @@ export function LeadsAnalysisTab({
                                             colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
                                             height={230}
                                             centerLabel="Customers"
+                                            onSliceClick={(item) => {
+                                                const names = data.campaigns
+                                                    .filter((c) => (c.brand_category || "General") === item.name)
+                                                    .map((c) => c.campaign_name)
+                                                if (names.length === 0) return
+                                                openDrill("total", `${item.name} · Customers`, { campaign: names })
+                                            }}
                                         />
                                     ) : (
                                         <p className="text-sm text-muted-foreground py-8 text-center">No brand data in this period</p>
@@ -1649,10 +1799,15 @@ export function LeadsAnalysisTab({
                                             name: st.display_name,
                                             value: st.count,
                                             color: st.color || undefined,
+                                            id: st.stage_id,
                                         }))}
                                         colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
                                         height={220}
                                         centerLabel="Stages"
+                                        onSliceClick={(item) => {
+                                            if (!item.id) return
+                                            openDrill("total", item.name, { stage_id: [item.id] })
+                                        }}
                                     />
                                 </CardContent>
                             </Card>
@@ -1667,10 +1822,20 @@ export function LeadsAnalysisTab({
                                         data={data.appointments.by_status.map((st) => ({
                                             name: st.label,
                                             value: st.count,
+                                            id: st.status,
                                         }))}
                                         colors={["emerald", "blue", "rose", "amber", "violet", "slate"]}
                                         height={220}
                                         centerLabel="Appts"
+                                        onSliceClick={(item) => {
+                                            const showed = new Set(["arrived", "in_showroom", "in_progress", "completed", "sold"])
+                                            const metric = item.id === "no_show"
+                                                ? "no_show"
+                                                : item.id && showed.has(item.id)
+                                                    ? "showed_up"
+                                                    : "appt_set"
+                                            openDrill(metric, item.name)
+                                        }}
                                     />
                                 </CardContent>
                             </Card>
@@ -2203,7 +2368,11 @@ export function LeadsAnalysisTab({
                                                         </div>
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.leads} pct={row.share_pct} />
+                                                        <CountWithPct
+                                                            count={row.leads}
+                                                            pct={row.share_pct}
+                                                            onClick={() => openDrill("total", `${row.campaign_name} · Leads`, { campaign: [row.campaign_name] })}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
                                                         {row.daily_budget != null ? (
@@ -2241,6 +2410,7 @@ export function LeadsAnalysisTab({
                                                             count={row.worked}
                                                             pct={row.worked_pct}
                                                             tone={metricTone("worked", row.worked_pct, row.leads)}
+                                                            onClick={() => openDrill("worked", `${row.campaign_name} · Worked`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2248,16 +2418,22 @@ export function LeadsAnalysisTab({
                                                             count={row.interested}
                                                             pct={row.interested_pct}
                                                             tone={metricTone("interested", row.interested_pct, row.leads)}
+                                                            onClick={() => openDrill("interested", `${row.campaign_name} · Interested`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.stips} pct={row.stips_pct} />
+                                                        <CountWithPct
+                                                            count={row.stips}
+                                                            pct={row.stips_pct}
+                                                            onClick={() => openDrill("stips", `${row.campaign_name} · Stips`, { campaign: [row.campaign_name] })}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.partner_sent}
                                                             pct={row.partner_sent_pct}
                                                             tone={metricTone("partner_sent", row.partner_sent_pct, row.leads)}
+                                                            onClick={() => openDrill("partner_sent", `${row.campaign_name} · Sent to store`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2265,6 +2441,7 @@ export function LeadsAnalysisTab({
                                                             count={row.appt_set}
                                                             pct={row.appt_set_pct}
                                                             tone={metricTone("appt_set", row.appt_set_pct, row.leads)}
+                                                            onClick={() => openDrill("appt_set", `${row.campaign_name} · Appointments`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2272,6 +2449,7 @@ export function LeadsAnalysisTab({
                                                             count={row.showed_up}
                                                             pct={row.show_rate_pct}
                                                             tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
+                                                            onClick={() => openDrill("showed_up", `${row.campaign_name} · Showed`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2279,6 +2457,7 @@ export function LeadsAnalysisTab({
                                                             count={row.no_show}
                                                             pct={row.no_show_pct}
                                                             tone={row.no_show_pct >= 40 ? "bad" : "neutral"}
+                                                            onClick={() => openDrill("no_show", `${row.campaign_name} · No show`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2286,10 +2465,15 @@ export function LeadsAnalysisTab({
                                                             count={row.converted}
                                                             pct={row.converted_pct}
                                                             tone={metricTone("sold", row.converted_pct, row.leads)}
+                                                            onClick={() => openDrill("converted", `${row.campaign_name} · Sold`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.lost} pct={row.lost_pct} />
+                                                        <CountWithPct
+                                                            count={row.lost}
+                                                            pct={row.lost_pct}
+                                                            onClick={() => openDrill("lost", `${row.campaign_name} · Lost`, { campaign: [row.campaign_name] })}
+                                                        />
                                                     </TableCell>
                                                 </TableRow>
                                                 {isExpanded && (
@@ -2309,7 +2493,7 @@ export function LeadsAnalysisTab({
                                                                             </div>
                                                                         ) : (
                                                                             <span className="text-[11px] text-muted-foreground">
-                                                                                Every push to Meta is a publication with its own metrics. Expand one to see each change.
+                                                                                Publications sit inside this campaign. Each one lists its own leads. Expand one to see its changes.
                                                                             </span>
                                                                         )}
                                                                     </div>
@@ -2366,18 +2550,24 @@ export function LeadsAnalysisTab({
                                                                 </TableCell>
                                                             </TableRow>
                                                         ) : (
-                                                            pubs.map((pub, pubIdx) => {
+                                                            <>
+                                                            <TableRow className="bg-blue-50/70 hover:bg-blue-50/70 dark:bg-blue-950/30 dark:hover:bg-blue-950/30 border-b border-blue-100 dark:border-blue-900/50">
+                                                                <TableCell colSpan={14} className="py-1.5 pl-10 border-l-[4px] border-l-blue-600">
+                                                                    <div className="sticky left-10 text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                                                                        Publications in this campaign
+                                                                    </div>
+                                                                </TableCell>
+                                                            </TableRow>
+                                                            {pubs.map((pub, pubIdx) => {
                                                                 const isPubExpanded = expandedPublications.has(pub.publication_id)
                                                                 const pubLabel = pub.title || `Publication ${pub.publication_number}`
+                                                                const pubLeads = pub.customers ?? []
                                                                 const isLastPub = pubIdx === pubs.length - 1
                                                                 const hasFooterBelow =
                                                                     Boolean(showInternalByCampaign[row.campaign_name]) ||
                                                                     (row.stores_sold && row.stores_sold.length > 0) ||
                                                                     (row.customers && row.customers.length > 0)
-                                                                const endOfCampaignBorder =
-                                                                    isLastPub && (!isPubExpanded || pub.changes.length === 0) && !hasFooterBelow
-                                                                        ? "border-b-2 border-b-slate-200 dark:border-b-slate-700"
-                                                                        : "border-b border-slate-200/80 dark:border-slate-800"
+                                                                const endOfCampaignBorder = "border-b border-blue-100/80 dark:border-blue-900/40"
                                                                 return (
                                                                     <React.Fragment key={pub.publication_id}>
                                                                         <TableRow
@@ -2390,7 +2580,7 @@ export function LeadsAnalysisTab({
                                                                                 toggleExpandPublication(pub.publication_id)
                                                                             }}
                                                                         >
-                                                                            <TableCell className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 border-r border-l-[4px] border-l-blue-600 py-3 pl-6 pr-3 min-w-[280px] max-w-[320px]">
+                                                                            <TableCell className="sticky left-0 z-10 bg-blue-50/80 dark:bg-blue-950/40 border-r border-l-[4px] border-l-blue-600 py-3 pl-10 pr-3 min-w-[280px] max-w-[320px]">
                                                                                 <div className="flex items-start gap-2">
                                                                                     <button
                                                                                         type="button"
@@ -2417,12 +2607,18 @@ export function LeadsAnalysisTab({
                                                                                         </div>
                                                                                         <div className="text-[11px] text-muted-foreground">
                                                                                             Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
+                                                                                            {" · "}
+                                                                                            {pubLeads.length} {pubLeads.length === 1 ? "lead" : "leads"}
                                                                                         </div>
                                                                                     </div>
                                                                                 </div>
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
-                                                                                <CountWithPct count={pub.leads} pct={pub.share_pct} />
+                                                                                <CountWithPct
+                                                                                    count={pub.leads}
+                                                                                    pct={pub.share_pct}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Leads`, customersToDrillLeads(pubLeads, "total"))}
+                                                                                />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
                                                                                 {pub.daily_budget != null ? (
@@ -2460,6 +2656,7 @@ export function LeadsAnalysisTab({
                                                                                     count={pub.worked}
                                                                                     pct={pub.worked_pct}
                                                                                     tone={metricTone("worked", pub.worked_pct, pub.leads)}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Worked`, customersToDrillLeads(pubLeads, "worked"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
@@ -2467,16 +2664,22 @@ export function LeadsAnalysisTab({
                                                                                     count={pub.interested}
                                                                                     pct={pub.interested_pct}
                                                                                     tone={metricTone("interested", pub.interested_pct, pub.leads)}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Interested`, customersToDrillLeads(pubLeads, "interested"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
-                                                                                <CountWithPct count={pub.stips} pct={pub.stips_pct} />
+                                                                                <CountWithPct
+                                                                                    count={pub.stips}
+                                                                                    pct={pub.stips_pct}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Stips`, customersToDrillLeads(pubLeads, "stips"))}
+                                                                                />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
                                                                                 <CountWithPct
                                                                                     count={pub.partner_sent}
                                                                                     pct={pub.partner_sent_pct}
                                                                                     tone={metricTone("partner_sent", pub.partner_sent_pct, pub.leads)}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Sent to store`, customersToDrillLeads(pubLeads, "partner_sent"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
@@ -2484,6 +2687,7 @@ export function LeadsAnalysisTab({
                                                                                     count={pub.appt_set}
                                                                                     pct={pub.appt_set_pct}
                                                                                     tone={metricTone("appt_set", pub.appt_set_pct, pub.leads)}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Appointments`, customersToDrillLeads(pubLeads, "appt_set"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
@@ -2491,6 +2695,7 @@ export function LeadsAnalysisTab({
                                                                                     count={pub.showed_up}
                                                                                     pct={pub.show_rate_pct}
                                                                                     tone={metricTone("showed", pub.show_rate_pct, pub.appt_set)}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Showed`, customersToDrillLeads(pubLeads, "showed_up"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
@@ -2498,6 +2703,7 @@ export function LeadsAnalysisTab({
                                                                                     count={pub.no_show}
                                                                                     pct={pub.no_show_pct}
                                                                                     tone={pub.no_show_pct >= 40 ? "bad" : "neutral"}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · No show`, customersToDrillLeads(pubLeads, "no_show"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
@@ -2505,30 +2711,28 @@ export function LeadsAnalysisTab({
                                                                                     count={pub.converted}
                                                                                     pct={pub.converted_pct}
                                                                                     tone={metricTone("sold", pub.converted_pct, pub.leads)}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Sold`, customersToDrillLeads(pubLeads, "converted"))}
                                                                                 />
                                                                             </TableCell>
                                                                             <TableCell className="text-right py-3">
-                                                                                <CountWithPct count={pub.lost} pct={pub.lost_pct} />
+                                                                                <CountWithPct
+                                                                                    count={pub.lost}
+                                                                                    pct={pub.lost_pct}
+                                                                                    onClick={() => openLeadList(`${pubLabel} · Lost`, customersToDrillLeads(pubLeads, "lost"))}
+                                                                                />
                                                                             </TableCell>
                                                                         </TableRow>
 
                                                                         {/* Level 3: Individual changes deeply nested inside this Publication */}
-                                                                        {isPubExpanded && pub.changes.map((ch, chIdx) => {
+                                                                        {isPubExpanded && pub.changes.map((ch) => {
                                                                             const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
-                                                                            const isLastChangeOfLastPub =
-                                                                                isLastPub && chIdx === pub.changes.length - 1 && !hasFooterBelow
                                                                             return (
                                                                                 <TableRow
                                                                                     key={ch.change_log_id}
-                                                                                    className={cn(
-                                                                                        "bg-background hover:bg-muted/15",
-                                                                                        isLastChangeOfLastPub
-                                                                                            ? "border-b-2 border-b-slate-200 dark:border-b-slate-700"
-                                                                                            : "border-b border-slate-100 dark:border-slate-800/80"
-                                                                                    )}
+                                                                                    className="bg-background hover:bg-muted/15 border-b border-slate-100 dark:border-slate-800/80"
                                                                                     onClick={(e) => e.stopPropagation()}
                                                                                 >
-                                                                                    <TableCell className="sticky left-0 z-10 bg-background border-r border-l-[6px] border-l-indigo-200 dark:border-l-indigo-800 py-3 pl-12 pr-3 min-w-[280px] max-w-[320px]">
+                                                                                    <TableCell className="sticky left-0 z-10 bg-background border-r border-l-[6px] border-l-indigo-200 dark:border-l-indigo-800 py-3 pl-16 pr-3 min-w-[280px] max-w-[320px]">
                                                                                         <div className="space-y-1">
                                                                                             <Badge
                                                                                                 variant="outline"
@@ -2572,9 +2776,38 @@ export function LeadsAnalysisTab({
                                                                                 </TableRow>
                                                                             )
                                                                         })}
+                                                                        <TableRow
+                                                                                className={cn(
+                                                                                    "bg-blue-50/40 hover:bg-blue-50/40 dark:bg-blue-950/20 dark:hover:bg-blue-950/20",
+                                                                                    isLastPub && !hasFooterBelow
+                                                                                        ? "border-b-2 border-b-slate-200 dark:border-b-slate-700"
+                                                                                        : "border-b border-blue-100 dark:border-blue-900/40"
+                                                                                )}
+                                                                                onClick={(e) => e.stopPropagation()}
+                                                                            >
+                                                                                <TableCell colSpan={14} className="p-0 border-l-[6px] border-l-blue-400">
+                                                                                    <div
+                                                                                        className="sticky left-0 w-[min(100%,calc(100vw-6rem))] lg:w-[min(100%,calc(100vw-23rem))] p-3 pl-16"
+                                                                                        onClick={(e) => e.stopPropagation()}
+                                                                                    >
+                                                                                        {pubLeads.length > 0 ? (
+                                                                                            <CohortLeadCards
+                                                                                                title={`Leads in ${pubLabel}`}
+                                                                                                customers={pubLeads}
+                                                                                                onOpenLead={openLead}
+                                                                                            />
+                                                                                        ) : (
+                                                                                            <p className="text-xs text-muted-foreground">
+                                                                                                No leads in this publication window.
+                                                                                            </p>
+                                                                                        )}
+                                                                                    </div>
+                                                                                </TableCell>
+                                                                            </TableRow>
                                                                     </React.Fragment>
                                                                 )
-                                                            })
+                                                            })}
+                                                            </>
                                                         )}
 
                                                         {/* Optional Internal CRM Logs + Stores Sold & Customers footer */}
@@ -2629,39 +2862,11 @@ export function LeadsAnalysisTab({
                                                                     </div>
                                                                 )}
                                                                 {row.customers && row.customers.length > 0 && (
-                                                                    <div className="space-y-1.5">
-                                                                        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                                                                            Customers ({row.customers.length})
-                                                                        </div>
-                                                                        <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-56 overflow-y-auto pr-1">
-                                                                            {row.customers.map((c) => (
-                                                                                <Link
-                                                                                    key={c.lead_id}
-                                                                                    href={`/leads/${c.lead_id}`}
-                                                                                    onClick={(e) => e.stopPropagation()}
-                                                                                    className="flex items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-xs hover:border-primary/50 transition-colors"
-                                                                                >
-                                                                                    <div className="min-w-0">
-                                                                                        <div className="font-medium truncate">{c.customer_name}</div>
-                                                                                        <div className="text-[11px] text-muted-foreground truncate">
-                                                                                            {c.stage_name}{c.partner_store_name ? ` · ${c.partner_store_name}` : ""}
-                                                                                        </div>
-                                                                                    </div>
-                                                                                    <div className="flex items-center gap-1 shrink-0">
-                                                                                        {c.converted && (
-                                                                                            <Badge className="text-[10px] h-4 px-1.5 bg-emerald-600 text-white">Sold</Badge>
-                                                                                        )}
-                                                                                        {!c.converted && c.showed_up && (
-                                                                                            <Badge variant="secondary" className="text-[10px] h-4 px-1.5">Showed</Badge>
-                                                                                        )}
-                                                                                        {!c.converted && !c.showed_up && c.appt_set && (
-                                                                                            <Badge variant="outline" className="text-[10px] h-4 px-1.5">Appt</Badge>
-                                                                                        )}
-                                                                                    </div>
-                                                                                </Link>
-                                                                            ))}
-                                                                        </div>
-                                                                    </div>
+                                                                    <CohortLeadCards
+                                                                        title="Customers"
+                                                                        customers={row.customers}
+                                                                        onOpenLead={openLead}
+                                                                    />
                                                                 )}
                                                                             </div>
                                                                         </TableCell>
@@ -2691,7 +2896,7 @@ export function LeadsAnalysisTab({
                             </CardHeader>
                             <CardContent className="space-y-3">
                                 <div className="grid grid-cols-3 gap-2 text-center">
-                                    <div className="rounded-md border bg-muted/30 p-2">
+                                    <button type="button" onClick={() => openDrill("active", "Active")} className="rounded-md border bg-muted/30 p-2 hover:bg-muted/60">
                                         <div className="text-[11px] text-muted-foreground">Active</div>
                                         <div className="text-base font-semibold tabular-nums">
                                             {data.summary.active_leads}{" "}
@@ -2699,8 +2904,8 @@ export function LeadsAnalysisTab({
                                                 ({formatPct(data.summary.active_pct)})
                                             </span>
                                         </div>
-                                    </div>
-                                    <div className="rounded-md border border-emerald-200/70 bg-emerald-50/40 dark:bg-emerald-950/20 p-2">
+                                    </button>
+                                    <button type="button" onClick={() => openDrill("converted", "Converted / Sold")} className="rounded-md border border-emerald-200/70 bg-emerald-50/40 p-2 hover:bg-emerald-50 dark:bg-emerald-950/20">
                                         <div className="text-[11px] text-emerald-700 dark:text-emerald-300">Converted</div>
                                         <div className="text-base font-semibold tabular-nums">
                                             {data.summary.converted_leads}{" "}
@@ -2708,8 +2913,8 @@ export function LeadsAnalysisTab({
                                                 ({formatPct(data.summary.converted_pct)})
                                             </span>
                                         </div>
-                                    </div>
-                                    <div className="rounded-md border border-rose-200/70 bg-rose-50/40 dark:bg-rose-950/20 p-2">
+                                    </button>
+                                    <button type="button" onClick={() => openDrill("lost", "Lost")} className="rounded-md border border-rose-200/70 bg-rose-50/40 p-2 hover:bg-rose-50 dark:bg-rose-950/20">
                                         <div className="text-[11px] text-rose-700 dark:text-rose-300">Lost</div>
                                         <div className="text-base font-semibold tabular-nums">
                                             {data.summary.lost_leads}{" "}
@@ -2717,7 +2922,7 @@ export function LeadsAnalysisTab({
                                                 ({formatPct(data.summary.lost_pct)})
                                             </span>
                                         </div>
-                                    </div>
+                                    </button>
                                 </div>
 
                                 <div className="space-y-2 pt-1">
@@ -2734,7 +2939,11 @@ export function LeadsAnalysisTab({
                                                         />
                                                         {st.display_name}
                                                     </span>
-                                                    <CountWithPct count={st.count} pct={st.pct_of_total} />
+                                                    <CountWithPct
+                                                        count={st.count}
+                                                        pct={st.pct_of_total}
+                                                        onClick={() => openDrill("total", st.display_name, { stage_id: [st.stage_id] })}
+                                                    />
                                                 </div>
                                                 <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
                                                     <div
@@ -2899,13 +3108,18 @@ export function LeadsAnalysisTab({
                                                 >
                                                     <TableCell className="font-medium">{row.partner_store_name}</TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct count={row.leads_sent} pct={row.share_pct} />
+                                                        <CountWithPct
+                                                            count={row.leads_sent}
+                                                            pct={row.share_pct}
+                                                            onClick={row.partner_store_id ? () => openDrill("total", `${row.partner_store_name} · Leads`, { partner_store_id: [row.partner_store_id!] }) : undefined}
+                                                        />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.appt_set}
                                                             pct={row.appt_set_pct}
                                                             tone={metricTone("appt_set", row.appt_set_pct, row.leads_sent)}
+                                                            onClick={row.partner_store_id ? () => openDrill("appt_set", `${row.partner_store_name} · Appointments`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2913,6 +3127,7 @@ export function LeadsAnalysisTab({
                                                             count={row.showed_up}
                                                             pct={row.show_rate_pct}
                                                             tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
+                                                            onClick={row.partner_store_id ? () => openDrill("showed_up", `${row.partner_store_name} · Showed`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2920,6 +3135,7 @@ export function LeadsAnalysisTab({
                                                             count={row.no_show}
                                                             pct={row.no_show_pct}
                                                             tone={row.no_show_pct >= 40 ? "bad" : "neutral"}
+                                                            onClick={row.partner_store_id ? () => openDrill("no_show", `${row.partner_store_name} · No show`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums">
@@ -2930,6 +3146,7 @@ export function LeadsAnalysisTab({
                                                             count={row.sold}
                                                             pct={row.close_rate_of_showed_pct}
                                                             tone={row.sold > 0 ? "good" : "neutral"}
+                                                            onClick={row.partner_store_id ? () => openDrill("converted", `${row.partner_store_name} · Sold`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2951,6 +3168,7 @@ export function LeadsAnalysisTab({
                         metric={drill?.metric ?? null}
                         label={drill?.label ?? ""}
                         filters={drill?.filters}
+                        staticLeads={drill?.staticLeads}
                         onClose={() => setDrill(null)}
                     />
                 </>

@@ -239,6 +239,12 @@ class CampaignCustomerRow(BaseModel):
     appt_set: bool = False
     showed_up: bool = False
     partner_store_name: Optional[str] = None
+    worked: bool = False
+    interested: bool = False
+    stips: bool = False
+    partner_sent: bool = False
+    no_show: bool = False
+    lost: bool = False
 
 
 class CampaignChangeLeadSummary(BaseModel):
@@ -356,6 +362,7 @@ class CampaignPublicationMatrixRow(BaseModel):
     no_show_pct_delta: Optional[float] = None
     converted_pct_delta: Optional[float] = None
     lost_pct_delta: Optional[float] = None
+    customers: List[CampaignCustomerRow] = []
 
 
 class CampaignOptionBrief(BaseModel):
@@ -1518,17 +1525,18 @@ async def build_lead_cohort_analysis(
             for mid, lid, c_at, in_at in direct_lead_rows:
                 if mid is None:
                     continue
-                ev_dt = in_at or c_at
+                ev_dt = (in_at or c_at) if include_returning else c_at
                 if ev_dt is not None:
                     events_by_mapping[mid][lid] = ev_dt
                     all_ch_lead_ids.add(lid)
-            for mid, lid, added_at in lc_all_rows:
-                if mid is None or added_at is None:
-                    continue
-                prev_dt = events_by_mapping[mid].get(lid)
-                if prev_dt is None or added_at > prev_dt:
-                    events_by_mapping[mid][lid] = added_at
-                all_ch_lead_ids.add(lid)
+            if include_returning:
+                for mid, lid, added_at in lc_all_rows:
+                    if mid is None or added_at is None:
+                        continue
+                    prev_dt = events_by_mapping[mid].get(lid)
+                    if prev_dt is None or added_at > prev_dt:
+                        events_by_mapping[mid][lid] = added_at
+                    all_ch_lead_ids.add(lid)
 
             # Load leads & signals for all_ch_lead_ids
             ch_leads_by_id: Dict[UUID, Lead] = {}
@@ -1777,11 +1785,13 @@ async def build_lead_cohort_analysis(
                 )
 
                 pub_metrics_asc: List[Dict[str, Any]] = []
+                pub_customers_asc: List[List[CampaignCustomerRow]] = []
                 pub_numbers_asc: List[int] = []
                 for idx, pub in enumerate(pubs_asc):
                     w_start, w_end, eff_end, sp_start, sp_end = pub_windows[idx]
                     is_ongoing = eff_end is None
                     p_leads = p_worked = p_int = p_stips = p_sent = p_appt = p_show = p_ns = p_conv = p_lost = 0
+                    p_customers: List[CampaignCustomerRow] = []
 
                     for lid, ev_dt in ev_map.items():
                         ev_cmp = _ensure_utc(ev_dt)
@@ -1835,6 +1845,24 @@ async def build_lead_cohort_analysis(
                             p_conv += 1
                         if is_l:
                             p_lost += 1
+                        ps_obj = partner_stores_by_id.get(eff_ps) if eff_ps else None
+                        p_customers.append(
+                            CampaignCustomerRow(
+                                lead_id=str(lid),
+                                customer_name=ch_customer_names.get(ld.customer_id, "Customer") if ld.customer_id else "Customer",
+                                stage_name=(st_obj.display_name or st_obj.name) if st_obj else "Unknown",
+                                converted=is_c,
+                                appt_set=has_a,
+                                showed_up=has_s,
+                                partner_store_name=ps_obj.name if ps_obj else None,
+                                worked=bool(is_w or is_i or is_c),
+                                interested=bool(is_i),
+                                stips=bool(has_st),
+                                partner_sent=bool(is_snt),
+                                no_show=bool(has_n),
+                                lost=bool(is_l),
+                            )
+                        )
 
                     sp_info = compute_campaign_window_spend(
                         window_start=sp_start,
@@ -1877,6 +1905,17 @@ async def build_lead_cohort_analysis(
                             "lost_pct": _pct(p_lost, p_leads),
                         }
                     )
+                    pub_customers_asc.append(
+                        sorted(
+                            p_customers,
+                            key=lambda r: (
+                                not r.converted,
+                                not r.showed_up,
+                                not r.appt_set,
+                                r.customer_name.lower(),
+                            ),
+                        )
+                    )
                     pub_numbers_asc.append(pub.publication_number)
 
                 apply_publication_deltas(pub_metrics_asc, pub_numbers_asc)
@@ -1912,6 +1951,7 @@ async def build_lead_cohort_analysis(
                                 for ch in pub_changes_sorted
                             ],
                             **pub_metrics_asc[idx],
+                            customers=pub_customers_asc[idx],
                         )
                     )
 
