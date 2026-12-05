@@ -870,32 +870,51 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                             campaign_name,
                         )
                         if not already_linked:
+                            row_created_at = lead_data.get("created_at")
+                            now_ts = utc_now()
+                            effective_added_at = row_created_at or now_ts
                             lead_campaign = LeadCampaign(
                                 lead_id=existing_lead.id,
                                 campaign_mapping_id=matched_mapping.id if matched_mapping else None,
                                 campaign_version_id=await _version_id_for(matched_mapping),
                                 campaign_name=campaign_name,
                                 sync_source_id=source.id,
+                                added_at=effective_added_at,
                             )
                             session.add(lead_campaign)
 
-                            existing_lead.is_starred = True
-                            existing_lead.last_inbound_at = utc_now()
+                            # Only treat as a fresh repeat submission if the sheet row's own
+                            # timestamp is recent (not a historical backfill/re-sync after
+                            # editing or removing campaign mappings).
+                            is_recent_submission = (
+                                row_created_at is None
+                                or (now_ts - row_created_at).total_seconds() <= 7 * 86400
+                            )
+                            if is_recent_submission:
+                                existing_lead.is_starred = True
+                                if (
+                                    existing_lead.last_inbound_at is None
+                                    or effective_added_at > existing_lead.last_inbound_at
+                                ):
+                                    existing_lead.last_inbound_at = effective_added_at
+                                await _reopen_lost_duplicate(session, existing_lead)
+                                multi_campaign_leads.append((existing_lead, lead_data))
                             if lead_data.get("postal_code") and existing_lead.customer_id:
                                 postal_fills.append((existing_lead.customer_id, lead_data["postal_code"]))
-                            await _reopen_lost_duplicate(session, existing_lead)
 
                             if matched_mapping:
                                 matched_mapping.leads_matched += 1
 
                             linked_this_run.add(link_key)
-                            multi_campaign_leads.append((existing_lead, lead_data))
 
                             logger.info(
-                                f"Multi-campaign lead: {existing_lead.id} now also in campaign '{campaign_name}'"
+                                f"Multi-campaign lead: {existing_lead.id} now also in campaign '{campaign_name}' "
+                                f"(added_at={effective_added_at.isoformat()}, recent={is_recent_submission})"
                             )
                         else:
-                            existing_lead.is_starred = True
+                            row_created_at = lead_data.get("created_at")
+                            if row_created_at is None or (utc_now() - row_created_at).total_seconds() <= 7 * 86400:
+                                existing_lead.is_starred = True
 
                         duplicate_count += 1
                     else:
