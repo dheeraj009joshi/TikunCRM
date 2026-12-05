@@ -37,10 +37,12 @@ const DialogContent = React.forwardRef<
     React.ComponentRef<typeof DialogPrimitive.Content>,
     React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
         hideCloseButton?: boolean
+        overlayClassName?: string
+        overlayLayer?: string
     }
->(({ className, children, hideCloseButton = false, onClick, ...props }, ref) => (
+>(({ className, children, hideCloseButton = false, overlayClassName, overlayLayer, onClick, ...props }, ref) => (
     <DialogPortal>
-        <DialogOverlay />
+        <DialogOverlay className={overlayClassName} data-dialog-layer={overlayLayer} />
         <DialogPrimitive.Content
             ref={ref}
             onClick={(event) => {

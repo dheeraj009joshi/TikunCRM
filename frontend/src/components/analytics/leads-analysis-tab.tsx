@@ -202,68 +202,17 @@ function CountWithPct({
     count,
     pct,
     tone = "neutral",
-    onClick,
 }: {
     count: number
     pct: number
     tone?: "neutral" | "good" | "warn" | "bad"
-    onClick?: () => void
 }) {
-    const body = (
-        <span className="inline-flex items-center justify-end gap-1.5 tabular-nums">
-            <span className={cn("font-medium", onClick && count > 0 && "underline decoration-dotted underline-offset-2")}>
-                {count.toLocaleString()}
-            </span>
-            <PctBadge value={pct} tone={tone} />
-        </span>
-    )
-    if (!onClick || count <= 0) return body
     return (
-        <button
-            type="button"
-            onClick={(event) => {
-                event.stopPropagation()
-                onClick()
-            }}
-            className="inline-flex rounded-sm hover:text-primary"
-            title="Show these leads"
-        >
-            {body}
-        </button>
+        <div className="inline-flex items-center justify-end gap-1.5 tabular-nums">
+            <span className="font-medium">{count.toLocaleString()}</span>
+            <PctBadge value={pct} tone={tone} />
+        </div>
     )
-}
-
-function customersToDrillLeads(customers: CampaignCustomerRow[], metric: string): CohortDrillLead[] {
-    const matched = customers.filter((customer) => {
-        switch (metric) {
-            case "worked":
-                return Boolean(customer.worked)
-            case "interested":
-                return Boolean(customer.interested)
-            case "stips":
-                return Boolean(customer.stips)
-            case "partner_sent":
-                return Boolean(customer.partner_sent)
-            case "appt_set":
-                return customer.appt_set
-            case "showed_up":
-                return customer.showed_up
-            case "no_show":
-                return Boolean(customer.no_show)
-            case "converted":
-                return customer.converted
-            case "lost":
-                return Boolean(customer.lost)
-            default:
-                return true
-        }
-    })
-    return matched.map((customer) => ({
-        id: customer.lead_id,
-        name: customer.customer_name,
-        stage: [customer.stage_name, customer.partner_store_name].filter(Boolean).join(" · "),
-        repeat_submission: false,
-    }))
 }
 
 type MetricTone = "neutral" | "good" | "warn" | "bad"
@@ -654,13 +603,11 @@ function CohortDrillDialog({
     metric,
     label,
     filters,
-    staticLeads,
     onClose,
 }: {
     metric: string | null
     label: string
     filters: LeadsCohortFilters | undefined
-    staticLeads?: CohortDrillLead[]
     onClose: () => void
 }) {
     const [leads, setLeads] = React.useState<CohortDrillLead[]>([])
@@ -674,17 +621,7 @@ function CohortDrillDialog({
     const { openLead } = useLeadDetailDialog()
 
     React.useEffect(() => {
-        if (!metric) return
-        if (staticLeads) {
-            setLoading(false)
-            setError(null)
-            setQuery("")
-            setLogs([])
-            setLeads(staticLeads)
-            setSelectedId(staticLeads[0]?.id ?? null)
-            return
-        }
-        if (!filters) return
+        if (!metric || !filters) return
         let cancelled = false
         setLoading(true)
         setError(null)
@@ -706,7 +643,7 @@ function CohortDrillDialog({
         return () => {
             cancelled = true
         }
-    }, [metric, filters, staticLeads])
+    }, [metric, filters])
 
     React.useEffect(() => {
         if (!selectedId) return
@@ -753,21 +690,21 @@ function CohortDrillDialog({
 
     return (
         <Dialog open={Boolean(metric)} onOpenChange={(open) => { if (!open) onClose() }}>
-            <DialogContent className="flex max-h-[85vh] w-[min(960px,calc(100vw-2rem))] max-w-none flex-col gap-3 overflow-hidden p-4 sm:p-5">
-                <DialogHeader>
+            <DialogContent className="!flex max-h-[min(820px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] max-w-none !flex-col gap-0 overflow-hidden p-0">
+                <DialogHeader className="space-y-1 border-b px-5 py-4 text-left">
                     <DialogTitle>{label}</DialogTitle>
                     <DialogDescription>
-                        {loading ? "Loading leads…" : `${leads.length.toLocaleString()} leads. Click a lead to open it.`}
+                        {loading ? "Loading leads…" : `${leads.length.toLocaleString()} leads. Select one to read the log, then open it in the lead popup.`}
                     </DialogDescription>
                 </DialogHeader>
-                {error ? <p className="text-sm text-destructive">{error}</p> : null}
-                <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-[280px_1fr]">
-                    <div className="flex min-h-0 flex-col gap-2">
+                {error ? <p className="px-5 py-3 text-sm text-destructive">{error}</p> : null}
+                <div className="grid min-h-0 flex-1 gap-0 md:grid-cols-[300px_1fr]">
+                    <div className="flex min-h-0 flex-col gap-2 border-b p-3 md:border-b-0 md:border-r">
                         <input
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             placeholder="Search name or phone"
-                            className="h-9 rounded-md border bg-background px-3 text-sm"
+                            className="h-9 rounded-md border bg-background px-3 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring"
                         />
                         <div className="min-h-[220px] flex-1 overflow-y-auto rounded-md border">
                             {filteredLeads.length === 0 && !loading ? (
@@ -776,39 +713,42 @@ function CohortDrillDialog({
                                 <button
                                     key={lead.id}
                                     type="button"
-                                    onClick={() => {
-                                        setSelectedId(lead.id)
-                                        openLead(lead.id)
-                                    }}
+                                    onClick={() => setSelectedId(lead.id)}
                                     className={cn(
-                                        "block w-full border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted/60",
-                                        lead.id === selectedId && "bg-muted"
+                                        "block w-full border-b border-l-2 border-l-transparent px-3 py-2.5 text-left last:border-b-0 hover:bg-muted/50",
+                                        lead.id === selectedId && "border-l-primary bg-primary/5"
                                     )}
                                 >
                                     <span className="block truncate text-sm font-medium">{lead.name}</span>
                                     <span className="block truncate text-[11px] text-muted-foreground">
-                                        {[lead.phone, lead.stage, lead.repeat_submission ? "Came in again" : null].filter(Boolean).join(" · ")}
+                                        {[lead.stage, lead.phone, lead.repeat_submission ? "Came in again" : null].filter(Boolean).join(" · ")}
                                     </span>
                                 </button>
                             ))}
                         </div>
                     </div>
-                    <div className="flex min-h-0 flex-col gap-2">
+                    <div className="flex min-h-0 flex-col gap-3 p-4">
                         {selected ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <p className="font-medium">{selected.name}</p>
-                                    <p className="text-xs text-muted-foreground">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                    <p className="truncate font-medium">{selected.name}</p>
+                                    <p className="truncate text-xs text-muted-foreground">
                                         {[selected.phone, selected.email, selected.outcome, selected.stage].filter(Boolean).join(" · ") || "No contact details"}
                                     </p>
                                 </div>
-                                <button
+                                <Button
                                     type="button"
-                                    onClick={() => openLead(selected.id)}
-                                    className="text-sm font-medium text-primary hover:underline"
+                                    size="sm"
+                                    onClick={(event) => {
+                                        event.preventDefault()
+                                        event.stopPropagation()
+                                        const leadId = selected.id
+                                        onClose()
+                                        openLead(leadId)
+                                    }}
                                 >
                                     Open lead
-                                </button>
+                                </Button>
                             </div>
                         ) : null}
                         <div className="flex gap-1">
@@ -1002,6 +942,8 @@ export function LeadsAnalysisTab({
     const [campaignStatusFilter, setCampaignStatusFilter] = React.useState<"all" | "active" | "inactive">("all")
     const [expandedCampaigns, setExpandedCampaigns] = React.useState<Set<string>>(new Set())
     const [expandedPublications, setExpandedPublications] = React.useState<Set<string>>(new Set())
+    const [expandedPubLeads, setExpandedPubLeads] = React.useState<Set<string>>(new Set())
+    const [expandedCampaignCustomers, setExpandedCampaignCustomers] = React.useState<Set<string>>(new Set())
     const [showInternalByCampaign, setShowInternalByCampaign] = React.useState<Record<string, boolean>>({})
     const [partnerStoreIds, setPartnerStoreIds] = React.useState<string[]>([])
     const [bdcAgentIds, setBdcAgentIds] = React.useState<string[]>([])
@@ -1010,12 +952,7 @@ export function LeadsAnalysisTab({
     const [stageIds, setStageIds] = React.useState<string[]>([])
     const [hasStip, setHasStip] = React.useState<"yes" | "no" | null>(null)
     const [includeReturning, setIncludeReturning] = React.useState<boolean>(true)
-    const [drill, setDrill] = React.useState<{
-        metric: string
-        label: string
-        filters?: LeadsCohortFilters
-        staticLeads?: CohortDrillLead[]
-    } | null>(null)
+    const [drill, setDrill] = React.useState<{ metric: string; label: string; filters: LeadsCohortFilters } | null>(null)
     const [bdcMode, setBdcMode] = React.useState<"activity" | "cohort">("activity")
     const [showInactiveBdc, setShowInactiveBdc] = React.useState<boolean>(false)
     const { openLead } = useLeadDetailDialog()
@@ -1080,12 +1017,8 @@ export function LeadsAnalysisTab({
         bdcMode,
     ])
 
-    const openDrill = (metric: string, label: string, scope?: Partial<LeadsCohortFilters>) => {
-        setDrill({ metric, label, filters: { ...buildQueryFilters(), ...scope } })
-    }
-
-    const openLeadList = (label: string, leads: CohortDrillLead[]) => {
-        setDrill({ metric: "list", label, staticLeads: leads })
+    const openDrill = (metric: string, label: string) => {
+        setDrill({ metric, label, filters: buildQueryFilters() })
     }
 
     const fetchData = React.useCallback(async () => {
@@ -1725,7 +1658,6 @@ export function LeadsAnalysisTab({
                                         <AnalyticsBarChart
                                             data={data.campaigns.slice(0, 7).map((c) => ({
                                                 Campaign: c.campaign_name.length > 18 ? `${c.campaign_name.slice(0, 17)}…` : c.campaign_name,
-                                                campaign_name: c.campaign_name,
                                                 Customers: c.leads,
                                                 "Appt Set": c.appt_set,
                                                 Showed: c.showed_up,
@@ -1735,18 +1667,6 @@ export function LeadsAnalysisTab({
                                             categories={["Customers", "Appt Set", "Showed", "Sold"]}
                                             colors={["slate", "blue", "amber", "emerald"]}
                                             height={260}
-                                            onBarClick={(row, category) => {
-                                                const name = String(row.campaign_name || row.Campaign || "")
-                                                if (!name) return
-                                                const metric = category === "Appt Set"
-                                                    ? "appt_set"
-                                                    : category === "Showed"
-                                                        ? "showed_up"
-                                                        : category === "Sold"
-                                                            ? "converted"
-                                                            : "total"
-                                                openDrill(metric, `${name} · ${category}`, { campaign: [name] })
-                                            }}
                                         />
                                     ) : (
                                         <p className="text-sm text-muted-foreground py-8 text-center">No campaign data in this period</p>
@@ -1774,13 +1694,6 @@ export function LeadsAnalysisTab({
                                             colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
                                             height={230}
                                             centerLabel="Customers"
-                                            onSliceClick={(item) => {
-                                                const names = data.campaigns
-                                                    .filter((c) => (c.brand_category || "General") === item.name)
-                                                    .map((c) => c.campaign_name)
-                                                if (names.length === 0) return
-                                                openDrill("total", `${item.name} · Customers`, { campaign: names })
-                                            }}
                                         />
                                     ) : (
                                         <p className="text-sm text-muted-foreground py-8 text-center">No brand data in this period</p>
@@ -1799,15 +1712,10 @@ export function LeadsAnalysisTab({
                                             name: st.display_name,
                                             value: st.count,
                                             color: st.color || undefined,
-                                            id: st.stage_id,
                                         }))}
                                         colors={["blue", "emerald", "amber", "violet", "rose", "cyan", "orange"]}
                                         height={220}
                                         centerLabel="Stages"
-                                        onSliceClick={(item) => {
-                                            if (!item.id) return
-                                            openDrill("total", item.name, { stage_id: [item.id] })
-                                        }}
                                     />
                                 </CardContent>
                             </Card>
@@ -1822,20 +1730,10 @@ export function LeadsAnalysisTab({
                                         data={data.appointments.by_status.map((st) => ({
                                             name: st.label,
                                             value: st.count,
-                                            id: st.status,
                                         }))}
                                         colors={["emerald", "blue", "rose", "amber", "violet", "slate"]}
                                         height={220}
                                         centerLabel="Appts"
-                                        onSliceClick={(item) => {
-                                            const showed = new Set(["arrived", "in_showroom", "in_progress", "completed", "sold"])
-                                            const metric = item.id === "no_show"
-                                                ? "no_show"
-                                                : item.id && showed.has(item.id)
-                                                    ? "showed_up"
-                                                    : "appt_set"
-                                            openDrill(metric, item.name)
-                                        }}
                                     />
                                 </CardContent>
                             </Card>
@@ -2368,11 +2266,7 @@ export function LeadsAnalysisTab({
                                                         </div>
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.leads}
-                                                            pct={row.share_pct}
-                                                            onClick={() => openDrill("total", `${row.campaign_name} · Leads`, { campaign: [row.campaign_name] })}
-                                                        />
+                                                        <CountWithPct count={row.leads} pct={row.share_pct} />
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
                                                         {row.daily_budget != null ? (
@@ -2410,7 +2304,6 @@ export function LeadsAnalysisTab({
                                                             count={row.worked}
                                                             pct={row.worked_pct}
                                                             tone={metricTone("worked", row.worked_pct, row.leads)}
-                                                            onClick={() => openDrill("worked", `${row.campaign_name} · Worked`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2418,22 +2311,16 @@ export function LeadsAnalysisTab({
                                                             count={row.interested}
                                                             pct={row.interested_pct}
                                                             tone={metricTone("interested", row.interested_pct, row.leads)}
-                                                            onClick={() => openDrill("interested", `${row.campaign_name} · Interested`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.stips}
-                                                            pct={row.stips_pct}
-                                                            onClick={() => openDrill("stips", `${row.campaign_name} · Stips`, { campaign: [row.campaign_name] })}
-                                                        />
+                                                        <CountWithPct count={row.stips} pct={row.stips_pct} />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.partner_sent}
                                                             pct={row.partner_sent_pct}
                                                             tone={metricTone("partner_sent", row.partner_sent_pct, row.leads)}
-                                                            onClick={() => openDrill("partner_sent", `${row.campaign_name} · Sent to store`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2441,7 +2328,6 @@ export function LeadsAnalysisTab({
                                                             count={row.appt_set}
                                                             pct={row.appt_set_pct}
                                                             tone={metricTone("appt_set", row.appt_set_pct, row.leads)}
-                                                            onClick={() => openDrill("appt_set", `${row.campaign_name} · Appointments`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2449,7 +2335,6 @@ export function LeadsAnalysisTab({
                                                             count={row.showed_up}
                                                             pct={row.show_rate_pct}
                                                             tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
-                                                            onClick={() => openDrill("showed_up", `${row.campaign_name} · Showed`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2457,7 +2342,6 @@ export function LeadsAnalysisTab({
                                                             count={row.no_show}
                                                             pct={row.no_show_pct}
                                                             tone={row.no_show_pct >= 40 ? "bad" : "neutral"}
-                                                            onClick={() => openDrill("no_show", `${row.campaign_name} · No show`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -2465,368 +2349,341 @@ export function LeadsAnalysisTab({
                                                             count={row.converted}
                                                             pct={row.converted_pct}
                                                             tone={metricTone("sold", row.converted_pct, row.leads)}
-                                                            onClick={() => openDrill("converted", `${row.campaign_name} · Sold`, { campaign: [row.campaign_name] })}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.lost}
-                                                            pct={row.lost_pct}
-                                                            onClick={() => openDrill("lost", `${row.campaign_name} · Lost`, { campaign: [row.campaign_name] })}
-                                                        />
+                                                        <CountWithPct count={row.lost} pct={row.lost_pct} />
                                                     </TableCell>
                                                 </TableRow>
                                                 {isExpanded && (
-                                                    <>
-                                                        {/* Campaign Message + Manage Link bar (visually nested under Campaign) */}
-                                                        <TableRow className="bg-slate-50/80 dark:bg-slate-900/40 hover:bg-slate-50/80 border-t border-b border-slate-200/80 dark:border-slate-800">
-                                                            <TableCell colSpan={14} className="py-2.5 pl-6 pr-4 border-l-[4px] border-l-slate-300 dark:border-l-slate-700">
-                                                                <div
-                                                                    className="sticky left-6 w-[min(100%,calc(100vw-6rem))] lg:w-[min(100%,calc(100vw-23rem))] flex flex-wrap items-center justify-between gap-3 text-xs pr-2"
-                                                                    onClick={(e) => e.stopPropagation()}
-                                                                >
-                                                                    <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-                                                                        {row.targeting_message ? (
-                                                                            <div className="text-muted-foreground leading-relaxed">
-                                                                                <span className="font-semibold uppercase tracking-wider text-[10px] mr-2 text-muted-foreground/80">MESSAGE</span>
-                                                                                <span className="text-foreground">{row.targeting_message}</span>
-                                                                            </div>
-                                                                        ) : (
-                                                                            <span className="text-[11px] text-muted-foreground">
-                                                                                Publications sit inside this campaign. Each one lists its own leads. Expand one to see its changes.
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                    <div className="flex items-center gap-3 shrink-0">
-                                                                        {(() => {
-                                                                            const internalCount = (row.change_history ?? []).filter(
-                                                                                (ch) => ch.scope === "internal"
-                                                                            ).length
-                                                                            if (internalCount === 0) return null
-                                                                            const isShowingInternal = Boolean(showInternalByCampaign[row.campaign_name])
-                                                                            return (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() =>
-                                                                                        setShowInternalByCampaign((prev) => ({
-                                                                                            ...prev,
-                                                                                            [row.campaign_name]: !isShowingInternal,
-                                                                                        }))
-                                                                                    }
-                                                                                    className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-                                                                                >
-                                                                                    {isShowingInternal ? "Hide" : "Show"} CRM Logs ({internalCount})
-                                                                                </button>
-                                                                            )
-                                                                        })()}
-                                                                        {row.campaign_mapping_id && (
-                                                                            <Link
-                                                                                href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}
-                                                                                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                                                                            >
-                                                                                Manage campaign
-                                                                                <ExternalLink className="h-3 w-3" />
-                                                                            </Link>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                            </TableCell>
-                                                        </TableRow>
-
-                                                        {/* Level 2: Publication rows (clearly nested under Campaign with uniform tinted surface & clean numbers only) */}
-                                                        {pubs.length === 0 ? (
-                                                            <TableRow className="bg-slate-50/70 dark:bg-slate-900/40 hover:bg-slate-50/70 border-b-2 border-b-slate-200 dark:border-b-slate-700">
-                                                                <TableCell colSpan={14} className="py-3 pl-8 pr-4 border-l-[4px] border-l-blue-500/60 text-xs text-muted-foreground">
-                                                                    No publications logged for this campaign yet.{" "}
-                                                                    {row.campaign_mapping_id && (
-                                                                        <Link
-                                                                            href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}
-                                                                            className="font-medium text-primary hover:underline"
-                                                                            onClick={(e) => e.stopPropagation()}
-                                                                        >
-                                                                            Open Manage campaign to add a publication
-                                                                        </Link>
-                                                                    )}
-                                                                </TableCell>
-                                                            </TableRow>
-                                                        ) : (
-                                                            <>
-                                                            <TableRow className="bg-blue-50/70 hover:bg-blue-50/70 dark:bg-blue-950/30 dark:hover:bg-blue-950/30 border-b border-blue-100 dark:border-blue-900/50">
-                                                                <TableCell colSpan={14} className="py-1.5 pl-10 border-l-[4px] border-l-blue-600">
-                                                                    <div className="sticky left-10 text-[11px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                                                                        Publications in this campaign
-                                                                    </div>
-                                                                </TableCell>
-                                                            </TableRow>
-                                                            {pubs.map((pub, pubIdx) => {
-                                                                const isPubExpanded = expandedPublications.has(pub.publication_id)
-                                                                const pubLabel = pub.title || `Publication ${pub.publication_number}`
-                                                                const pubLeads = pub.customers ?? []
-                                                                const isLastPub = pubIdx === pubs.length - 1
-                                                                const hasFooterBelow =
-                                                                    Boolean(showInternalByCampaign[row.campaign_name]) ||
-                                                                    (row.stores_sold && row.stores_sold.length > 0) ||
-                                                                    (row.customers && row.customers.length > 0)
-                                                                const endOfCampaignBorder = "border-b border-blue-100/80 dark:border-blue-900/40"
-                                                                return (
-                                                                    <React.Fragment key={pub.publication_id}>
-                                                                        <TableRow
-                                                                            className={cn(
-                                                                                "bg-slate-50/95 dark:bg-slate-900/70 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 cursor-pointer transition-colors",
-                                                                                endOfCampaignBorder
+                                                    <TableRow className="bg-slate-100/80 dark:bg-slate-900/70 hover:bg-slate-100/80 dark:hover:bg-slate-900/70 border-b-2 border-b-slate-300/80 dark:border-b-slate-700">
+                                                        <TableCell colSpan={14} className="p-0">
+                                                            <div
+                                                                className="sticky left-0 w-[min(100%,calc(100vw-3rem))] lg:w-[min(100%,calc(100vw-20rem))] px-4 py-4 sm:px-6"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                            >
+                                                                {/* Inset nested Campaign panel — unmistakably nested inside Campaign, zero scroll overlap */}
+                                                                <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-background shadow-sm overflow-hidden">
+                                                                    {/* Campaign Message + Actions header */}
+                                                                    <div className="px-4 py-3 bg-slate-50/80 dark:bg-slate-900/50 border-b flex flex-wrap items-start justify-between gap-3 text-xs">
+                                                                        <div className="min-w-0 flex-1">
+                                                                            {row.targeting_message ? (
+                                                                                <div className="leading-relaxed">
+                                                                                    <span className="inline-block font-semibold uppercase tracking-wider text-[10px] mr-2 px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-muted-foreground">
+                                                                                        Message
+                                                                                    </span>
+                                                                                    <span className="text-foreground">{row.targeting_message}</span>
+                                                                                </div>
+                                                                            ) : (
+                                                                                <span className="text-[11px] text-muted-foreground">
+                                                                                    Publications sit inside this campaign with their own dates, metrics, changes, and leads.
+                                                                                </span>
                                                                             )}
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation()
-                                                                                toggleExpandPublication(pub.publication_id)
-                                                                            }}
-                                                                        >
-                                                                            <TableCell className="sticky left-0 z-10 bg-blue-50/80 dark:bg-blue-950/40 border-r border-l-[4px] border-l-blue-600 py-3 pl-10 pr-3 min-w-[280px] max-w-[320px]">
-                                                                                <div className="flex items-start gap-2">
+                                                                        </div>
+                                                                        <div className="flex items-center gap-3 shrink-0">
+                                                                            {(() => {
+                                                                                const internalCount = (row.change_history ?? []).filter(
+                                                                                    (ch) => ch.scope === "internal"
+                                                                                ).length
+                                                                                if (internalCount === 0) return null
+                                                                                const isShowingInternal = Boolean(showInternalByCampaign[row.campaign_name])
+                                                                                return (
                                                                                     <button
                                                                                         type="button"
-                                                                                        className="p-0.5 mt-0.5 rounded hover:bg-blue-100/70 dark:hover:bg-blue-900/40 shrink-0"
-                                                                                        aria-label={isPubExpanded ? "Collapse publication" : "Expand publication"}
+                                                                                        onClick={() =>
+                                                                                            setShowInternalByCampaign((prev) => ({
+                                                                                                ...prev,
+                                                                                                [row.campaign_name]: !isShowingInternal,
+                                                                                            }))
+                                                                                        }
+                                                                                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
                                                                                     >
-                                                                                        {isPubExpanded ? (
-                                                                                            <ChevronDown className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                                                                                        ) : (
-                                                                                            <ChevronRight className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                                                                                        )}
+                                                                                        {isShowingInternal ? "Hide" : "Show"} CRM Logs ({internalCount})
                                                                                     </button>
-                                                                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                                                                        <div className="flex flex-wrap items-center gap-1.5">
-                                                                                            <span className="font-semibold text-xs text-foreground">
-                                                                                                {pubLabel}
-                                                                                            </span>
-                                                                                            <Badge
-                                                                                                variant="secondary"
-                                                                                                className="h-4 px-1.5 text-[10px] font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 border-0"
-                                                                                            >
-                                                                                                {pub.changes.length} {pub.changes.length === 1 ? "change" : "changes"}
-                                                                                            </Badge>
-                                                                                        </div>
-                                                                                        <div className="text-[11px] text-muted-foreground">
-                                                                                            Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
-                                                                                            {" · "}
-                                                                                            {pubLeads.length} {pubLeads.length === 1 ? "lead" : "leads"}
-                                                                                        </div>
-                                                                                    </div>
-                                                                                </div>
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.leads}
-                                                                                    pct={pub.share_pct}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Leads`, customersToDrillLeads(pubLeads, "total"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
-                                                                                {pub.daily_budget != null ? (
-                                                                                    <span className="font-medium text-foreground">
-                                                                                        {fmtMoney(pub.daily_budget, row.currency)}
-                                                                                        <span className="text-[10px] text-muted-foreground">/d</span>
-                                                                                    </span>
-                                                                                ) : (
-                                                                                    <span className="text-muted-foreground">—</span>
-                                                                                )}
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
-                                                                                {pub.spend > 0 ? (
-                                                                                    <span className="font-medium text-foreground">
-                                                                                        {fmtMoney(pub.spend, row.currency)}
-                                                                                        {pub.spend_estimated && (
-                                                                                            <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
-                                                                                        )}
-                                                                                    </span>
-                                                                                ) : (
-                                                                                    <span className="text-muted-foreground">—</span>
-                                                                                )}
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3 tabular-nums whitespace-nowrap text-xs">
-                                                                                {pub.cpl != null ? (
-                                                                                    <span className="font-semibold text-foreground">
-                                                                                        {fmtMoney(pub.cpl, row.currency)}
-                                                                                    </span>
-                                                                                ) : (
-                                                                                    <span className="text-muted-foreground">—</span>
-                                                                                )}
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.worked}
-                                                                                    pct={pub.worked_pct}
-                                                                                    tone={metricTone("worked", pub.worked_pct, pub.leads)}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Worked`, customersToDrillLeads(pubLeads, "worked"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.interested}
-                                                                                    pct={pub.interested_pct}
-                                                                                    tone={metricTone("interested", pub.interested_pct, pub.leads)}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Interested`, customersToDrillLeads(pubLeads, "interested"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.stips}
-                                                                                    pct={pub.stips_pct}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Stips`, customersToDrillLeads(pubLeads, "stips"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.partner_sent}
-                                                                                    pct={pub.partner_sent_pct}
-                                                                                    tone={metricTone("partner_sent", pub.partner_sent_pct, pub.leads)}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Sent to store`, customersToDrillLeads(pubLeads, "partner_sent"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.appt_set}
-                                                                                    pct={pub.appt_set_pct}
-                                                                                    tone={metricTone("appt_set", pub.appt_set_pct, pub.leads)}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Appointments`, customersToDrillLeads(pubLeads, "appt_set"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.showed_up}
-                                                                                    pct={pub.show_rate_pct}
-                                                                                    tone={metricTone("showed", pub.show_rate_pct, pub.appt_set)}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Showed`, customersToDrillLeads(pubLeads, "showed_up"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.no_show}
-                                                                                    pct={pub.no_show_pct}
-                                                                                    tone={pub.no_show_pct >= 40 ? "bad" : "neutral"}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · No show`, customersToDrillLeads(pubLeads, "no_show"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.converted}
-                                                                                    pct={pub.converted_pct}
-                                                                                    tone={metricTone("sold", pub.converted_pct, pub.leads)}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Sold`, customersToDrillLeads(pubLeads, "converted"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                            <TableCell className="text-right py-3">
-                                                                                <CountWithPct
-                                                                                    count={pub.lost}
-                                                                                    pct={pub.lost_pct}
-                                                                                    onClick={() => openLeadList(`${pubLabel} · Lost`, customersToDrillLeads(pubLeads, "lost"))}
-                                                                                />
-                                                                            </TableCell>
-                                                                        </TableRow>
-
-                                                                        {/* Level 3: Individual changes deeply nested inside this Publication */}
-                                                                        {isPubExpanded && pub.changes.map((ch) => {
-                                                                            const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
-                                                                            return (
-                                                                                <TableRow
-                                                                                    key={ch.change_log_id}
-                                                                                    className="bg-background hover:bg-muted/15 border-b border-slate-100 dark:border-slate-800/80"
-                                                                                    onClick={(e) => e.stopPropagation()}
+                                                                                )
+                                                                            })()}
+                                                                            {row.campaign_mapping_id && (
+                                                                                <Link
+                                                                                    href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}
+                                                                                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                                                                                 >
-                                                                                    <TableCell className="sticky left-0 z-10 bg-background border-r border-l-[6px] border-l-indigo-200 dark:border-l-indigo-800 py-3 pl-16 pr-3 min-w-[280px] max-w-[320px]">
-                                                                                        <div className="space-y-1">
-                                                                                            <Badge
-                                                                                                variant="outline"
-                                                                                                className={cn("text-[10px] h-4 px-1.5 font-semibold", catMeta.className)}
+                                                                                    Manage campaign
+                                                                                    <ExternalLink className="h-3 w-3" />
+                                                                                </Link>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+
+                                                                    {/* Level 2: Publications stack */}
+                                                                    <div className="p-4 space-y-3">
+                                                                        <div className="flex items-center justify-between">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <span className="inline-block h-2 w-2 rounded-full bg-blue-600" />
+                                                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                                                                    Publications ({pubs.length})
+                                                                                </span>
+                                                                            </div>
+                                                                            {row.stores_sold && row.stores_sold.length > 0 && (
+                                                                                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                                                                    <span className="text-[11px] font-medium text-muted-foreground">Stores Sold:</span>
+                                                                                    {row.stores_sold.map((st) => (
+                                                                                        <Badge
+                                                                                            key={st.partner_store_name}
+                                                                                            variant="secondary"
+                                                                                            className="text-[11px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-0"
+                                                                                        >
+                                                                                            {st.partner_store_name}: {st.count}
+                                                                                        </Badge>
+                                                                                    ))}
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+
+                                                                        {pubs.length === 0 ? (
+                                                                            <div className="rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+                                                                                No publications logged for this campaign yet.{" "}
+                                                                                {row.campaign_mapping_id && (
+                                                                                    <Link
+                                                                                        href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}
+                                                                                        className="font-medium text-primary hover:underline"
+                                                                                    >
+                                                                                        Open Manage campaign to add a publication
+                                                                                    </Link>
+                                                                                )}
+                                                                            </div>
+                                                                        ) : (
+                                                                            <div className="space-y-3">
+                                                                                {pubs.map((pub) => {
+                                                                                    const isPubExpanded = expandedPublications.has(pub.publication_id)
+                                                                                    const isPubLeadsOpen = expandedPubLeads.has(pub.publication_id)
+                                                                                    const pubLabel = pub.title || `Publication ${pub.publication_number}`
+                                                                                    const pubLeads = pub.customers ?? []
+                                                                                    const togglePubLeads = () =>
+                                                                                        setExpandedPubLeads((prev) => {
+                                                                                            const next = new Set(prev)
+                                                                                            if (next.has(pub.publication_id)) next.delete(pub.publication_id)
+                                                                                            else next.add(pub.publication_id)
+                                                                                            return next
+                                                                                        })
+                                                                                    const kpiItems: Array<{
+                                                                                        label: string
+                                                                                        count: number
+                                                                                        pct?: number
+                                                                                        tone?: "good" | "warn" | "bad" | "neutral"
+                                                                                    }> = [
+                                                                                        { label: "Worked", count: pub.worked, pct: pub.worked_pct, tone: metricTone("worked", pub.worked_pct, pub.leads) },
+                                                                                        { label: "Interested", count: pub.interested, pct: pub.interested_pct, tone: metricTone("interested", pub.interested_pct, pub.leads) },
+                                                                                        { label: "Stips", count: pub.stips, pct: pub.stips_pct },
+                                                                                        { label: "Sent to Store", count: pub.partner_sent, pct: pub.partner_sent_pct, tone: metricTone("partner_sent", pub.partner_sent_pct, pub.leads) },
+                                                                                        { label: "Appt Set", count: pub.appt_set, pct: pub.appt_set_pct, tone: metricTone("appt_set", pub.appt_set_pct, pub.leads) },
+                                                                                        { label: "Showed", count: pub.showed_up, pct: pub.show_rate_pct, tone: metricTone("showed", pub.show_rate_pct, pub.appt_set) },
+                                                                                        { label: "No Show", count: pub.no_show, pct: pub.no_show_pct, tone: pub.no_show_pct >= 40 ? "bad" : "neutral" },
+                                                                                        { label: "Sold", count: pub.converted, pct: pub.converted_pct, tone: metricTone("sold", pub.converted_pct, pub.leads) },
+                                                                                        { label: "Lost", count: pub.lost, pct: pub.lost_pct },
+                                                                                    ]
+
+                                                                                    return (
+                                                                                        <div
+                                                                                            key={pub.publication_id}
+                                                                                            className="rounded-lg border border-slate-200 dark:border-slate-800 border-l-4 border-l-blue-600 bg-slate-50/50 dark:bg-slate-900/40 overflow-hidden"
+                                                                                        >
+                                                                                            {/* Publication Header Row */}
+                                                                                            <div
+                                                                                                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-blue-50/40 dark:hover:bg-blue-950/25 transition-colors"
+                                                                                                onClick={() => toggleExpandPublication(pub.publication_id)}
                                                                                             >
-                                                                                                {catMeta.label}
-                                                                                            </Badge>
-                                                                                            <div className="font-semibold text-xs text-foreground leading-snug">
-                                                                                                {ch.summary}
+                                                                                                <div className="flex items-start gap-2.5 min-w-0">
+                                                                                                    <button
+                                                                                                        type="button"
+                                                                                                        className="p-0.5 mt-0.5 rounded hover:bg-blue-100/70 dark:hover:bg-blue-900/40 shrink-0"
+                                                                                                        aria-label={isPubExpanded ? "Collapse publication" : "Expand publication"}
+                                                                                                    >
+                                                                                                        {isPubExpanded ? (
+                                                                                                            <ChevronDown className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                                                                                                        ) : (
+                                                                                                            <ChevronRight className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                                                                                                        )}
+                                                                                                    </button>
+                                                                                                    <div className="min-w-0">
+                                                                                                        <div className="flex flex-wrap items-center gap-2">
+                                                                                                            <span className="font-semibold text-sm text-foreground">
+                                                                                                                {pubLabel}
+                                                                                                            </span>
+                                                                                                            <Badge
+                                                                                                                variant="secondary"
+                                                                                                                className="h-5 px-2 text-[11px] font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 border-0"
+                                                                                                            >
+                                                                                                                {pub.changes.length} {pub.changes.length === 1 ? "change" : "changes"}
+                                                                                                            </Badge>
+                                                                                                        </div>
+                                                                                                        <div className="text-xs text-muted-foreground mt-0.5">
+                                                                                                            Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                </div>
+
+                                                                                                {/* Headline Numbers (Leads · Budget · Spend · CPL) */}
+                                                                                                <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs tabular-nums">
+                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[68px]">
+                                                                                                        <div className="text-[10px] text-muted-foreground">Leads</div>
+                                                                                                        <div className="font-semibold text-foreground">{pub.leads}</div>
+                                                                                                    </div>
+                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[68px]">
+                                                                                                        <div className="text-[10px] text-muted-foreground">Budget</div>
+                                                                                                        <div className="font-semibold text-foreground">
+                                                                                                            {pub.daily_budget != null ? `${fmtMoney(pub.daily_budget, row.currency)}/d` : "—"}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[74px]">
+                                                                                                        <div className="text-[10px] text-muted-foreground">Spend</div>
+                                                                                                        <div className="font-semibold text-foreground">
+                                                                                                            {pub.spend > 0 ? (
+                                                                                                                <>
+                                                                                                                    {fmtMoney(pub.spend, row.currency)}
+                                                                                                                    {pub.spend_estimated && (
+                                                                                                                        <span className="ml-0.5 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                                                                                    )}
+                                                                                                                </>
+                                                                                                            ) : "—"}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[68px]">
+                                                                                                        <div className="text-[10px] text-muted-foreground">CPL</div>
+                                                                                                        <div className="font-semibold text-foreground">
+                                                                                                            {pub.cpl != null ? fmtMoney(pub.cpl, row.currency) : "—"}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                </div>
                                                                                             </div>
-                                                                                            {(ch.previous_value || ch.new_value) && (
-                                                                                                <div className="text-[11px] text-muted-foreground leading-snug">
-                                                                                                    {ch.previous_value && <span>{ch.previous_value}</span>}
-                                                                                                    {ch.previous_value && ch.new_value && <span> → </span>}
-                                                                                                    {ch.new_value && <span className="font-medium text-foreground">{ch.new_value}</span>}
+
+                                                                                            {/* Responsive Funnel Metrics Strip (Zero horizontal scroll) */}
+                                                                                            <div className="px-4 py-2.5 border-t border-slate-200/70 dark:border-slate-800 bg-background/70 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 text-xs">
+                                                                                                {kpiItems.map((k) => (
+                                                                                                    <div key={k.label} className="flex flex-col gap-0.5">
+                                                                                                        <span className="text-[10px] text-muted-foreground truncate">{k.label}</span>
+                                                                                                        <div className="flex items-center gap-1 tabular-nums">
+                                                                                                            <span className="font-semibold text-foreground">{k.count}</span>
+                                                                                                            {k.pct != null && (
+                                                                                                                <span
+                                                                                                                    className={cn(
+                                                                                                                        "text-[10px] rounded px-1 py-0 font-medium",
+                                                                                                                        k.tone === "good"
+                                                                                                                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                                                                                                            : k.tone === "warn"
+                                                                                                                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                                                                                                                            : k.tone === "bad"
+                                                                                                                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-400"
+                                                                                                                            : "bg-muted text-muted-foreground"
+                                                                                                                    )}
+                                                                                                                >
+                                                                                                                    {formatPct(k.pct)}
+                                                                                                                </span>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                ))}
+                                                                                            </div>
+
+                                                                                            {/* Level 3: Expanded Publication Details (Changes + Collapsible Leads) */}
+                                                                                            {isPubExpanded && (
+                                                                                                <div className="px-4 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-background space-y-3">
+                                                                                                    {/* Changes inside this publication */}
+                                                                                                    {pub.changes.length > 0 && (
+                                                                                                        <div className="space-y-2">
+                                                                                                            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                                                                                                Changes in {pubLabel}
+                                                                                                            </div>
+                                                                                                            <div className="space-y-2">
+                                                                                                                {pub.changes.map((ch) => {
+                                                                                                                    const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
+                                                                                                                    return (
+                                                                                                                        <div
+                                                                                                                            key={ch.change_log_id}
+                                                                                                                            className="rounded-lg border border-slate-200/80 dark:border-slate-800 border-l-[3px] border-l-indigo-400 dark:border-l-indigo-600 bg-slate-50/50 dark:bg-slate-900/30 p-3 flex flex-wrap items-start justify-between gap-4"
+                                                                                                                        >
+                                                                                                                            <div className="space-y-1 min-w-[200px] flex-1">
+                                                                                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                                                                                    <Badge
+                                                                                                                                        variant="outline"
+                                                                                                                                        className={cn("text-[10px] h-4 px-1.5 font-semibold", catMeta.className)}
+                                                                                                                                    >
+                                                                                                                                        {catMeta.label}
+                                                                                                                                    </Badge>
+                                                                                                                                    <span className="font-semibold text-xs text-foreground">
+                                                                                                                                        {ch.summary}
+                                                                                                                                    </span>
+                                                                                                                                </div>
+                                                                                                                                {(ch.previous_value || ch.new_value) && (
+                                                                                                                                    <div className="text-[11px] text-muted-foreground">
+                                                                                                                                        {ch.previous_value && <span>{ch.previous_value}</span>}
+                                                                                                                                        {ch.previous_value && ch.new_value && <span> → </span>}
+                                                                                                                                        {ch.new_value && <span className="font-medium text-foreground">{ch.new_value}</span>}
+                                                                                                                                    </div>
+                                                                                                                                )}
+                                                                                                                                {ch.reason && (
+                                                                                                                                    <p className="text-xs text-muted-foreground leading-relaxed pt-0.5">
+                                                                                                                                        {ch.reason}
+                                                                                                                                    </p>
+                                                                                                                                )}
+                                                                                                                            </div>
+                                                                                                                            {ch.video_url && (
+                                                                                                                                <div className="shrink-0">
+                                                                                                                                    <EmbeddedChangeVideo url={ch.video_url} />
+                                                                                                                                </div>
+                                                                                                                            )}
+                                                                                                                        </div>
+                                                                                                                    )
+                                                                                                                })}
+                                                                                                            </div>
+                                                                                                        </div>
+                                                                                                    )}
+
+                                                                                                    {/* Collapsible Publication Leads */}
+                                                                                                    <div className="pt-1">
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            onClick={togglePubLeads}
+                                                                                                            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                                                                                                        >
+                                                                                                            {isPubLeadsOpen ? (
+                                                                                                                <ChevronDown className="h-3.5 w-3.5" />
+                                                                                                            ) : (
+                                                                                                                <ChevronRight className="h-3.5 w-3.5" />
+                                                                                                            )}
+                                                                                                            {isPubLeadsOpen ? "Hide" : "Show"} leads in {pubLabel} ({pubLeads.length})
+                                                                                                        </button>
+                                                                                                        {isPubLeadsOpen && (
+                                                                                                            <div className="mt-2.5">
+                                                                                                                {pubLeads.length > 0 ? (
+                                                                                                                    <CohortLeadCards
+                                                                                                                        title={`Leads in ${pubLabel}`}
+                                                                                                                        customers={pubLeads}
+                                                                                                                        onOpenLead={openLead}
+                                                                                                                    />
+                                                                                                                ) : (
+                                                                                                                    <p className="text-xs text-muted-foreground">
+                                                                                                                        No leads in this publication window.
+                                                                                                                    </p>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                        )}
+                                                                                                    </div>
                                                                                                 </div>
                                                                                             )}
                                                                                         </div>
-                                                                                    </TableCell>
-                                                                                    <TableCell colSpan={13} className="py-3 px-5 align-middle">
-                                                                                        <div className="flex flex-wrap items-center justify-between gap-4">
-                                                                                            <div className="flex flex-wrap items-center gap-4 min-w-0 flex-1">
-                                                                                                {ch.video_url && (
-                                                                                                    <div className="shrink-0">
-                                                                                                        <EmbeddedChangeVideo url={ch.video_url} />
-                                                                                                    </div>
-                                                                                                )}
-                                                                                                {ch.reason ? (
-                                                                                                    <p className="text-xs text-muted-foreground leading-relaxed max-w-xl">
-                                                                                                        {ch.reason}
-                                                                                                    </p>
-                                                                                                ) : !ch.video_url ? (
-                                                                                                    <span className="text-xs text-muted-foreground/60">—</span>
-                                                                                                ) : null}
-                                                                                            </div>
-                                                                                            <span className="text-[11px] text-muted-foreground shrink-0">
-                                                                                                Results roll up to {pubLabel}
-                                                                                            </span>
-                                                                                        </div>
-                                                                                    </TableCell>
-                                                                                </TableRow>
-                                                                            )
-                                                                        })}
-                                                                        <TableRow
-                                                                                className={cn(
-                                                                                    "bg-blue-50/40 hover:bg-blue-50/40 dark:bg-blue-950/20 dark:hover:bg-blue-950/20",
-                                                                                    isLastPub && !hasFooterBelow
-                                                                                        ? "border-b-2 border-b-slate-200 dark:border-b-slate-700"
-                                                                                        : "border-b border-blue-100 dark:border-blue-900/40"
-                                                                                )}
-                                                                                onClick={(e) => e.stopPropagation()}
-                                                                            >
-                                                                                <TableCell colSpan={14} className="p-0 border-l-[6px] border-l-blue-400">
-                                                                                    <div
-                                                                                        className="sticky left-0 w-[min(100%,calc(100vw-6rem))] lg:w-[min(100%,calc(100vw-23rem))] p-3 pl-16"
-                                                                                        onClick={(e) => e.stopPropagation()}
-                                                                                    >
-                                                                                        {pubLeads.length > 0 ? (
-                                                                                            <CohortLeadCards
-                                                                                                title={`Leads in ${pubLabel}`}
-                                                                                                customers={pubLeads}
-                                                                                                onOpenLead={openLead}
-                                                                                            />
-                                                                                        ) : (
-                                                                                            <p className="text-xs text-muted-foreground">
-                                                                                                No leads in this publication window.
-                                                                                            </p>
-                                                                                        )}
-                                                                                    </div>
-                                                                                </TableCell>
-                                                                            </TableRow>
-                                                                    </React.Fragment>
-                                                                )
-                                                            })}
-                                                            </>
-                                                        )}
+                                                                                    )
+                                                                                })}
+                                                                            </div>
+                                                                        )}
 
-                                                        {/* Optional Internal CRM Logs + Stores Sold & Customers footer */}
-                                                        {(Boolean(showInternalByCampaign[row.campaign_name]) ||
-                                                            (row.stores_sold && row.stores_sold.length > 0) ||
-                                                            (row.customers && row.customers.length > 0)) && (
-                                                            <TableRow className="bg-slate-50/60 dark:bg-slate-900/30 hover:bg-slate-50/60 border-b-2 border-b-slate-200 dark:border-b-slate-700">
-                                                                <TableCell colSpan={14} className="p-0 border-l-[4px] border-l-slate-300 dark:border-l-slate-700">
-                                                                    <div
-                                                                        className="sticky left-0 w-[min(100%,calc(100vw-6rem))] lg:w-[min(100%,calc(100vw-23rem))] p-4 pl-6 space-y-3"
-                                                                        onClick={(e) => e.stopPropagation()}
-                                                                    >
+                                                                        {/* Optional Internal CRM Logs */}
                                                                         {Boolean(showInternalByCampaign[row.campaign_name]) && (() => {
                                                                             const internalChanges = (row.change_history ?? []).filter(
                                                                                 (ch) => ch.scope === "internal"
                                                                             )
                                                                             if (internalChanges.length === 0) return null
                                                                             return (
-                                                                                <div className="rounded-lg border bg-background p-3 space-y-2">
+                                                                                <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
                                                                                     <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
                                                                                         CRM / Internal Updates ({internalChanges.length})
                                                                                     </div>
@@ -2851,28 +2708,48 @@ export function LeadsAnalysisTab({
                                                                                 </div>
                                                                             )
                                                                         })()}
-                                                                        {row.stores_sold && row.stores_sold.length > 0 && (
-                                                                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                                                        <span className="font-semibold text-muted-foreground uppercase tracking-wide mr-1">Stores Sold:</span>
-                                                                        {row.stores_sold.map((st) => (
-                                                                            <Badge key={st.partner_store_name} variant="secondary" className="text-xs bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                                                                                {st.partner_store_name}: {st.count}
-                                                                            </Badge>
-                                                                        ))}
+
+                                                                        {/* Collapsible All Campaign Customers */}
+                                                                        {row.customers && row.customers.length > 0 && (() => {
+                                                                            const isCustOpen = expandedCampaignCustomers.has(row.campaign_name)
+                                                                            return (
+                                                                                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() =>
+                                                                                            setExpandedCampaignCustomers((prev) => {
+                                                                                                const next = new Set(prev)
+                                                                                                if (next.has(row.campaign_name)) next.delete(row.campaign_name)
+                                                                                                else next.add(row.campaign_name)
+                                                                                                return next
+                                                                                            })
+                                                                                        }
+                                                                                        className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                                                                    >
+                                                                                        {isCustOpen ? (
+                                                                                            <ChevronDown className="h-3.5 w-3.5" />
+                                                                                        ) : (
+                                                                                            <ChevronRight className="h-3.5 w-3.5" />
+                                                                                        )}
+                                                                                        {isCustOpen ? "Hide" : "Show"} all customers in this campaign ({row.customers.length})
+                                                                                    </button>
+                                                                                    {isCustOpen && (
+                                                                                        <div className="mt-2.5">
+                                                                                            <CohortLeadCards
+                                                                                                title="Customers"
+                                                                                                customers={row.customers}
+                                                                                                onOpenLead={openLead}
+                                                                                            />
+                                                                                        </div>
+                                                                                    )}
+                                                                                </div>
+                                                                            )
+                                                                        })()}
                                                                     </div>
-                                                                )}
-                                                                {row.customers && row.customers.length > 0 && (
-                                                                    <CohortLeadCards
-                                                                        title="Customers"
-                                                                        customers={row.customers}
-                                                                        onOpenLead={openLead}
-                                                                    />
-                                                                )}
-                                                                            </div>
-                                                                        </TableCell>
-                                                                    </TableRow>
-                                                                )}
-                                                    </>
+                                                                </div>
+                                                            </div>
+                                                        </TableCell>
+                                                    </TableRow>
                                                 )}
                                                 </React.Fragment>
                                                 )
@@ -2896,7 +2773,7 @@ export function LeadsAnalysisTab({
                             </CardHeader>
                             <CardContent className="space-y-3">
                                 <div className="grid grid-cols-3 gap-2 text-center">
-                                    <button type="button" onClick={() => openDrill("active", "Active")} className="rounded-md border bg-muted/30 p-2 hover:bg-muted/60">
+                                    <div className="rounded-md border bg-muted/30 p-2">
                                         <div className="text-[11px] text-muted-foreground">Active</div>
                                         <div className="text-base font-semibold tabular-nums">
                                             {data.summary.active_leads}{" "}
@@ -2904,8 +2781,8 @@ export function LeadsAnalysisTab({
                                                 ({formatPct(data.summary.active_pct)})
                                             </span>
                                         </div>
-                                    </button>
-                                    <button type="button" onClick={() => openDrill("converted", "Converted / Sold")} className="rounded-md border border-emerald-200/70 bg-emerald-50/40 p-2 hover:bg-emerald-50 dark:bg-emerald-950/20">
+                                    </div>
+                                    <div className="rounded-md border border-emerald-200/70 bg-emerald-50/40 dark:bg-emerald-950/20 p-2">
                                         <div className="text-[11px] text-emerald-700 dark:text-emerald-300">Converted</div>
                                         <div className="text-base font-semibold tabular-nums">
                                             {data.summary.converted_leads}{" "}
@@ -2913,8 +2790,8 @@ export function LeadsAnalysisTab({
                                                 ({formatPct(data.summary.converted_pct)})
                                             </span>
                                         </div>
-                                    </button>
-                                    <button type="button" onClick={() => openDrill("lost", "Lost")} className="rounded-md border border-rose-200/70 bg-rose-50/40 p-2 hover:bg-rose-50 dark:bg-rose-950/20">
+                                    </div>
+                                    <div className="rounded-md border border-rose-200/70 bg-rose-50/40 dark:bg-rose-950/20 p-2">
                                         <div className="text-[11px] text-rose-700 dark:text-rose-300">Lost</div>
                                         <div className="text-base font-semibold tabular-nums">
                                             {data.summary.lost_leads}{" "}
@@ -2922,7 +2799,7 @@ export function LeadsAnalysisTab({
                                                 ({formatPct(data.summary.lost_pct)})
                                             </span>
                                         </div>
-                                    </button>
+                                    </div>
                                 </div>
 
                                 <div className="space-y-2 pt-1">
@@ -2939,11 +2816,7 @@ export function LeadsAnalysisTab({
                                                         />
                                                         {st.display_name}
                                                     </span>
-                                                    <CountWithPct
-                                                        count={st.count}
-                                                        pct={st.pct_of_total}
-                                                        onClick={() => openDrill("total", st.display_name, { stage_id: [st.stage_id] })}
-                                                    />
+                                                    <CountWithPct count={st.count} pct={st.pct_of_total} />
                                                 </div>
                                                 <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
                                                     <div
@@ -3108,18 +2981,13 @@ export function LeadsAnalysisTab({
                                                 >
                                                     <TableCell className="font-medium">{row.partner_store_name}</TableCell>
                                                     <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.leads_sent}
-                                                            pct={row.share_pct}
-                                                            onClick={row.partner_store_id ? () => openDrill("total", `${row.partner_store_name} · Leads`, { partner_store_id: [row.partner_store_id!] }) : undefined}
-                                                        />
+                                                        <CountWithPct count={row.leads_sent} pct={row.share_pct} />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
                                                             count={row.appt_set}
                                                             pct={row.appt_set_pct}
                                                             tone={metricTone("appt_set", row.appt_set_pct, row.leads_sent)}
-                                                            onClick={row.partner_store_id ? () => openDrill("appt_set", `${row.partner_store_name} · Appointments`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -3127,7 +2995,6 @@ export function LeadsAnalysisTab({
                                                             count={row.showed_up}
                                                             pct={row.show_rate_pct}
                                                             tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
-                                                            onClick={row.partner_store_id ? () => openDrill("showed_up", `${row.partner_store_name} · Showed`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -3135,7 +3002,6 @@ export function LeadsAnalysisTab({
                                                             count={row.no_show}
                                                             pct={row.no_show_pct}
                                                             tone={row.no_show_pct >= 40 ? "bad" : "neutral"}
-                                                            onClick={row.partner_store_id ? () => openDrill("no_show", `${row.partner_store_name} · No show`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums">
@@ -3146,7 +3012,6 @@ export function LeadsAnalysisTab({
                                                             count={row.sold}
                                                             pct={row.close_rate_of_showed_pct}
                                                             tone={row.sold > 0 ? "good" : "neutral"}
-                                                            onClick={row.partner_store_id ? () => openDrill("converted", `${row.partner_store_name} · Sold`, { partner_store_id: [row.partner_store_id!] }) : undefined}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
@@ -3168,7 +3033,6 @@ export function LeadsAnalysisTab({
                         metric={drill?.metric ?? null}
                         label={drill?.label ?? ""}
                         filters={drill?.filters}
-                        staticLeads={drill?.staticLeads}
                         onClose={() => setDrill(null)}
                     />
                 </>

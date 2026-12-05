@@ -335,12 +335,6 @@ export interface CampaignCustomerRow {
     appt_set: boolean;
     showed_up: boolean;
     partner_store_name?: string | null;
-    worked?: boolean;
-    interested?: boolean;
-    stips?: boolean;
-    partner_sent?: boolean;
-    no_show?: boolean;
-    lost?: boolean;
 }
 
 export interface CampaignChangeLeadSummary {

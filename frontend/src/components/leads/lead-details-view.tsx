@@ -2298,14 +2298,14 @@ export function LeadDetailsView({
         <div className={cn(
             "flex flex-col mx-auto",
             embedded
-                ? "h-full max-w-none min-h-0 overflow-y-auto pr-8 lg:overflow-hidden"
+                ? "h-full max-w-none min-h-0 overflow-y-auto lg:overflow-hidden"
                 : "max-w-7xl lg:h-[calc(100dvh-11rem)] lg:overflow-hidden"
         )}>
             <LeadActiveCallBanner leadId={lead.id} />
             {/* Navigation */}
             <div className="flex items-start justify-between shrink-0 mb-3 lg:mb-4 gap-3">
                 {embedded ? (
-                    <Link href={`/leads/${lead.id}`} data-open-full-page className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors duration-200 rounded-md hover:bg-muted/50 px-2 py-1 -mx-2 -my-1">
+                    <Link href={`/leads/${lead.id}`} className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors duration-200 rounded-md hover:bg-muted/50 px-2 py-1 -mx-2 -my-1">
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         Open full page
                     </Link>

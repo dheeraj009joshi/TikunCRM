@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import dynamic from "next/dynamic"
-import { Loader2 } from "lucide-react"
+import { Loader2, X } from "lucide-react"
 import {
     Dialog,
     DialogContent,
@@ -10,6 +10,8 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog"
+
+const OPEN_LEAD_EVENT = "tikuncrm:open-lead"
 
 const LeadDetailsView = dynamic(
     () => import("@/components/leads/lead-details-view").then((mod) => mod.LeadDetailsView),
@@ -29,14 +31,25 @@ type LeadDetailDialogContextValue = {
 
 const LeadDetailDialogContext = React.createContext<LeadDetailDialogContextValue | null>(null)
 
+function isLeadOverlay(target: EventTarget | null) {
+    return target instanceof Element && target.getAttribute("data-dialog-layer") === "lead"
+}
+
 export function useLeadDetailDialog(): LeadDetailDialogContextValue {
     const ctx = React.useContext(LeadDetailDialogContext)
-    if (ctx) return ctx
-    return {
-        openLead: (leadId: string) => {
-            window.location.assign(`/leads/${leadId}`)
-        },
-    }
+    return React.useMemo(
+        () => ({
+            openLead: (leadId: string) => {
+                if (!leadId) return
+                if (ctx) {
+                    ctx.openLead(leadId)
+                    return
+                }
+                window.dispatchEvent(new CustomEvent(OPEN_LEAD_EVENT, { detail: leadId }))
+            },
+        }),
+        [ctx]
+    )
 }
 
 export function LeadDetailDialogProvider({ children }: { children: React.ReactNode }) {
@@ -47,28 +60,12 @@ export function LeadDetailDialogProvider({ children }: { children: React.ReactNo
     const value = React.useMemo(() => ({ openLead }), [openLead])
 
     React.useEffect(() => {
-        const onClick = (event: MouseEvent) => {
-            if (event.defaultPrevented || event.button !== 0) return
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-            const target = event.target
-            if (!(target instanceof Element)) return
-            const anchor = target.closest("a")
-            if (!anchor || anchor.getAttribute("target") === "_blank" || anchor.hasAttribute("data-open-full-page")) return
-            let url: URL
-            try {
-                url = new URL(anchor.href, window.location.origin)
-            } catch {
-                return
-            }
-            if (url.origin !== window.location.origin) return
-            const match = url.pathname.match(/^\/leads\/([^/]+)$/)
-            if (!match || match[1] === "unassigned") return
-            event.preventDefault()
-            event.stopPropagation()
-            setLeadId(decodeURIComponent(match[1]))
+        const onOpen = (event: Event) => {
+            const id = (event as CustomEvent<string>).detail
+            if (typeof id === "string" && id) setLeadId(id)
         }
-        document.addEventListener("click", onClick, true)
-        return () => document.removeEventListener("click", onClick, true)
+        window.addEventListener(OPEN_LEAD_EVENT, onOpen)
+        return () => window.removeEventListener(OPEN_LEAD_EVENT, onOpen)
     }, [])
 
     return (
@@ -76,15 +73,36 @@ export function LeadDetailDialogProvider({ children }: { children: React.ReactNo
             {children}
             <Dialog open={Boolean(leadId)} onOpenChange={(open) => { if (!open) setLeadId(null) }}>
                 <DialogContent
-                    className="flex h-[min(940px,calc(100dvh-1rem))] w-[min(1320px,calc(100vw-1rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-xl"
-                    onInteractOutside={(event) => event.preventDefault()}
-                    onPointerDownOutside={(event) => event.preventDefault()}
+                    hideCloseButton
+                    overlayLayer="lead"
+                    overlayClassName="bg-black/45"
+                    className="!flex h-[min(940px,calc(100dvh-1.5rem))] w-[min(1440px,calc(100vw-1.5rem))] max-w-none !flex-col gap-0 overflow-hidden border bg-background p-0 shadow-2xl sm:rounded-xl"
+                    onPointerDownOutside={(event) => {
+                        if (!isLeadOverlay(event.target)) event.preventDefault()
+                    }}
+                    onInteractOutside={(event) => {
+                        if (!isLeadOverlay(event.target)) event.preventDefault()
+                    }}
                 >
-                    <DialogHeader className="sr-only">
-                        <DialogTitle>Lead details</DialogTitle>
-                        <DialogDescription>Lead workspace</DialogDescription>
+                    <DialogHeader className="!h-12 !flex-row shrink-0 items-center justify-between space-y-0 border-b bg-muted/30 px-4 text-left">
+                        <div className="min-w-0">
+                            <DialogTitle className="text-sm font-semibold">Lead</DialogTitle>
+                            <DialogDescription className="sr-only">
+                                Lead workspace. Click outside the panel to close it.
+                            </DialogDescription>
+                        </div>
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => setLeadId(null)}
+                                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                aria-label="Close lead"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
                     </DialogHeader>
-                    <div className="min-h-0 flex-1 overflow-hidden">
+                    <div className="min-h-0 flex-1 overflow-hidden px-3 py-3 sm:px-4">
                         {leadId ? (
                             <React.Suspense
                                 fallback={

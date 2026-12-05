@@ -19,7 +19,6 @@ import {
     Tooltip,
     Legend,
 } from "recharts"
-import { cn } from "@/lib/utils"
 
 export const CHART_COLORS: Record<string, string> = {
     blue: "#3b82f6",
@@ -103,7 +102,6 @@ export interface AnalyticsBarChartProps {
     layout?: "horizontal" | "vertical"
     stacked?: boolean
     valueFormatter?: (v: number) => string
-    onBarClick?: (row: Record<string, unknown>, category: string) => void
 }
 
 export function AnalyticsBarChart({
@@ -115,7 +113,6 @@ export function AnalyticsBarChart({
     layout = "horizontal",
     stacked = false,
     valueFormatter,
-    onBarClick,
 }: AnalyticsBarChartProps) {
     const isVertical = layout === "vertical"
     return (
@@ -185,12 +182,6 @@ export function AnalyticsBarChart({
                                 stackId={stacked ? "stack" : undefined}
                                 radius={isVertical ? [0, 4, 4, 0] : [4, 4, 0, 0]}
                                 maxBarSize={36}
-                                cursor={onBarClick ? "pointer" : undefined}
-                                onClick={(bar) => {
-                                    if (!onBarClick) return
-                                    const row = (bar?.payload ?? bar) as Record<string, unknown>
-                                    onBarClick(row, cat)
-                                }}
                             />
                         )
                     })}
@@ -342,7 +333,6 @@ export interface AnalyticsDonutItem {
     name: string
     value: number
     color?: string
-    id?: string
 }
 
 export interface AnalyticsDonutChartProps {
@@ -351,7 +341,6 @@ export interface AnalyticsDonutChartProps {
     height?: number
     centerLabel?: string
     valueFormatter?: (v: number) => string
-    onSliceClick?: (item: AnalyticsDonutItem) => void
 }
 
 export function AnalyticsDonutChart({
@@ -360,7 +349,6 @@ export function AnalyticsDonutChart({
     height = 240,
     centerLabel = "Total",
     valueFormatter,
-    onSliceClick,
 }: AnalyticsDonutChartProps) {
     const cleanData = React.useMemo(
         () => data.filter((d) => Number(d.value) > 0),
@@ -391,12 +379,6 @@ export function AnalyticsDonutChart({
                             outerRadius="86%"
                             paddingAngle={2}
                             strokeWidth={0}
-                            cursor={onSliceClick ? "pointer" : undefined}
-                            onClick={(slice) => {
-                                if (!onSliceClick) return
-                                const item = (slice?.payload ?? slice) as AnalyticsDonutItem
-                                if (item?.name) onSliceClick(item)
-                            }}
                         >
                             {cleanData.map((entry, idx) => (
                                 <Cell
@@ -419,15 +401,7 @@ export function AnalyticsDonutChart({
                     const swatch = entry.color || resolveColor(colors[idx % colors.length] ?? "", idx)
                     const pct = total > 0 ? ((entry.value / total) * 100).toFixed(1) : "0.0"
                     return (
-                        <button
-                            key={`${entry.name}-${idx}`}
-                            type="button"
-                            onClick={() => onSliceClick?.(entry)}
-                            className={cn(
-                                "flex w-full items-center justify-between gap-2 text-xs text-left",
-                                onSliceClick ? "cursor-pointer rounded-sm hover:bg-muted/70" : "cursor-default"
-                            )}
-                        >
+                        <div key={`${entry.name}-${idx}`} className="flex items-center justify-between gap-2 text-xs">
                             <div className="flex items-center gap-2 min-w-0">
                                 <span
                                     className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
@@ -439,7 +413,7 @@ export function AnalyticsDonutChart({
                                 <span className="font-semibold text-foreground">{fmt(entry.value)}</span>
                                 <span className="text-muted-foreground text-[11px] w-11 text-right">({pct}%)</span>
                             </div>
-                        </button>
+                        </div>
                     )
                 })}
             </div>

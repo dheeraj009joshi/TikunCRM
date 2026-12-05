@@ -239,12 +239,6 @@ class CampaignCustomerRow(BaseModel):
     appt_set: bool = False
     showed_up: bool = False
     partner_store_name: Optional[str] = None
-    worked: bool = False
-    interested: bool = False
-    stips: bool = False
-    partner_sent: bool = False
-    no_show: bool = False
-    lost: bool = False
 
 
 class CampaignChangeLeadSummary(BaseModel):
@@ -1855,12 +1849,6 @@ async def build_lead_cohort_analysis(
                                 appt_set=has_a,
                                 showed_up=has_s,
                                 partner_store_name=ps_obj.name if ps_obj else None,
-                                worked=bool(is_w or is_i or is_c),
-                                interested=bool(is_i),
-                                stips=bool(has_st),
-                                partner_sent=bool(is_snt),
-                                no_show=bool(has_n),
-                                lost=bool(is_l),
                             )
                         )
 
