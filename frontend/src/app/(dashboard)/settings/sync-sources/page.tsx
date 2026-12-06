@@ -433,7 +433,7 @@ export default function SyncSourcesSettingsPage() {
         setMappingSourceId(sourceId)
         setMappingForm({
             match_pattern: "",
-            match_type: "contains",
+            match_type: "exact",
             display_name: "",
             targeting_message: "",
             language: "es",
@@ -674,17 +674,28 @@ export default function SyncSourcesSettingsPage() {
                                 <CollapsibleContent>
                                     <CardContent className="pt-0">
                                         <div className="border-t pt-4">
-                                            <div className="flex items-center justify-between mb-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                                 <h4 className="text-sm font-medium flex items-center gap-2">
                                                     <Settings2 className="h-4 w-4" />
-                                                    Campaigns (Auto-mapped from sheet)
+                                                    Campaigns
                                                 </h4>
-                                                <a
-                                                    href="/settings/campaign-mappings"
-                                                    className="text-xs text-primary hover:underline"
-                                                >
-                                                    Open Campaigns & Analytics →
-                                                </a>
+                                                <div className="flex items-center gap-3">
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-7 text-xs"
+                                                        onClick={() => openCreateMapping(source.id)}
+                                                    >
+                                                        <Plus className="h-3.5 w-3.5 mr-1" />
+                                                        Add Campaign
+                                                    </Button>
+                                                    <a
+                                                        href="/settings/campaign-mappings"
+                                                        className="text-xs text-primary hover:underline"
+                                                    >
+                                                        Open Campaigns & Analytics →
+                                                    </a>
+                                                </div>
                                             </div>
                                             
                                             {source.campaign_mappings && source.campaign_mappings.length > 0 ? (
@@ -747,7 +758,7 @@ export default function SyncSourcesSettingsPage() {
                                                 </div>
                                             ) : (
                                                 <p className="text-sm text-muted-foreground text-center py-4">
-                                                    No campaigns discovered yet. Click Sync Now to auto-map every campaign in this sheet.
+                                                    No campaigns yet. Click Add Campaign to add one manually or Sync Now to auto-map campaigns from this sheet.
                                                 </p>
                                             )}
                                         </div>
@@ -1053,20 +1064,25 @@ export default function SyncSourcesSettingsPage() {
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
                         <DialogTitle>
-                            {editMapping ? "Edit Campaign Mapping" : "Add Campaign Mapping"}
+                            {editMapping ? "Edit Campaign" : "Add Campaign"}
                         </DialogTitle>
                         <DialogDescription>
-                            Map campaign names to custom display names and dealership assignments.
+                            {editMapping
+                                ? "Update the campaign pattern, display name, or dealership assignment."
+                                : "Add a campaign manually before or after leads arrive. When leads with this campaign name come into the sheet, they will automatically link here without creating a duplicate."}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4">
                         <div className="space-y-2">
-                            <Label>Match Pattern *</Label>
+                            <Label>Sheet / Meta Campaign Name (Match Pattern) *</Label>
                             <Input
                                 value={mappingForm.match_pattern}
                                 onChange={(e) => setMappingForm({ ...mappingForm, match_pattern: e.target.value })}
-                                placeholder="e.g. facebook_campaign_2024"
+                                placeholder="e.g. honda-leads-first"
                             />
+                            <p className="text-xs text-muted-foreground">
+                                Must match the campaign name in the Google Sheet so incoming leads link directly to this campaign.
+                            </p>
                         </div>
                         
                         <div className="space-y-2">

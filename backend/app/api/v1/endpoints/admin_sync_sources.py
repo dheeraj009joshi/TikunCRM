@@ -801,11 +801,117 @@ async def create_campaign_mapping(
     current_user: User = Depends(require_super_admin()),
 ) -> Any:
     """
-    Manual campaign creation is disabled: campaigns are auto-mapped from Google Sheets.
+    Manually add a campaign mapping under a sync source (Super Admin only).
+    The campaign is immediately visible in Campaigns & Analytics, and when leads
+    matching its pattern arrive in the Google Sheet, sync links them here
+    without creating a duplicate campaign.
     """
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Campaigns are automatically mapped from Google Sheets and cannot be added manually.",
+    from app.core.access_scope import get_carvaminos_dealership_id
+    from app.core.timezone import utc_now
+    from app.services.campaign_version_service import ensure_current_version
+
+    source = (
+        await db.execute(select(LeadSyncSource).where(LeadSyncSource.id == source_id))
+    ).scalar_one_or_none()
+    if not source:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Sync source not found",
+        )
+
+    pattern = (mapping_in.match_pattern or "").strip()
+    display_name = (mapping_in.display_name or "").strip()
+    if not pattern or not display_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Match pattern and display name are required",
+        )
+
+    # Prevent duplicate patterns (case-insensitive) for this sync source
+    existing = (
+        await db.execute(
+            select(CampaignMapping).where(
+                CampaignMapping.sync_source_id == source_id,
+                func.lower(func.trim(CampaignMapping.match_pattern)) == pattern.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A campaign matching '{pattern}' already exists for this source ('{existing.display_name}')",
+        )
+
+    # Resolve dealership: explicit -> source default -> Carvamonos
+    resolved_dealership_id = mapping_in.dealership_id
+    if resolved_dealership_id is not None:
+        dl = (
+            await db.execute(select(Dealership).where(Dealership.id == resolved_dealership_id))
+        ).scalar_one_or_none()
+        if not dl:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Dealership not found",
+            )
+    else:
+        resolved_dealership_id = source.default_dealership_id or await get_carvaminos_dealership_id(db)
+
+    mapping = CampaignMapping(
+        sync_source_id=source_id,
+        match_pattern=pattern,
+        match_type=mapping_in.match_type or "exact",
+        display_name=display_name,
+        targeting_message=(mapping_in.targeting_message or "").strip() or None,
+        language=(mapping_in.language if mapping_in.language in ("es", "en") else "es"),
+        dealership_id=resolved_dealership_id,
+        priority=mapping_in.priority if mapping_in.priority is not None else 100,
+        is_active=mapping_in.is_active if mapping_in.is_active is not None else True,
+        is_auto_mapped=False,
+        started_at=utc_now(),
+        created_by=current_user.id,
+        updated_by=current_user.id,
+    )
+    db.add(mapping)
+    await db.flush()
+    await ensure_current_version(db, mapping, current_user.id)
+    await db.commit()
+    await db.refresh(mapping, ["dealership", "creator", "updater", "sync_source"])
+
+    logger.info(
+        "Manual campaign mapping created: '%s' -> '%s' on source '%s' by %s",
+        mapping.match_pattern,
+        mapping.display_name,
+        source.name,
+        current_user.email,
+    )
+
+    from app.schemas.campaign_mapping import (
+        CampaignMappingResponse,
+        DealershipBrief as CMDealershipBrief,
+        UserBrief as CMUserBrief,
+        SyncSourceBrief,
+    )
+
+    return CampaignMappingResponse(
+        id=mapping.id,
+        sync_source_id=mapping.sync_source_id,
+        match_pattern=mapping.match_pattern,
+        match_type=mapping.match_type,
+        display_name=mapping.display_name,
+        targeting_message=mapping.targeting_message,
+        language=(mapping.language if mapping.language in ("es", "en") else "es"),
+        dealership_id=mapping.dealership_id,
+        priority=mapping.priority,
+        is_active=mapping.is_active,
+        leads_matched=0,
+        created_by=mapping.created_by,
+        updated_by=mapping.updated_by,
+        created_at=mapping.created_at,
+        updated_at=mapping.updated_at,
+        dealership=CMDealershipBrief(id=mapping.dealership.id, name=mapping.dealership.name) if mapping.dealership else None,
+        creator=CMUserBrief(id=mapping.creator.id, email=mapping.creator.email, first_name=mapping.creator.first_name, last_name=mapping.creator.last_name) if mapping.creator else None,
+        updater=CMUserBrief(id=mapping.updater.id, email=mapping.updater.email, first_name=mapping.updater.first_name, last_name=mapping.updater.last_name) if mapping.updater else None,
+        sync_source=SyncSourceBrief(id=mapping.sync_source.id, name=mapping.sync_source.name, display_name=mapping.sync_source.display_name) if mapping.sync_source else None,
     )
 
 

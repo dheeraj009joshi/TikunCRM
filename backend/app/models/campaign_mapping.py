@@ -271,11 +271,13 @@ class CampaignMapping(Base):
 
     def matches(self, campaign_name: str) -> bool:
         """Check if a campaign name matches this mapping's pattern"""
-        if not campaign_name:
+        if not campaign_name or not self.match_pattern:
             return False
         
-        campaign_lower = campaign_name.lower()
-        pattern_lower = self.match_pattern.lower()
+        campaign_clean = campaign_name.strip()
+        pattern_clean = self.match_pattern.strip()
+        campaign_lower = campaign_clean.lower()
+        pattern_lower = pattern_clean.lower()
         
         if self.match_type == 'exact':
             return campaign_lower == pattern_lower
@@ -286,7 +288,7 @@ class CampaignMapping(Base):
         elif self.match_type == 'regex':
             import re
             try:
-                return bool(re.search(self.match_pattern, campaign_name, re.IGNORECASE))
+                return bool(re.search(pattern_clean, campaign_clean, re.IGNORECASE))
             except re.error:
                 return False
         else:  # 'contains' (default)
