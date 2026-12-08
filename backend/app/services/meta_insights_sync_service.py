@@ -111,10 +111,24 @@ def _format_meta_targeting_diff(old_v: Any, new_v: Any) -> Tuple[Optional[str], 
         ov = old_map.get(k)
         nv = new_map.get(k)
         if ov != nv:
-            if ov:
-                prev_parts.append(f"{k}: {ov}")
-            if nv:
-                new_parts.append(f"{k}: {nv}")
+            if k.lower() == "placements":
+                def _short_pl(v: str) -> str:
+                    has_fb = "facebook" in v.lower() or "feed on" in v.lower() or "marketplace" in v.lower()
+                    has_ig = "instagram" in v.lower()
+                    has_desk = "desktop" in v.lower()
+                    has_mob = "mobile" in v.lower()
+                    plats = " & ".join([p for p, ok in (("Facebook", has_fb), ("Instagram", has_ig)) if ok]) or "Meta"
+                    devs = " + ".join([d for d, ok in (("Desktop", has_desk), ("Mobile", has_mob)) if ok]) or "All devices"
+                    return f"{plats} ({devs})"
+                if ov:
+                    prev_parts.append(f"Placements: {_short_pl(ov)}")
+                if nv:
+                    new_parts.append(f"Placements: {_short_pl(nv)}")
+            else:
+                if ov:
+                    prev_parts.append(f"{k}: {ov[:110]}")
+                if nv:
+                    new_parts.append(f"{k}: {nv[:110]}")
     if not prev_parts and not new_parts:
         return None, None
     return (" · ".join(prev_parts)[:400] or None), (" · ".join(new_parts)[:400] or None)
@@ -192,19 +206,19 @@ def _human_pub_title(category: str, translated: str, actor: str, prev_val: Optio
 
 _TRACKED_ACTIVITY_EVENTS: Dict[str, Tuple[str, str]] = {
     # event_type -> (category, human label)
-    "update_campaign_budget": ("budget", "Campaign budget updated in Meta"),
-    "update_ad_set_budget": ("budget", "Ad set budget updated in Meta"),
-    "update_campaign_run_status": ("status", "Campaign status updated in Meta"),
-    "update_ad_set_run_status": ("status", "Ad set status updated in Meta"),
-    "update_ad_run_status": ("status", "Ad status updated in Meta"),
-    "update_ad_set_target_spec": ("targeting", "Ad set targeting updated in Meta"),
-    "create_ad": ("creative", "New ad created in Meta"),
-    "update_ad_creative": ("creative", "Ad creative updated in Meta"),
-    "update_ad_friendly_name": ("creative", "Ad renamed in Meta"),
-    "create_ad_set": ("targeting", "New ad set created in Meta"),
-    "update_campaign_schedule": ("schedule", "Campaign schedule updated in Meta"),
-    "update_ad_set_schedule": ("schedule", "Ad set schedule updated in Meta"),
-    "update_ad_set_bidding": ("bidding", "Ad set bidding updated in Meta"),
+    "update_campaign_budget": ("budget", "Campaign budget updated"),
+    "update_ad_set_budget": ("budget", "Ad set budget updated"),
+    "update_campaign_run_status": ("status", "Campaign status updated"),
+    "update_ad_set_run_status": ("status", "Ad set status updated"),
+    "update_ad_run_status": ("status", "Ad status updated"),
+    "update_ad_set_target_spec": ("targeting", "Targeting updated"),
+    "create_ad": ("creative", "New ad launched"),
+    "update_ad_creative": ("creative", "Ad creative updated"),
+    "update_ad_friendly_name": ("creative", "Ad renamed"),
+    "update_campaign_name": ("other", "Campaign renamed"),
+    "update_campaign_schedule": ("schedule", "Campaign schedule updated"),
+    "update_ad_set_schedule": ("schedule", "Ad set schedule updated"),
+    "update_ad_set_bidding": ("bidding", "Ad set bidding updated"),
 }
 
 
@@ -796,14 +810,31 @@ async def sync_meta_ads_readonly(
 
                 # 5. Account Activities -> Auto-grouped Publications & Change Logs
                 if include_activities and mapping_by_meta_cid:
-                    # Build object_id -> CampaignMapping lookup (campaign IDs, adset IDs, ad IDs)
+                    # Always load MetaAdCreative rows for this account so ad/adset IDs & video URLs resolve
+                    db_creatives = (
+                        await db.execute(
+                            select(MetaAdCreative).where(
+                                MetaAdCreative.meta_ad_account_id == acct_id
+                            )
+                        )
+                    ).scalars().all()
                     obj_to_mapping: Dict[str, CampaignMapping] = dict(mapping_by_meta_cid)
-                    for cr in existing_creatives.values() if include_creatives else []:
+                    obj_to_video_url: Dict[str, str] = {}
+                    cm_video_url: Dict[UUID, str] = {}
+                    for cr in db_creatives:
                         cm = mapping_by_meta_cid.get(cr.meta_campaign_id)
                         if cm:
                             obj_to_mapping[cr.meta_ad_id] = cm
                             if cr.meta_adset_id:
                                 obj_to_mapping[cr.meta_adset_id] = cm
+                            v_url = cr.video_url or (f"https://www.facebook.com/watch/?v={cr.video_id}" if cr.video_id else None)
+                            if v_url:
+                                obj_to_video_url[cr.meta_ad_id] = v_url
+                                if cr.meta_adset_id and cr.meta_adset_id not in obj_to_video_url:
+                                    obj_to_video_url[cr.meta_adset_id] = v_url
+                                # Prefer ACTIVE creative video as campaign fallback
+                                if cm.id not in cm_video_url or (cr.effective_status or "").upper() == "ACTIVE":
+                                    cm_video_url[cm.id] = v_url
 
                     acts_raw = await _meta_get_paginated(
                         client,
@@ -905,6 +936,10 @@ async def sync_meta_ads_readonly(
                             pubs_by_cm[cm.id].append(target_pub)
                             summary["publications_created"] += 1
 
+                        cl_video_url: Optional[str] = None
+                        if category == "creative":
+                            cl_video_url = obj_to_video_url.get(obj_id) or cm_video_url.get(cm.id)
+
                         cl = CampaignChangeLog(
                             campaign_mapping_id=cm.id,
                             publication_id=target_pub.id,
@@ -913,6 +948,7 @@ async def sync_meta_ads_readonly(
                             summary=f"{translated}: {obj_name or cm.display_name}"[:255],
                             previous_value=prev_val,
                             new_value=new_val,
+                            video_url=cl_video_url,
                             reason=f"Synced from Meta Ads Manager (by {actor})",
                             effective_at=ev_dt,
                             is_manual=False,
@@ -922,6 +958,20 @@ async def sync_meta_ads_readonly(
                         existing_keys.add(ev_key)
                         acct_report["changes_logged"] += 1
                         summary["changes_logged"] += 1
+
+                    # Backfill missing video_url on existing creative/offer change logs
+                    if cm_video_url:
+                        missing_vid_logs = (
+                            await db.execute(
+                                select(CampaignChangeLog).where(
+                                    CampaignChangeLog.campaign_mapping_id.in_(list(cm_video_url.keys())),
+                                    CampaignChangeLog.category.in_(["creative", "offer"]),
+                                    CampaignChangeLog.video_url.is_(None),
+                                )
+                            )
+                        ).scalars().all()
+                        for mlog in missing_vid_logs:
+                            mlog.video_url = cm_video_url.get(mlog.campaign_mapping_id)
 
                     # Keep publication_number strictly chronological per campaign
                     for cm_id, plist in pubs_by_cm.items():

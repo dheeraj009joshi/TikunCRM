@@ -1306,54 +1306,62 @@ export function CampaignsAnalysisTab({
                                                                         ) : (
                                                                             <div className="space-y-2.5">
                                                                                 {row.publications.map((pub) => (
-                                                                                    <div key={pub.publication_id} className="rounded-lg border bg-background p-3 space-y-2">
+                                                                                    <div key={pub.publication_id} className="rounded-xl border border-l-4 border-l-blue-600 bg-background p-3.5 space-y-2.5 shadow-xs">
                                                                                         <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                                            <div className="flex items-center gap-2">
-                                                                                                <Badge className="text-[10px] bg-blue-600 text-white">
+                                                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                                                <Badge className="text-[10px] bg-blue-600 text-white px-2">
                                                                                                     Pub #{pub.publication_number}
                                                                                                 </Badge>
-                                                                                                <span className="text-xs font-semibold">
+                                                                                                <span className="text-xs font-semibold text-foreground">
                                                                                                     {pub.title || `Publication #${pub.publication_number}`}
                                                                                                 </span>
-                                                                <span className="text-[11px] text-muted-foreground">
-                                                                    {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Now"}
-                                                                </span>
-                                                            </div>
-                                                            <div className="flex items-center gap-3 text-xs tabular-nums">
-                                                                <span>Spend: <strong>{fmtUsd(pub.spend)}</strong></span>
-                                                                <span>CPL: <strong>{fmtUsd(pub.cpl)}</strong></span>
-                                                                <span>Leads: <strong>{pub.leads}</strong></span>
-                                                                <span>Int: <strong>{pub.interested}</strong></span>
-                                                                <span>Show: <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
-                                                                <span className="text-emerald-600">Sold: <strong>{pub.converted}</strong></span>
-                                                            </div>
-                                                        </div>
-                                                        {pub.changes && pub.changes.length > 0 && (
-                                                            <div className="space-y-1.5 pl-3 border-l-2 border-blue-200">
-                                                                {pub.changes.map((ch) => (
-                                                                    <div key={ch.change_log_id} className="flex flex-wrap items-center gap-2 text-xs">
-                                                                                                        <Badge variant="outline" className={`text-[10px] ${categoryBadgeClass(ch.category)}`}>
-                                                                                                            {ch.category}
-                                                                                                        </Badge>
-                                                                                                        <span className="font-medium">{ch.summary}</span>
-                                                                                                        {(cleanChangeVal(ch.previous_value) || cleanChangeVal(ch.new_value)) && (
-                                                                                                            <span className="text-[11px] text-muted-foreground">
-                                                                                                                {cleanChangeVal(ch.previous_value) || "—"} → <strong className="text-foreground">{cleanChangeVal(ch.new_value) || "—"}</strong>
-                                                                                                            </span>
-                                                                                                        )}
-                                                                                                        {ch.video_url && (
-                                                                                                            <a
-                                                                                                                href={ch.video_url}
-                                                                                                                target="_blank"
-                                                                                                                rel="noreferrer"
-                                                                                                                onClick={(e) => e.stopPropagation()}
-                                                                                                                className="inline-flex items-center gap-1 text-[11px] text-purple-600 hover:underline"
-                                                                                                            >
-                                                                                                                <Play className="h-3 w-3" /> Video
-                                                                                                            </a>
-                                                                                                        )}
-                                                                                                    </div>
-                                                                                                ))}
+                                                                                                <span className="text-[11px] text-muted-foreground">
+                                                                                                    {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Now"}
+                                                                                                </span>
+                                                                                            </div>
+                                                                                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Spend <strong>{fmtUsd(pub.spend)}</strong></span>
+                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Leads <strong>{pub.leads}</strong></span>
+                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">CPL <strong>{fmtUsd(pub.cpl)}</strong></span>
+                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Int <strong>{pub.interested}</strong></span>
+                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Show <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
+                                                                                                <span className="rounded-md bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">Sold <strong>{pub.converted}</strong></span>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                        {pub.changes && pub.changes.length > 0 && (
+                                                                                            <div className="space-y-1.5">
+                                                                                                {pub.changes.map((ch) => {
+                                                                                                    const prevTxt = cleanChangeVal(ch.previous_value)
+                                                                                                    const newTxt = cleanChangeVal(ch.new_value)
+                                                                                                    return (
+                                                                                                        <div key={ch.change_log_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 px-2.5 py-1.5 text-xs">
+                                                                                                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                                                                                                <Badge variant="outline" className={`text-[10px] capitalize shrink-0 ${categoryBadgeClass(ch.category)}`}>
+                                                                                                                    {ch.category}
+                                                                                                                </Badge>
+                                                                                                                <span className="font-medium text-foreground">{ch.summary}</span>
+                                                                                                                {(prevTxt || newTxt) && (
+                                                                                                                    <span className="inline-flex items-center gap-1 rounded bg-background border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                                                                                                        <span>{prevTxt || "—"}</span>
+                                                                                                                        <span className="opacity-60">→</span>
+                                                                                                                        <strong className="text-foreground font-medium">{newTxt || "—"}</strong>
+                                                                                                                    </span>
+                                                                                                                )}
+                                                                                                            </div>
+                                                                                                            {ch.video_url && (
+                                                                                                                <a
+                                                                                                                    href={ch.video_url}
+                                                                                                                    target="_blank"
+                                                                                                                    rel="noreferrer"
+                                                                                                                    onClick={(e) => e.stopPropagation()}
+                                                                                                                    className="inline-flex items-center gap-1 rounded-md border border-purple-200 bg-purple-50 dark:bg-purple-950/40 dark:border-purple-800 px-2 py-0.5 text-[11px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-100 shrink-0"
+                                                                                                                >
+                                                                                                                    <Play className="h-3 w-3 fill-current" /> Watch Video
+                                                                                                                </a>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    )
+                                                                                                })}
                                                                                             </div>
                                                                                         )}
                                                                                     </div>
@@ -1580,11 +1588,11 @@ export function CampaignsAnalysisTab({
                                 </div>
                             ) : (
                                 publicationsTimeline.map(({ campaign, pub }) => (
-                                    <Card key={`${campaign.campaign_name}-${pub.publication_id}`} className="border-l-4 border-l-blue-600">
+                                    <Card key={`${campaign.campaign_name}-${pub.publication_id}`} className="border-l-4 border-l-blue-600 shadow-xs">
                                         <CardHeader className="py-3 pb-2">
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <div className="flex items-center gap-2 flex-wrap">
-                                                    <Badge className="bg-blue-600 text-white text-[10px]">
+                                                    <Badge className="bg-blue-600 text-white text-[10px] px-2">
                                                         Pub #{pub.publication_number}
                                                     </Badge>
                                                     <CardTitle className="text-sm">
@@ -1599,41 +1607,49 @@ export function CampaignsAnalysisTab({
                                                         {pub.title || `Publication #${pub.publication_number}`} · {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Now"}
                                                     </CardDescription>
                                                 </div>
-                                                <div className="flex items-center gap-3 text-xs tabular-nums">
-                                                    <span>Spend: <strong>{fmtUsd(pub.spend)}</strong></span>
-                                                    <span>Leads: <strong>{pub.leads}</strong></span>
-                                                    <span>CPL: <strong>{fmtUsd(pub.cpl)}</strong></span>
-                                                    <span>Int: <strong>{pub.interested}</strong></span>
-                                                    <span>Show: <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
-                                                    <span className="text-emerald-600">Sold: <strong>{pub.converted}</strong></span>
+                                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Spend <strong>{fmtUsd(pub.spend)}</strong></span>
+                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Leads <strong>{pub.leads}</strong></span>
+                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">CPL <strong>{fmtUsd(pub.cpl)}</strong></span>
+                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Int <strong>{pub.interested}</strong></span>
+                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Show <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
+                                                    <span className="rounded-md bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">Sold <strong>{pub.converted}</strong></span>
                                                 </div>
                                             </div>
                                         </CardHeader>
                                         {pub.changes && pub.changes.length > 0 && (
                                             <CardContent className="pt-1 pb-3 space-y-1.5">
-                                                {pub.changes.map((ch) => (
-                                                    <div key={ch.change_log_id} className="flex flex-wrap items-center gap-2 text-xs bg-muted/30 rounded px-2.5 py-1.5">
-                                                        <Badge variant="outline" className={`text-[10px] ${categoryBadgeClass(ch.category)}`}>
-                                                            {ch.category}
-                                                        </Badge>
-                                                        <span className="font-medium">{ch.summary}</span>
-                                                        {(cleanChangeVal(ch.previous_value) || cleanChangeVal(ch.new_value)) && (
-                                                            <span className="text-muted-foreground">
-                                                                {cleanChangeVal(ch.previous_value) || "—"} → <strong className="text-foreground">{cleanChangeVal(ch.new_value) || "—"}</strong>
-                                                            </span>
-                                                        )}
-                                                        {ch.video_url && (
-                                                            <a
-                                                                href={ch.video_url}
-                                                                target="_blank"
-                                                                rel="noreferrer"
-                                                                className="inline-flex items-center gap-1 text-purple-600 hover:underline ml-auto"
-                                                            >
-                                                                <Play className="h-3 w-3" /> Watch Video
-                                                            </a>
-                                                        )}
-                                                    </div>
-                                                ))}
+                                                {pub.changes.map((ch) => {
+                                                    const prevTxt = cleanChangeVal(ch.previous_value)
+                                                    const newTxt = cleanChangeVal(ch.new_value)
+                                                    return (
+                                                        <div key={ch.change_log_id} className="flex flex-wrap items-center justify-between gap-2 text-xs bg-muted/30 rounded-lg px-2.5 py-1.5">
+                                                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                                                <Badge variant="outline" className={`text-[10px] capitalize shrink-0 ${categoryBadgeClass(ch.category)}`}>
+                                                                    {ch.category}
+                                                                </Badge>
+                                                                <span className="font-medium text-foreground">{ch.summary}</span>
+                                                                {(prevTxt || newTxt) && (
+                                                                    <span className="inline-flex items-center gap-1 rounded bg-background border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                                                        <span>{prevTxt || "—"}</span>
+                                                                        <span className="opacity-60">→</span>
+                                                                        <strong className="text-foreground font-medium">{newTxt || "—"}</strong>
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {ch.video_url && (
+                                                                <a
+                                                                    href={ch.video_url}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-purple-200 bg-purple-50 dark:bg-purple-950/40 dark:border-purple-800 px-2 py-0.5 text-[11px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-100 shrink-0"
+                                                                >
+                                                                    <Play className="h-3 w-3 fill-current" /> Watch Video
+                                                                </a>
+                                                            )}
+                                                        </div>
+                                                    )
+                                                })}
                                             </CardContent>
                                         )}
                                     </Card>
