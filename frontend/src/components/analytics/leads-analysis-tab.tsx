@@ -2379,9 +2379,9 @@ export function LeadsAnalysisTab({
                                                 </TableRow>
                                                 {isExpanded && (
                                                     <TableRow className="hover:bg-transparent border-b bg-muted/30">
-                                                        <TableCell colSpan={14} className="p-0">
+                                                        <TableCell colSpan={14} className="!p-0 align-top">
                                                             <div
-                                                                className="sticky left-0 w-[min(100%,calc(100vw-3rem))] lg:w-[min(100%,calc(100vw-20rem))] px-3 py-3 sm:px-4"
+                                                                className="sticky left-0 box-border w-[calc(100vw-4.5rem)] max-w-[1180px] px-4 py-3"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             >
                                                                 <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
