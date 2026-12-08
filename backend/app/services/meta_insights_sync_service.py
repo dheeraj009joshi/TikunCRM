@@ -41,6 +41,155 @@ _fx_cache: Dict[str, Tuple[float, float]] = {}  # currency -> (rate_to_usd, fetc
 _FX_CACHE_TTL = 12 * 3600
 
 # Meta activity event types we want to capture into Publications & Change Logs
+_TRANSIENT_STATUS_VALUES = {
+    "pending process",
+    "pending review",
+    "in process",
+    "preapproved",
+    "with issues",
+}
+
+
+def _extract_budget_usd(val: Any, fx_rate: float) -> Optional[str]:
+    """Parse Meta budget old_value/new_value (int minor units or payment_amount dict) into '$XX.XX/day'."""
+    if val is None:
+        return None
+    raw_num: Optional[float] = None
+    suffix = "/day"
+    if isinstance(val, (int, float)):
+        raw_num = float(val)
+    elif isinstance(val, dict):
+        # Meta sends {'type': 'payment_amount', 'currency': 'INR', 'old_value': 100000, 'additional_value': 'Per day'}
+        for key in ("new_value", "old_value", "value", "amount"):
+            if isinstance(val.get(key), (int, float)):
+                raw_num = float(val[key])
+                break
+        add_val = str(val.get("additional_value") or "").lower()
+        if "lifetime" in add_val:
+            suffix = " lifetime"
+    elif isinstance(val, str):
+        s = val.strip()
+        try:
+            raw_num = float(s)
+        except ValueError:
+            return s[:120]
+    if raw_num is None:
+        return None
+    usd = round((raw_num / 100.0) * fx_rate, 2)
+    return f"${usd:.2f}{suffix}"
+
+
+def _parse_meta_targeting_list(val: Any) -> Dict[str, str]:
+    """Flatten Meta's [{'content': 'Location:', 'children': [...]}] list into {label: text}."""
+    out: Dict[str, str] = {}
+    if not isinstance(val, list):
+        return out
+    for item in val:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("content") or "").strip().rstrip(":")
+        children = item.get("children") or []
+        if isinstance(children, list):
+            text = ", ".join(str(c).strip() for c in children if c is not None and str(c).strip())
+        else:
+            text = str(children).strip()
+        if label and text:
+            out[label] = text
+    return out
+
+
+def _format_meta_targeting_diff(old_v: Any, new_v: Any) -> Tuple[Optional[str], Optional[str]]:
+    """Return human-readable diff of ONLY the targeting fields that actually changed."""
+    old_map = _parse_meta_targeting_list(old_v)
+    new_map = _parse_meta_targeting_list(new_v)
+    if not old_map and not new_map:
+        return None, None
+    all_keys = list(dict.fromkeys(list(old_map.keys()) + list(new_map.keys())))
+    prev_parts: List[str] = []
+    new_parts: List[str] = []
+    for k in all_keys:
+        ov = old_map.get(k)
+        nv = new_map.get(k)
+        if ov != nv:
+            if ov:
+                prev_parts.append(f"{k}: {ov}")
+            if nv:
+                new_parts.append(f"{k}: {nv}")
+    if not prev_parts and not new_parts:
+        return None, None
+    return (" · ".join(prev_parts)[:400] or None), (" · ".join(new_parts)[:400] or None)
+
+
+def _is_url_or_url_list(val: Any) -> bool:
+    if isinstance(val, str):
+        return "http://" in val or "https://" in val or "fbcdn.net" in val
+    if isinstance(val, list):
+        return any(isinstance(x, str) and ("http://" in x or "https://" in x or "fbcdn.net" in x) for x in val)
+    return False
+
+
+def _format_meta_activity(
+    category: str,
+    old_v: Any,
+    new_v: Any,
+    fx_rate: float,
+) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    Returns (should_keep, prev_val, new_val) in clean human-readable format.
+    Filters out noisy transient review status changes and strips raw dicts / CDN URLs.
+    """
+    if category == "status":
+        o_str = str(old_v).strip() if old_v is not None else ""
+        n_str = str(new_v).strip() if new_v is not None else ""
+        if o_str.lower() in _TRANSIENT_STATUS_VALUES or n_str.lower() in _TRANSIENT_STATUS_VALUES:
+            return False, None, None
+        if o_str and n_str and o_str.lower() == n_str.lower():
+            return False, None, None
+        return True, (o_str or None), (n_str or None)
+
+    if category == "budget":
+        prev_s = _extract_budget_usd(old_v, fx_rate)
+        new_s = _extract_budget_usd(new_v, fx_rate)
+        if prev_s and new_s and prev_s == new_s:
+            return False, None, None
+        return True, prev_s, new_s
+
+    if category == "targeting":
+        prev_s, new_s = _format_meta_targeting_diff(old_v, new_v)
+        if not prev_s and not new_s:
+            return False, None, None
+        return True, prev_s, new_s
+
+    if category == "creative":
+        if _is_url_or_url_list(old_v) or _is_url_or_url_list(new_v):
+            return True, "Previous ad creative", "Updated ad creative"
+
+    # Generic fallback: never dump raw dicts/lists
+    def _clean(v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, (dict, list)):
+            return None
+        s = str(v).strip()
+        if "fbcdn.net" in s or s.startswith("http://") or s.startswith("https://"):
+            return None
+        return s[:240] or None
+
+    return True, _clean(old_v), _clean(new_v)
+
+
+def _human_pub_title(category: str, translated: str, actor: str, prev_val: Optional[str], new_val: Optional[str]) -> str:
+    if category == "budget" and new_val:
+        return f"Budget updated ({prev_val} → {new_val})" if prev_val else f"Budget set to {new_val}"
+    if category == "targeting":
+        return "Targeting updated"
+    if category == "creative":
+        return "Creative updated"
+    if category == "status" and new_val:
+        return f"Status: {prev_val} → {new_val}" if prev_val else f"Status: {new_val}"
+    return f"{translated} ({actor})"[:120]
+
+
 _TRACKED_ACTIVITY_EVENTS: Dict[str, Tuple[str, str]] = {
     # event_type -> (category, human label)
     "update_campaign_budget": ("budget", "Campaign budget updated in Meta"),
@@ -719,6 +868,7 @@ async def sync_meta_ads_readonly(
 
                         prev_val = None
                         new_val = None
+                        should_keep = True
                         extra_raw = act.get("extra_data")
                         if extra_raw:
                             try:
@@ -726,22 +876,14 @@ async def sync_meta_ads_readonly(
                                 if isinstance(extra_obj, dict):
                                     old_v = extra_obj.get("old_value")
                                     new_v = extra_obj.get("new_value")
-                                    if category == "budget":
-                                        if isinstance(old_v, (int, float)):
-                                            prev_val = f"${round((old_v / 100.0) * fx_rate, 2)}/day"
-                                        elif old_v is not None:
-                                            prev_val = str(old_v)
-                                        if isinstance(new_v, (int, float)):
-                                            new_val = f"${round((new_v / 100.0) * fx_rate, 2)}/day"
-                                        elif new_v is not None:
-                                            new_val = str(new_v)
-                                    else:
-                                        if old_v is not None:
-                                            prev_val = str(old_v)[:500]
-                                        if new_v is not None:
-                                            new_val = str(new_v)[:500]
+                                    should_keep, prev_val, new_val = _format_meta_activity(
+                                        category, old_v, new_v, fx_rate
+                                    )
                             except Exception:
                                 pass
+
+                        if not should_keep:
+                            continue
 
                         # Find or create a Publication within ±30 minutes on this campaign
                         target_pub: Optional[CampaignPublication] = None
@@ -754,8 +896,8 @@ async def sync_meta_ads_readonly(
                             target_pub = CampaignPublication(
                                 campaign_mapping_id=cm.id,
                                 publication_number=next_num,
-                                title=f"Meta Update #{next_num} ({actor})",
-                                notes=f"Auto-synced from Meta Ads Manager ({acct_name})",
+                                title=_human_pub_title(category, translated, actor, prev_val, new_val),
+                                notes=f"Synced from Meta Ads Manager (by {actor})",
                                 published_at=ev_dt,
                             )
                             db.add(target_pub)
@@ -780,6 +922,13 @@ async def sync_meta_ads_readonly(
                         existing_keys.add(ev_key)
                         acct_report["changes_logged"] += 1
                         summary["changes_logged"] += 1
+
+                    # Keep publication_number strictly chronological per campaign
+                    for cm_id, plist in pubs_by_cm.items():
+                        ordered = sorted(plist, key=lambda p: (p.published_at, p.created_at or p.published_at))
+                        for idx, pub in enumerate(ordered, start=1):
+                            if pub.publication_number != idx:
+                                pub.publication_number = idx
 
             except Exception as exc:
                 logger.exception("Meta read-only sync error for %s", acct_id)

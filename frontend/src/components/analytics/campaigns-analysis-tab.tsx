@@ -406,7 +406,21 @@ export function CampaignsAnalysisTab({
         )
     }
 
-    const showMetaCols = columnPreset === "overview" || columnPreset === "meta" || columnPreset === "all"
+    // Friendly sanitizer so raw dicts / long fbcdn URLs never clutter change cards
+    const cleanChangeVal = React.useCallback((val?: string | null): string | null => {
+        if (!val) return null
+        const s = val.trim()
+        if (!s) return null
+        if (s.includes("fbcdn.net") || s.startsWith("['http") || s.startsWith("http://") || s.startsWith("https://")) {
+            return "Updated creative media"
+        }
+        if ((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[{") && s.endsWith("}]"))) {
+            return "Updated in Meta Ads Manager"
+        }
+        return s.length > 160 ? `${s.slice(0, 157)}…` : s
+    }, [])
+
+    const showMetaCols = columnPreset === "meta" || columnPreset === "all"
     const showDetailedMetaCols = columnPreset === "meta" || columnPreset === "all"
     const showCrmCols = columnPreset === "overview" || columnPreset === "crm" || columnPreset === "all"
 
@@ -788,6 +802,16 @@ export function CampaignsAnalysisTab({
                 <CardContent className="p-0">
                     {/* TAB 1: CAMPAIGNS MATRIX */}
                     {viewTab === "campaigns" && (
+                        <div>
+                            <div className="px-4 py-2 bg-muted/20 border-b text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1">
+                                <span>
+                                    <strong className="text-foreground">Meta Leads</strong> = total form fills in Meta Ads Manager (<strong className="text-foreground">Meta CPL</strong> = Spend ÷ Meta Leads)
+                                </span>
+                                <span>·</span>
+                                <span>
+                                    <strong className="text-foreground">CRM Leads</strong> = unique leads matched in TikunCRM (<strong className="text-foreground">CRM CPL</strong> = Spend ÷ CRM Leads; excludes duplicate phone/email repeats)
+                                </span>
+                            </div>
                         <div className="overflow-x-auto">
                             <Table>
                                 <TableHeader>
@@ -827,17 +851,22 @@ export function CampaignsAnalysisTab({
                                                 <TableHead className="text-right">Clicks</TableHead>
                                                 <TableHead className="text-right">CPC</TableHead>
                                                 <TableHead className="text-right">CPM</TableHead>
-                                                <TableHead className="text-right">Meta Leads</TableHead>
                                             </>
                                         )}
-                                        <TableHead className="text-right">
+                                        <TableHead className="text-right" title="Total form submissions reported by Meta Ads Manager">
+                                            Meta Leads
+                                        </TableHead>
+                                        <TableHead className="text-right" title="Spend ÷ Meta Leads (matches Meta Ads Manager CPL)">
+                                            Meta CPL
+                                        </TableHead>
+                                        <TableHead className="text-right" title="Unique leads matched to this campaign in TikunCRM">
                                             <button onClick={() => handleSort("leads")} className="inline-flex items-center gap-1 font-medium">
                                                 CRM Leads <ArrowUpDown className="h-3 w-3" />
                                             </button>
                                         </TableHead>
-                                        <TableHead className="text-right">
+                                        <TableHead className="text-right" title="Spend ÷ CRM Leads (actual cost per unique CRM lead)">
                                             <button onClick={() => handleSort("cpl")} className="inline-flex items-center gap-1 font-medium">
-                                                CPL <ArrowUpDown className="h-3 w-3" />
+                                                CRM CPL <ArrowUpDown className="h-3 w-3" />
                                             </button>
                                         </TableHead>
                                         {showCrmCols && (
@@ -948,18 +977,16 @@ export function CampaignsAnalysisTab({
                                                                 <TableCell className="text-right tabular-nums text-xs">
                                                                     {fmtUsd(row.cpm)}
                                                                 </TableCell>
-                                                                <TableCell className="text-right tabular-nums text-xs">
-                                                                    {row.meta_leads > 0 ? fmtInt(row.meta_leads) : "—"}
-                                                                </TableCell>
                                                             </>
                                                         )}
+                                                        <TableCell className="text-right tabular-nums text-sm font-medium text-blue-700 dark:text-blue-400">
+                                                            {row.meta_leads > 0 ? fmtInt(row.meta_leads) : "—"}
+                                                        </TableCell>
+                                                        <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
+                                                            {fmtUsd(row.meta_cpl)}
+                                                        </TableCell>
                                                         <TableCell className="text-right tabular-nums font-semibold text-sm">
                                                             {fmtInt(row.leads)}
-                                                            {row.meta_leads > 0 && row.meta_leads !== row.leads && (
-                                                                <div className="text-[10px] font-normal text-muted-foreground">
-                                                                    {row.meta_leads} Meta
-                                                                </div>
-                                                            )}
                                                         </TableCell>
                                                         <TableCell className="text-right tabular-nums text-xs font-medium">
                                                             {fmtUsd(row.cpl)}
@@ -1161,9 +1188,9 @@ export function CampaignsAnalysisTab({
                                                                                                             {ch.category}
                                                                                                         </Badge>
                                                                                                         <span className="font-medium">{ch.summary}</span>
-                                                                                                        {(ch.previous_value || ch.new_value) && (
+                                                                                                        {(cleanChangeVal(ch.previous_value) || cleanChangeVal(ch.new_value)) && (
                                                                                                             <span className="text-[11px] text-muted-foreground">
-                                                                                                                {ch.previous_value || "—"} → <strong>{ch.new_value || "—"}</strong>
+                                                                                                                {cleanChangeVal(ch.previous_value) || "—"} → <strong className="text-foreground">{cleanChangeVal(ch.new_value) || "—"}</strong>
                                                                                                             </span>
                                                                                                         )}
                                                                                                         {ch.video_url && (
@@ -1196,6 +1223,7 @@ export function CampaignsAnalysisTab({
                                     )}
                                 </TableBody>
                             </Table>
+                        </div>
                         </div>
                     )}
 
@@ -1441,9 +1469,9 @@ export function CampaignsAnalysisTab({
                                                             {ch.category}
                                                         </Badge>
                                                         <span className="font-medium">{ch.summary}</span>
-                                                        {(ch.previous_value || ch.new_value) && (
+                                                        {(cleanChangeVal(ch.previous_value) || cleanChangeVal(ch.new_value)) && (
                                                             <span className="text-muted-foreground">
-                                                                {ch.previous_value || "—"} → <strong className="text-foreground">{ch.new_value || "—"}</strong>
+                                                                {cleanChangeVal(ch.previous_value) || "—"} → <strong className="text-foreground">{cleanChangeVal(ch.new_value) || "—"}</strong>
                                                             </span>
                                                         )}
                                                         {ch.video_url && (
