@@ -330,10 +330,22 @@ def _summarize_targeting(targeting: Optional[Dict[str, Any]]) -> Optional[str]:
 
     locales = targeting.get("locales")
     if locales:
-        lang_map = {6: "English", 23: "Spanish", 24: "English (US)", 1001: "English (All)", 1002: "Spanish (All)"}
-        langs = [lang_map.get(int(l), f"Locale {l}") for l in locales[:4] if str(l).isdigit()]
-        if langs:
-            parts.append("Lang: " + ", ".join(langs))
+        lang_map = {
+            6: "English",
+            7: "Spanish",
+            23: "Spanish",
+            24: "English (US)",
+            1001: "English",
+            1002: "Spanish",
+        }
+        seen_langs: List[str] = []
+        for l in locales[:4]:
+            if str(l).isdigit():
+                lbl = lang_map.get(int(l))
+                if lbl and lbl not in seen_langs:
+                    seen_langs.append(lbl)
+        if seen_langs:
+            parts.append("Lang: " + ", ".join(seen_langs))
 
     return " · ".join(parts) if parts else None
 
@@ -373,7 +385,10 @@ def _extract_creative_fields(creative: Optional[Dict[str, Any]]) -> Dict[str, An
             out["headline"] = out["headline"] or vd.get("title")
             out["primary_text"] = out["primary_text"] or vd.get("message")
             out["description"] = out["description"] or vd.get("link_description")
-            out["thumbnail_url"] = out["thumbnail_url"] or vd.get("image_url")
+            # Prefer full-resolution video poster image over Meta's tiny 64x64 thumbnail_url
+            if vd.get("image_url"):
+                out["image_url"] = vd.get("image_url")
+                out["thumbnail_url"] = vd.get("image_url")
             cta = vd.get("call_to_action") or {}
             if isinstance(cta, dict):
                 out["call_to_action"] = out["call_to_action"] or cta.get("type")
@@ -703,6 +718,8 @@ async def sync_meta_ads_readonly(
                         f"{acct_id}/ads",
                         {
                             "fields": "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id,title,body,thumbnail_url,image_url,video_id,call_to_action_type,object_story_spec}",
+                            "thumbnail_width": 640,
+                            "thumbnail_height": 640,
                             "limit": 200,
                         },
                     )

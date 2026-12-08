@@ -1049,7 +1049,7 @@ export function CampaignsAnalysisTab({
                                                                                 {row.brand_category}
                                                                             </Badge>
                                                                         )}
-                                                                        {row.meta_ad_account_name && (
+                                                                        {row.meta_ad_account_name && !/^\d+$/.test(row.meta_ad_account_name) && (
                                                                             <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-normal">
                                                                                 {row.meta_ad_account_name}
                                                                             </Badge>
@@ -1400,107 +1400,132 @@ export function CampaignsAnalysisTab({
                                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                                     {filteredCreatives.map((cr) => {
                                         const isAct = (cr.effective_status || cr.status || "").toUpperCase() === "ACTIVE"
+                                        const posterSrc = cr.image_url || cr.thumbnail_url || ""
+                                        const hookRate = cr.impressions > 0 ? ((cr.video_plays_3s / cr.impressions) * 100) : null
                                         return (
-                                            <Card key={cr.id} className="overflow-hidden flex flex-col">
-                                                {/* Media Preview */}
-                                                <div className="relative h-44 bg-muted flex items-center justify-center overflow-hidden">
-                                                    {cr.thumbnail_url || cr.image_url ? (
-                                                        // eslint-disable-next-line @next/next/no-img-element
-                                                        <img
-                                                            src={cr.thumbnail_url || cr.image_url || ""}
-                                                            alt={cr.ad_name}
-                                                            className="h-full w-full object-cover"
-                                                        />
+                                            <Card key={cr.id} className="overflow-hidden flex flex-col border shadow-xs hover:shadow-md transition-shadow">
+                                                {/* Framed Media Stage — never stretches or crops vertical 9:16 video faces */}
+                                                <div className="relative h-52 bg-slate-950 flex items-center justify-center overflow-hidden group">
+                                                    {posterSrc ? (
+                                                        <>
+                                                            {/* Ambient blurred backdrop */}
+                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                            <img
+                                                                src={posterSrc}
+                                                                alt=""
+                                                                aria-hidden="true"
+                                                                className="absolute inset-0 h-full w-full object-cover opacity-30 blur-xl scale-110"
+                                                            />
+                                                            {/* Crisp uncropped foreground */}
+                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                            <img
+                                                                src={posterSrc}
+                                                                alt={cr.ad_name}
+                                                                className="relative z-10 h-full w-full object-contain"
+                                                            />
+                                                        </>
                                                     ) : cr.is_video ? (
-                                                        <Video className="h-10 w-10 text-muted-foreground/50" />
+                                                        <Video className="h-10 w-10 text-slate-600" />
                                                     ) : (
-                                                        <ImageIcon className="h-10 w-10 text-muted-foreground/50" />
+                                                        <ImageIcon className="h-10 w-10 text-slate-600" />
                                                     )}
-                                                    <div className="absolute top-2 left-2 flex items-center gap-1.5">
-                                                        <Badge className={`text-[10px] ${isAct ? "bg-emerald-600 text-white" : "bg-slate-600 text-white"}`}>
-                                                            {cr.effective_status || cr.status || "UNKNOWN"}
-                                                        </Badge>
+
+                                                    {/* Top overlays */}
+                                                    <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5">
+                                                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur-md ${isAct ? "bg-emerald-600/90 text-white" : "bg-slate-800/85 text-slate-200"}`}>
+                                                            <span className={`h-1.5 w-1.5 rounded-full ${isAct ? "bg-emerald-200" : "bg-slate-400"}`} />
+                                                            {isAct ? "Active" : (cr.effective_status || cr.status || "Paused")}
+                                                        </span>
                                                         {cr.is_video && (
-                                                            <Badge className="text-[10px] bg-purple-600 text-white gap-1">
-                                                                <Play className="h-2.5 w-2.5" /> Video
-                                                            </Badge>
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-black/65 backdrop-blur-md px-2 py-0.5 text-[10px] font-medium text-white">
+                                                                <Video className="h-2.5 w-2.5" /> Video
+                                                            </span>
                                                         )}
                                                     </div>
+
+                                                    {/* Play Video CTA */}
                                                     {cr.video_url && (
                                                         <a
                                                             href={cr.video_url}
                                                             target="_blank"
                                                             rel="noreferrer"
-                                                            className="absolute bottom-2 right-2 rounded-md bg-black/75 hover:bg-black text-white text-xs px-2.5 py-1 inline-flex items-center gap-1"
+                                                            className="absolute inset-0 z-20 flex items-center justify-center bg-black/0 group-hover:bg-black/25 transition-colors"
+                                                            title="Watch video on Facebook"
                                                         >
-                                                            <Play className="h-3 w-3" /> Open Video
+                                                            <span className="h-11 w-11 rounded-full bg-black/70 group-hover:bg-blue-600 text-white flex items-center justify-center shadow-lg transition-all group-hover:scale-105">
+                                                                <Play className="h-5 w-5 fill-current ml-0.5" />
+                                                            </span>
                                                         </a>
                                                     )}
                                                 </div>
 
-                                                <CardContent className="p-3.5 space-y-2.5 flex-1 flex flex-col">
-                                                    <div>
-                                                        <div className="font-semibold text-sm truncate" title={cr.ad_name}>
-                                                            {cr.ad_name}
+                                                <CardContent className="p-4 space-y-3 flex-1 flex flex-col">
+                                                    {/* Header: Campaign first, subtle ad name second */}
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <div className="font-semibold text-sm truncate text-foreground" title={cr.campaign_name || cr.ad_name}>
+                                                                {cr.campaign_name || cr.ad_name}
+                                                            </div>
+                                                            <div className="text-[11px] text-muted-foreground truncate mt-0.5">
+                                                                {cr.ad_name}
+                                                            </div>
                                                         </div>
-                                                        <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                                                            {cr.campaign_name && (
-                                                                <Badge variant="outline" className="text-[10px]">
-                                                                    {cr.campaign_name}
-                                                                </Badge>
-                                                            )}
-                                                            <Badge variant="secondary" className="text-[10px]">
+                                                        {cr.brand_category && (
+                                                            <Badge variant="outline" className="text-[10px] shrink-0">
                                                                 {cr.brand_category}
                                                             </Badge>
-                                                            {cr.meta_ad_account_name && (
-                                                                <span className="text-[10px] text-muted-foreground">
-                                                                    {cr.meta_ad_account_name}
-                                                                </span>
-                                                            )}
-                                                        </div>
+                                                        )}
                                                     </div>
 
+                                                    {/* Ad Copy Preview */}
                                                     {(cr.headline || cr.primary_text) && (
-                                                        <div className="text-xs text-muted-foreground space-y-0.5 bg-muted/30 rounded-md p-2">
+                                                        <div className="text-xs text-muted-foreground space-y-0.5 rounded-lg border bg-muted/25 px-3 py-2">
                                                             {cr.headline && <div className="font-medium text-foreground line-clamp-1">{cr.headline}</div>}
-                                                            {cr.primary_text && <div className="line-clamp-2 text-[11px]">{cr.primary_text}</div>}
+                                                            {cr.primary_text && <div className="line-clamp-2 text-[11px] leading-relaxed">{cr.primary_text}</div>}
                                                         </div>
                                                     )}
 
+                                                    {/* Clean Targeting */}
                                                     {cr.targeting_summary && (
-                                                        <div className="text-[11px] text-muted-foreground line-clamp-2">
-                                                            🎯 {cr.targeting_summary}
+                                                        <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+                                                            <Target className="h-3.5 w-3.5 shrink-0 mt-0.5 text-blue-600" />
+                                                            <span className="line-clamp-2">{cr.targeting_summary}</span>
                                                         </div>
                                                     )}
 
-                                                    {/* 6-Metric Grid (Last 30d) */}
-                                                    <div className="grid grid-cols-3 gap-2 pt-2 border-t mt-auto text-center">
-                                                        <div>
+                                                    {/* 2x2 Analyst Performance Grid (30d) */}
+                                                    <div className="grid grid-cols-2 gap-2 pt-2.5 border-t mt-auto">
+                                                        <div className="rounded-lg bg-muted/30 px-2.5 py-1.5">
                                                             <div className="text-[10px] text-muted-foreground">Spend (30d)</div>
-                                                            <div className="text-xs font-semibold tabular-nums">{fmtUsd(cr.spend_usd)}</div>
+                                                            <div className="text-sm font-semibold tabular-nums">{fmtUsd(cr.spend_usd)}</div>
                                                         </div>
-                                                        <div>
-                                                            <div className="text-[10px] text-muted-foreground">Impr · CTR</div>
+                                                        <div className="rounded-lg bg-muted/30 px-2.5 py-1.5">
+                                                            <div className="text-[10px] text-muted-foreground">Meta Leads · CPL</div>
+                                                            <div className="text-sm font-semibold tabular-nums text-blue-700 dark:text-blue-400">
+                                                                {cr.meta_leads}
+                                                                <span className="text-[11px] font-normal text-muted-foreground ml-1">
+                                                                    {cr.meta_cpl ? `(${fmtUsd(cr.meta_cpl)})` : ""}
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                        <div className="rounded-lg bg-muted/30 px-2.5 py-1.5">
+                                                            <div className="text-[10px] text-muted-foreground">CTR · Impressions</div>
                                                             <div className="text-xs font-semibold tabular-nums">
-                                                                {fmtInt(cr.impressions)} · {cr.ctr !== null && cr.ctr !== undefined ? `${cr.ctr.toFixed(1)}%` : "—"}
+                                                                {cr.ctr !== null && cr.ctr !== undefined ? `${cr.ctr.toFixed(2)}%` : "—"}
+                                                                <span className="text-[11px] font-normal text-muted-foreground ml-1">
+                                                                    · {fmtInt(cr.impressions)}
+                                                                </span>
                                                             </div>
                                                         </div>
-                                                        <div>
-                                                            <div className="text-[10px] text-muted-foreground">Meta Leads</div>
-                                                            <div className="text-xs font-semibold tabular-nums">
-                                                                {cr.meta_leads} {cr.meta_cpl ? `(${fmtUsd(cr.meta_cpl)})` : ""}
+                                                        <div className="rounded-lg bg-purple-50/70 dark:bg-purple-950/30 px-2.5 py-1.5">
+                                                            <div className="text-[10px] text-purple-700 dark:text-purple-300">3s Video Hook</div>
+                                                            <div className="text-xs font-semibold tabular-nums text-purple-800 dark:text-purple-200">
+                                                                {hookRate !== null ? `${hookRate.toFixed(1)}%` : "—"}
+                                                                <span className="text-[11px] font-normal opacity-80 ml-1">
+                                                                    ({fmtInt(cr.video_plays_3s)})
+                                                                </span>
                                                             </div>
                                                         </div>
-                                                        {cr.is_video && (
-                                                            <div className="col-span-3 text-[11px] text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/30 rounded py-1">
-                                                                3s Video Plays: <strong>{fmtInt(cr.video_plays_3s)}</strong>
-                                                                {cr.impressions > 0 && (
-                                                                    <span className="ml-1.5 opacity-80">
-                                                                        ({((cr.video_plays_3s / cr.impressions) * 100).toFixed(1)}% hook rate)
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        )}
                                                     </div>
                                                 </CardContent>
                                             </Card>
