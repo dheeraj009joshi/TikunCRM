@@ -183,7 +183,9 @@ const getActivityIcon = (type: ActivityType) => {
         case "email_sent": return <Send className="h-4 w-4 text-blue-500" />
         case "email_received": return <Mail className="h-4 w-4 text-indigo-500" />
         case "sms_sent": return <MessageSquare className="h-4 w-4 text-sky-600" />
+        case "sms_received": return <MessageSquare className="h-4 w-4 text-sky-600" />
         case "whatsapp_sent": return <WhatsAppIcon className="h-4 w-4 text-[#25D366]" />
+        case "whatsapp_received": return <WhatsAppIcon className="h-4 w-4 text-[#25D366]" />
         case "follow_up_scheduled": return <Calendar className="h-4 w-4 text-amber-500" />
         case "follow_up_completed": return <CheckCircle className="h-4 w-4 text-emerald-500" />
         case "appointment_scheduled": return <CalendarClock className="h-4 w-4 text-purple-500" />
@@ -3912,7 +3914,9 @@ export function LeadDetailsView({
                                                 <div className="mt-1 text-xs text-muted-foreground">Fields: {updatedFieldsLabelText}</div>
                                             ) : null) as unknown as React.ReactNode;
                                             const isSmsSent = activity.type === "sms_sent"
+                                            const isSmsReceived = activity.type === "sms_received"
                                             const isWhatsappSent = activity.type === "whatsapp_sent"
+                                            const isWhatsappReceived = activity.type === "whatsapp_received"
                                             const meta = activity.meta_data as Record<string, unknown> | undefined
                                             const outreachBody =
                                                 meta?.notes != null && String(meta.notes).trim() !== ""
@@ -3921,7 +3925,7 @@ export function LeadDetailsView({
                                                       ? String(meta.body_preview)
                                                       : null
                                             const hideOutreachDescription =
-                                                (isSmsSent || isWhatsappSent) && outreachBody != null
+                                                (isSmsSent || isSmsReceived || isWhatsappSent || isWhatsappReceived) && outreachBody != null
                                             const callStatus = String(meta?.status ?? "").toLowerCase()
                                             const callOutcome = String(meta?.outcome ?? "").toLowerCase()
                                             const isUnansweredCall =
@@ -4058,13 +4062,18 @@ export function LeadDetailsView({
                                                             <span className="font-medium">{String(activity.meta_data?.subject || 'Email')}</span>
                                                         </div>
                                                     )}
-                                                    {isSmsSent && outreachBody && (
-                                                        <div className="mt-2 p-2 bg-sky-50 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-800/50 rounded text-sm">
+                                                    {(isSmsSent || isSmsReceived) && outreachBody && (
+                                                        <div className={cn(
+                                                            "mt-2 whitespace-pre-wrap rounded border p-2 text-sm",
+                                                            isSmsReceived
+                                                                ? "border-border bg-muted/50"
+                                                                : "border-sky-200/60 bg-sky-50 dark:border-sky-800/50 dark:bg-sky-950/30"
+                                                        )}>
                                                             {outreachBody}
                                                         </div>
                                                     )}
-                                                    {isWhatsappSent && outreachBody && (
-                                                        <div className="mt-2 p-2 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/50 rounded text-sm">
+                                                    {(isWhatsappSent || isWhatsappReceived) && outreachBody && (
+                                                        <div className="mt-2 whitespace-pre-wrap rounded border border-emerald-200/60 bg-emerald-50 p-2 text-sm dark:border-emerald-800/50 dark:bg-emerald-950/30">
                                                             {outreachBody}
                                                         </div>
                                                     )}

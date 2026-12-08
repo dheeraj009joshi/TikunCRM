@@ -728,7 +728,7 @@ class WhatsAppConversationService:
                 "direction": wa_log.direction.value,
                 "from_number": wa_log.from_number,
                 "to_number": wa_log.to_number,
-                "body_preview": wa_log.body[:100] if wa_log.body else ""
+                "body_preview": wa_log.body or ""
             }
         )
         wa_log.activity_logged = True

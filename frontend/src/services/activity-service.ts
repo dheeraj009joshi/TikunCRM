@@ -13,7 +13,9 @@ export type ActivityType =
     | "email_sent"
     | "email_received"
     | "sms_sent"
+    | "sms_received"
     | "whatsapp_sent"
+    | "whatsapp_received"
     | "follow_up_scheduled"
     | "follow_up_completed"
     | "follow_up_missed"
@@ -80,7 +82,9 @@ export const ACTIVITY_TYPE_INFO: Record<ActivityType, { label: string; icon: str
     email_sent: { label: "Email Sent", icon: "send", color: "blue" },
     email_received: { label: "Email Received", icon: "mail", color: "indigo" },
     sms_sent: { label: "SMS Sent", icon: "message-circle", color: "teal" },
+    sms_received: { label: "SMS Received", icon: "message-circle", color: "sky" },
     whatsapp_sent: { label: "WhatsApp Sent", icon: "message-circle", color: "green" },
+    whatsapp_received: { label: "WhatsApp Received", icon: "message-circle", color: "green" },
     follow_up_scheduled: { label: "Follow-up Scheduled", icon: "calendar", color: "amber" },
     follow_up_completed: { label: "Follow-up Completed", icon: "check-circle", color: "emerald" },
     follow_up_missed: { label: "Follow-up Missed", icon: "alert-circle", color: "rose" },

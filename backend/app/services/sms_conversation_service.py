@@ -869,7 +869,7 @@ class SMSConversationService:
                 "direction": sms_log.direction.value,
                 "from_number": sms_log.from_number,
                 "to_number": sms_log.to_number,
-                "body_preview": sms_log.body[:100] if sms_log.body else ""
+                "body_preview": sms_log.body or ""
             }
         )
         
