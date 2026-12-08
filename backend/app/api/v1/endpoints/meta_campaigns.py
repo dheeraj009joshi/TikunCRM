@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -226,9 +225,9 @@ async def get_campaigns_analysis(
     scoped_dealership_id = await resolve_report_dealership_id(db, current_user, dealership_id)
 
     # Default window: last 30 days if unspecified.
-    # Align CRM lead day boundaries to the active Meta ad account timezone (Asia/Kolkata)
+    # Align CRM lead day boundaries to the active Meta ad account timezone (Asia/Kolkata, UTC+05:30, no DST)
     # so single-day and range comparisons match Meta Insights' daily buckets 1-to-1.
-    meta_tz = ZoneInfo("Asia/Kolkata")
+    meta_tz = timezone(timedelta(hours=5, minutes=30))
     eff_to = date_to or datetime.now(meta_tz).date()
     eff_from = date_from or (eff_to - timedelta(days=29))
     eff_from_dt = datetime(eff_from.year, eff_from.month, eff_from.day, 0, 0, 0, tzinfo=meta_tz).astimezone(timezone.utc)
