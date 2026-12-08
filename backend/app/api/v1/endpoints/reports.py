@@ -3114,6 +3114,7 @@ async def get_leads_cohort_analysis(
     campaign: Optional[List[str]] = Query(None, description="Filter by campaign display name. Repeat for multiple."),
     has_stip: Optional[str] = Query(None, description="Filter by stip presence: yes | no"),
     include_returning: bool = Query(True, description="Include returning leads (last_inbound_at in period)"),
+    current_stage_only: bool = Query(False, description="Count interested from the lead's current stage instead of milestone history"),
     bdc_mode: str = Query("activity", description="BDC productivity mode: activity | cohort"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin_or_owner),
@@ -3153,6 +3154,7 @@ async def get_leads_cohort_analysis(
         campaign=campaign,
         has_stip=has_stip,
         include_returning=include_returning,
+        current_stage_only=current_stage_only,
         bdc_mode=bdc_mode,
     )
 
@@ -3171,6 +3173,7 @@ async def get_leads_cohort_drill(
     campaign: Optional[List[str]] = Query(None),
     has_stip: Optional[str] = Query(None),
     include_returning: bool = Query(True),
+    current_stage_only: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin_or_owner),
 ) -> Any:
@@ -3212,6 +3215,7 @@ async def get_leads_cohort_drill(
         campaign=campaign,
         has_stip=has_stip,
         include_returning=include_returning,
+        current_stage_only=current_stage_only,
         drill_metric=metric,
     )
 

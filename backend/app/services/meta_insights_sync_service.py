@@ -1,0 +1,801 @@
+"""
+Strictly READ-ONLY Meta (Facebook) Marketing API Sync Service.
+
+IMPORTANT SAFETY INVARIANT:
+This module ONLY executes HTTP GET requests against Meta Graph API using an
+`ads_read` / View-Performance System User token. It NEVER creates, edits,
+pauses, publishes, or deletes any object on Meta Ad Accounts.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
+
+import httpx
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.timezone import utc_now
+from app.models.campaign_extensions import (
+    CampaignChangeLog,
+    CampaignPublication,
+    CampaignSpendEntry,
+    MetaAdCreative,
+)
+from app.models.campaign_mapping import CampaignMapping
+
+logger = logging.getLogger(__name__)
+
+META_GRAPH_BASE = "https://graph.facebook.com/v21.0"
+
+# Cache live FX rates in-process for 12 hours
+_fx_cache: Dict[str, Tuple[float, float]] = {}  # currency -> (rate_to_usd, fetched_ts)
+_FX_CACHE_TTL = 12 * 3600
+
+# Meta activity event types we want to capture into Publications & Change Logs
+_TRACKED_ACTIVITY_EVENTS: Dict[str, Tuple[str, str]] = {
+    # event_type -> (category, human label)
+    "update_campaign_budget": ("budget", "Campaign budget updated in Meta"),
+    "update_ad_set_budget": ("budget", "Ad set budget updated in Meta"),
+    "update_campaign_run_status": ("status", "Campaign status updated in Meta"),
+    "update_ad_set_run_status": ("status", "Ad set status updated in Meta"),
+    "update_ad_run_status": ("status", "Ad status updated in Meta"),
+    "update_ad_set_target_spec": ("targeting", "Ad set targeting updated in Meta"),
+    "create_ad": ("creative", "New ad created in Meta"),
+    "update_ad_creative": ("creative", "Ad creative updated in Meta"),
+    "update_ad_friendly_name": ("creative", "Ad renamed in Meta"),
+    "create_ad_set": ("targeting", "New ad set created in Meta"),
+    "update_campaign_schedule": ("schedule", "Campaign schedule updated in Meta"),
+    "update_ad_set_schedule": ("schedule", "Ad set schedule updated in Meta"),
+    "update_ad_set_bidding": ("bidding", "Ad set bidding updated in Meta"),
+}
+
+
+async def get_rate_to_usd(currency: str) -> float:
+    """Return multiplier converting 1 unit of `currency` into USD."""
+    code = (currency or "USD").upper().strip()
+    if code == "USD":
+        return 1.0
+    now_ts = time.time()
+    cached = _fx_cache.get(code)
+    if cached and (now_ts - cached[1]) < _FX_CACHE_TTL:
+        return cached[0]
+
+    # Try lightweight public FX API (read-only GET), fall back to config setting
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            r = await client.get(f"https://open.er-api.com/v6/latest/{code}")
+            if r.status_code == 200:
+                usd_rate = r.json().get("rates", {}).get("USD")
+                if usd_rate and float(usd_rate) > 0:
+                    val = float(usd_rate)
+                    _fx_cache[code] = (val, now_ts)
+                    return val
+    except Exception as exc:
+        logger.debug("FX lookup fallback for %s: %s", code, exc)
+
+    if code == "INR":
+        return float(settings.meta_inr_to_usd_rate or 0.0118)
+    return 1.0
+
+
+def _parse_meta_dt(raw: Optional[str]) -> Optional[datetime]:
+    if not raw:
+        return None
+    try:
+        # Meta format: 2026-12-07T15:05:21+0000
+        cleaned = raw.replace("+0000", "+00:00")
+        if len(cleaned) >= 5 and (cleaned[-5] in ("+", "-")) and cleaned[-3] != ":":
+            cleaned = cleaned[:-2] + ":" + cleaned[-2:]
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _extract_meta_leads(actions: Optional[List[Dict[str, Any]]]) -> int:
+    """Extract lead count from Meta insights `actions` array without double counting."""
+    if not actions:
+        return 0
+    # Meta often returns both `lead` and `onsite_conversion.lead_grouped` with the same value.
+    # Prefer `lead`; fall back to `onsite_conversion.lead_grouped`.
+    lead_val = 0
+    grouped_val = 0
+    for a in actions:
+        at = a.get("action_type")
+        try:
+            v = int(float(a.get("value", 0) or 0))
+        except Exception:
+            v = 0
+        if at == "lead":
+            lead_val += v
+        elif at == "onsite_conversion.lead_grouped":
+            grouped_val += v
+    return lead_val if lead_val > 0 else grouped_val
+
+
+def _extract_video_3s_views(actions: Optional[List[Dict[str, Any]]]) -> int:
+    if not actions:
+        return 0
+    for a in actions:
+        if a.get("action_type") == "video_view":
+            try:
+                return int(float(a.get("value", 0) or 0))
+            except Exception:
+                return 0
+    return 0
+
+
+def _summarize_targeting(targeting: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not targeting or not isinstance(targeting, dict):
+        return None
+    parts: List[str] = []
+    geo = targeting.get("geo_locations") or {}
+    loc_bits: List[str] = []
+    for c in (geo.get("cities") or [])[:5]:
+        name = c.get("name")
+        rad = c.get("radius")
+        unit = c.get("distance_unit", "mi")
+        if name:
+            loc_bits.append(f"{name} (+{rad}{unit})" if rad else name)
+    for z in (geo.get("zips") or [])[:5]:
+        k = z.get("name") or z.get("key")
+        if k:
+            loc_bits.append(str(k))
+    for r in (geo.get("regions") or [])[:4]:
+        if r.get("name"):
+            loc_bits.append(r["name"])
+    if not loc_bits and geo.get("countries"):
+        loc_bits.extend(geo["countries"][:3])
+    if loc_bits:
+        parts.append("Locations: " + ", ".join(loc_bits))
+
+    age_min = targeting.get("age_min")
+    age_max = targeting.get("age_max")
+    if age_min or age_max:
+        parts.append(f"Age: {age_min or 18}–{age_max or '65+'}")
+
+    locales = targeting.get("locales")
+    if locales:
+        lang_map = {6: "English", 23: "Spanish", 24: "English (US)", 1001: "English (All)", 1002: "Spanish (All)"}
+        langs = [lang_map.get(int(l), f"Locale {l}") for l in locales[:4] if str(l).isdigit()]
+        if langs:
+            parts.append("Lang: " + ", ".join(langs))
+
+    return " · ".join(parts) if parts else None
+
+
+def _extract_creative_fields(creative: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Pull headline, primary text, CTA, thumbnail/image, and video metadata from a Meta creative."""
+    out: Dict[str, Any] = {
+        "creative_id": None,
+        "headline": None,
+        "primary_text": None,
+        "description": None,
+        "call_to_action": None,
+        "thumbnail_url": None,
+        "image_url": None,
+        "video_id": None,
+        "video_url": None,
+        "is_video": False,
+    }
+    if not creative or not isinstance(creative, dict):
+        return out
+
+    out["creative_id"] = creative.get("id")
+    out["headline"] = creative.get("title")
+    out["primary_text"] = creative.get("body")
+    out["call_to_action"] = creative.get("call_to_action_type")
+    out["thumbnail_url"] = creative.get("thumbnail_url")
+    out["image_url"] = creative.get("image_url")
+    out["video_id"] = creative.get("video_id")
+
+    oss = creative.get("object_story_spec") or {}
+    if isinstance(oss, dict):
+        vd = oss.get("video_data") or {}
+        ld = oss.get("link_data") or {}
+        if isinstance(vd, dict) and vd:
+            out["is_video"] = True
+            out["video_id"] = out["video_id"] or vd.get("video_id")
+            out["headline"] = out["headline"] or vd.get("title")
+            out["primary_text"] = out["primary_text"] or vd.get("message")
+            out["description"] = out["description"] or vd.get("link_description")
+            out["thumbnail_url"] = out["thumbnail_url"] or vd.get("image_url")
+            cta = vd.get("call_to_action") or {}
+            if isinstance(cta, dict):
+                out["call_to_action"] = out["call_to_action"] or cta.get("type")
+        if isinstance(ld, dict) and ld:
+            out["headline"] = out["headline"] or ld.get("name")
+            out["primary_text"] = out["primary_text"] or ld.get("message")
+            out["description"] = out["description"] or ld.get("description")
+            out["image_url"] = out["image_url"] or ld.get("picture")
+            cta = ld.get("call_to_action") or {}
+            if isinstance(cta, dict):
+                out["call_to_action"] = out["call_to_action"] or cta.get("type")
+
+    if out["video_id"]:
+        out["is_video"] = True
+        out["video_url"] = f"https://www.facebook.com/watch/?v={out['video_id']}"
+    return out
+
+
+async def _meta_get_paginated(
+    client: httpx.AsyncClient,
+    path: str,
+    params: Dict[str, Any],
+    max_pages: int = 10,
+) -> List[Dict[str, Any]]:
+    """Strictly READ-ONLY paginated GET helper for Meta Graph API."""
+    url = f"{META_GRAPH_BASE}/{path.lstrip('/')}"
+    items: List[Dict[str, Any]] = []
+    req_params = {**params, "access_token": settings.meta_access_token}
+    page = 0
+    while url and page < max_pages:
+        resp = await client.get(url, params=req_params if page == 0 else None)
+        if resp.status_code != 200:
+            logger.warning("Meta GET %s failed (%s): %s", path, resp.status_code, resp.text[:400])
+            break
+        payload = resp.json()
+        items.extend(payload.get("data") or [])
+        url = (payload.get("paging") or {}).get("next")
+        page += 1
+    return items
+
+
+def _match_campaign_mapping(
+    meta_cid: str,
+    meta_name: str,
+    mappings: List[CampaignMapping],
+) -> Optional[CampaignMapping]:
+    """Match a Meta campaign to an existing CRM CampaignMapping."""
+    # 1. Exact meta_campaign_id match
+    for m in mappings:
+        if m.meta_campaign_id and m.meta_campaign_id == meta_cid:
+            return m
+
+    clean_meta = (meta_name or "").strip().lower()
+    if not clean_meta:
+        return None
+
+    # 2. Exact case-insensitive match on match_pattern or display_name
+    for m in mappings:
+        if (m.match_pattern or "").strip().lower() == clean_meta:
+            return m
+    for m in mappings:
+        if (m.display_name or "").strip().lower() == clean_meta:
+            return m
+
+    # 3. Pattern match via CampaignMapping.matches()
+    for m in sorted(mappings, key=lambda x: (x.priority, not x.is_active)):
+        if m.matches(meta_name):
+            return m
+
+    return None
+
+
+async def sync_meta_ads_readonly(
+    db: AsyncSession,
+    *,
+    days_back: int = 7,
+    include_creatives: bool = True,
+    include_activities: bool = True,
+) -> Dict[str, Any]:
+    """
+    Strictly READ-ONLY sync from configured Meta Ad Accounts into TikunCRM.
+
+    - Pulls campaigns, daily insights (converted to USD), ad sets + creatives/videos,
+      and Meta account activities (auto-grouped into Publications & Change Logs).
+    - NEVER sends POST/PUT/DELETE requests to Meta.
+    """
+    token = (settings.meta_access_token or "").strip()
+    account_ids = settings.meta_ad_account_ids_list
+    if not token or not account_ids:
+        return {
+            "ok": False,
+            "configured": False,
+            "message": "META_ACCESS_TOKEN or META_AD_ACCOUNT_IDS is not configured.",
+            "accounts_synced": 0,
+        }
+
+    days_back = max(1, min(int(days_back or 7), 90))
+    now = utc_now()
+    today_d = date.today()
+    since_d = today_d - timedelta(days=days_back - 1)
+
+    # Load all existing CampaignMappings once
+    all_mappings: List[CampaignMapping] = list(
+        (await db.execute(select(CampaignMapping))).scalars().all()
+    )
+
+    summary: Dict[str, Any] = {
+        "ok": True,
+        "configured": True,
+        "synced_at": now.isoformat(),
+        "days_back": days_back,
+        "accounts": [],
+        "campaigns_matched": 0,
+        "spend_rows_upserted": 0,
+        "creatives_upserted": 0,
+        "changes_logged": 0,
+        "publications_created": 0,
+    }
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for acct_id in account_ids:
+            acct_report: Dict[str, Any] = {
+                "ad_account_id": acct_id,
+                "name": acct_id,
+                "currency": "USD",
+                "fx_rate_to_usd": 1.0,
+                "campaigns_found": 0,
+                "campaigns_matched": 0,
+                "spend_rows_upserted": 0,
+                "creatives_upserted": 0,
+                "changes_logged": 0,
+                "error": None,
+            }
+            try:
+                # 1. Account metadata (currency & friendly name)
+                info_resp = await client.get(
+                    f"{META_GRAPH_BASE}/{acct_id}",
+                    params={
+                        "fields": "name,currency,timezone_name,account_status",
+                        "access_token": token,
+                    },
+                )
+                if info_resp.status_code != 200:
+                    acct_report["error"] = f"Account fetch HTTP {info_resp.status_code}: {info_resp.text[:200]}"
+                    summary["accounts"].append(acct_report)
+                    continue
+                acct_info = info_resp.json()
+                acct_name = (acct_info.get("name") or acct_id).strip()
+                acct_currency = (acct_info.get("currency") or "USD").upper().strip()
+                fx_rate = await get_rate_to_usd(acct_currency)
+                acct_report["name"] = acct_name
+                acct_report["currency"] = acct_currency
+                acct_report["fx_rate_to_usd"] = round(fx_rate, 6)
+
+                # 2. Campaigns list
+                campaigns_raw = await _meta_get_paginated(
+                    client,
+                    f"{acct_id}/campaigns",
+                    {
+                        "fields": "id,name,status,effective_status,objective,daily_budget,lifetime_budget,start_time,stop_time,updated_time",
+                        "limit": 200,
+                    },
+                )
+                acct_report["campaigns_found"] = len(campaigns_raw)
+
+                mapping_by_meta_cid: Dict[str, CampaignMapping] = {}
+                meta_camp_name_by_id: Dict[str, str] = {}
+                for c in campaigns_raw:
+                    mcid = str(c.get("id") or "")
+                    mname = (c.get("name") or "").strip()
+                    if not mcid:
+                        continue
+                    meta_camp_name_by_id[mcid] = mname
+                    matched = _match_campaign_mapping(mcid, mname, all_mappings)
+                    if not matched:
+                        continue
+                    mapping_by_meta_cid[mcid] = matched
+                    acct_report["campaigns_matched"] += 1
+                    summary["campaigns_matched"] += 1
+
+                    # Update Meta metadata on CampaignMapping (strictly non-destructive to CRM display_name)
+                    matched.meta_campaign_id = mcid
+                    matched.meta_ad_account_id = acct_id
+                    matched.meta_ad_account_name = acct_name
+                    matched.meta_status = c.get("effective_status") or c.get("status")
+                    matched.meta_last_synced_at = now
+
+                    # Update daily/lifetime budget in USD if Meta reports it
+                    if c.get("daily_budget"):
+                        raw_minor = float(c["daily_budget"]) / 100.0
+                        matched.budget_type = "daily"
+                        matched.budget_amount = Decimal(str(round(raw_minor * fx_rate, 2)))
+                        matched.currency = "USD"
+                    elif c.get("lifetime_budget"):
+                        raw_minor = float(c["lifetime_budget"]) / 100.0
+                        matched.budget_type = "lifetime"
+                        matched.budget_amount = Decimal(str(round(raw_minor * fx_rate, 2)))
+                        matched.currency = "USD"
+
+                    if not matched.started_at and c.get("start_time"):
+                        matched.started_at = _parse_meta_dt(c.get("start_time"))
+
+                # 3. Daily Campaign Insights (spend, impressions, reach, clicks, ctr, cpc, cpm, meta_leads)
+                insights_raw = await _meta_get_paginated(
+                    client,
+                    f"{acct_id}/insights",
+                    {
+                        "level": "campaign",
+                        "time_increment": 1,
+                        "time_range": json.dumps({"since": since_d.isoformat(), "until": today_d.isoformat()}),
+                        "fields": "campaign_id,campaign_name,date_start,spend,impressions,reach,frequency,clicks,ctr,cpc,cpm,actions",
+                        "limit": 500,
+                    },
+                )
+
+                # Preload existing meta_api spend entries in this window for fast upsert
+                matched_mapping_ids = {m.id for m in mapping_by_meta_cid.values()}
+                existing_spend_map: Dict[Tuple[UUID, date], CampaignSpendEntry] = {}
+                if matched_mapping_ids:
+                    ex_rows = (
+                        await db.execute(
+                            select(CampaignSpendEntry).where(
+                                and_(
+                                    CampaignSpendEntry.campaign_mapping_id.in_(matched_mapping_ids),
+                                    CampaignSpendEntry.spend_date >= since_d,
+                                    CampaignSpendEntry.spend_date <= today_d,
+                                    CampaignSpendEntry.source == "meta_api",
+                                )
+                            )
+                        )
+                    ).scalars().all()
+                    for row in ex_rows:
+                        existing_spend_map[(row.campaign_mapping_id, row.spend_date)] = row
+
+                for ins in insights_raw:
+                    mcid = str(ins.get("campaign_id") or "")
+                    matched = mapping_by_meta_cid.get(mcid)
+                    if not matched:
+                        continue
+                    try:
+                        sp_date = date.fromisoformat(ins["date_start"])
+                    except Exception:
+                        continue
+
+                    orig_spend = float(ins.get("spend") or 0)
+                    usd_spend = round(orig_spend * fx_rate, 2)
+                    impr = int(float(ins.get("impressions") or 0))
+                    reach = int(float(ins.get("reach") or 0))
+                    clicks = int(float(ins.get("clicks") or 0))
+                    freq = round(float(ins.get("frequency") or 0), 3) if ins.get("frequency") else None
+                    ctr_val = round(float(ins.get("ctr") or 0), 4) if ins.get("ctr") else None
+                    cpc_val = round(float(ins.get("cpc") or 0) * fx_rate, 4) if ins.get("cpc") else None
+                    cpm_val = round(float(ins.get("cpm") or 0) * fx_rate, 4) if ins.get("cpm") else None
+                    m_leads = _extract_meta_leads(ins.get("actions"))
+
+                    key = (matched.id, sp_date)
+                    entry = existing_spend_map.get(key)
+                    if entry is None:
+                        entry = CampaignSpendEntry(
+                            campaign_mapping_id=matched.id,
+                            spend_date=sp_date,
+                            amount=Decimal(str(usd_spend)),
+                            currency="USD",
+                            impressions=impr,
+                            clicks=clicks,
+                            reach=reach,
+                            frequency=Decimal(str(freq)) if freq is not None else None,
+                            ctr=Decimal(str(ctr_val)) if ctr_val is not None else None,
+                            cpc=Decimal(str(cpc_val)) if cpc_val is not None else None,
+                            cpm=Decimal(str(cpm_val)) if cpm_val is not None else None,
+                            meta_leads=m_leads,
+                            original_amount=Decimal(str(round(orig_spend, 2))),
+                            original_currency=acct_currency,
+                            source="meta_api",
+                            notes=f"Synced from Meta ({acct_name})",
+                        )
+                        db.add(entry)
+                        existing_spend_map[key] = entry
+                    else:
+                        entry.amount = Decimal(str(usd_spend))
+                        entry.currency = "USD"
+                        entry.impressions = impr
+                        entry.clicks = clicks
+                        entry.reach = reach
+                        entry.frequency = Decimal(str(freq)) if freq is not None else None
+                        entry.ctr = Decimal(str(ctr_val)) if ctr_val is not None else None
+                        entry.cpc = Decimal(str(cpc_val)) if cpc_val is not None else None
+                        entry.cpm = Decimal(str(cpm_val)) if cpm_val is not None else None
+                        entry.meta_leads = m_leads
+                        entry.original_amount = Decimal(str(round(orig_spend, 2)))
+                        entry.original_currency = acct_currency
+
+                    acct_report["spend_rows_upserted"] += 1
+                    summary["spend_rows_upserted"] += 1
+
+                # 4. Ad Sets + Ads & Video/Image Creatives
+                if include_creatives:
+                    adsets_raw = await _meta_get_paginated(
+                        client,
+                        f"{acct_id}/adsets",
+                        {
+                            "fields": "id,name,campaign_id,daily_budget,lifetime_budget,targeting,effective_status",
+                            "limit": 200,
+                        },
+                    )
+                    adset_meta: Dict[str, Dict[str, Any]] = {}
+                    for aset in adsets_raw:
+                        asid = str(aset.get("id") or "")
+                        if not asid:
+                            continue
+                        t_sum = _summarize_targeting(aset.get("targeting"))
+                        as_budget = None
+                        if aset.get("daily_budget"):
+                            as_budget = round((float(aset["daily_budget"]) / 100.0) * fx_rate, 2)
+                        adset_meta[asid] = {
+                            "name": aset.get("name"),
+                            "targeting_summary": t_sum,
+                            "daily_budget_usd": as_budget,
+                        }
+                        # Backfill empty target_locations on CampaignMapping
+                        cm = mapping_by_meta_cid.get(str(aset.get("campaign_id") or ""))
+                        if cm and t_sum and not cm.target_locations:
+                            cm.target_locations = t_sum
+
+                    ads_raw = await _meta_get_paginated(
+                        client,
+                        f"{acct_id}/ads",
+                        {
+                            "fields": "id,name,campaign_id,adset_id,status,effective_status,updated_time,creative{id,title,body,thumbnail_url,image_url,video_id,call_to_action_type,object_story_spec}",
+                            "limit": 200,
+                        },
+                    )
+                    ad_insights_raw = await _meta_get_paginated(
+                        client,
+                        f"{acct_id}/insights",
+                        {
+                            "level": "ad",
+                            "date_preset": "last_30d",
+                            "fields": "ad_id,spend,impressions,reach,clicks,ctr,cpc,cpm,actions",
+                            "limit": 500,
+                        },
+                    )
+                    ad_ins_by_id: Dict[str, Dict[str, Any]] = {
+                        str(r.get("ad_id")): r for r in ad_insights_raw if r.get("ad_id")
+                    }
+
+                    ad_ids = [str(a.get("id")) for a in ads_raw if a.get("id")]
+                    existing_creatives: Dict[str, MetaAdCreative] = {}
+                    if ad_ids:
+                        ex_c = (
+                            await db.execute(
+                                select(MetaAdCreative).where(MetaAdCreative.meta_ad_id.in_(ad_ids))
+                            )
+                        ).scalars().all()
+                        existing_creatives = {c.meta_ad_id: c for c in ex_c}
+
+                    for ad in ads_raw:
+                        ad_id = str(ad.get("id") or "")
+                        if not ad_id:
+                            continue
+                        mcid = str(ad.get("campaign_id") or "")
+                        asid = str(ad.get("adset_id") or "")
+                        cm = mapping_by_meta_cid.get(mcid)
+                        as_info = adset_meta.get(asid, {})
+                        cfields = _extract_creative_fields(ad.get("creative"))
+                        ains = ad_ins_by_id.get(ad_id, {})
+
+                        a_spend_usd = round(float(ains.get("spend") or 0) * fx_rate, 2)
+                        a_impr = int(float(ains.get("impressions") or 0))
+                        a_reach = int(float(ains.get("reach") or 0))
+                        a_clicks = int(float(ains.get("clicks") or 0))
+                        a_ctr = round(float(ains.get("ctr") or 0), 4) if ains.get("ctr") else None
+                        a_cpc = round(float(ains.get("cpc") or 0) * fx_rate, 4) if ains.get("cpc") else None
+                        a_cpm = round(float(ains.get("cpm") or 0) * fx_rate, 4) if ains.get("cpm") else None
+                        a_leads = _extract_meta_leads(ains.get("actions"))
+                        a_v3s = _extract_video_3s_views(ains.get("actions"))
+
+                        # Backfill ad copy on CampaignMapping if empty
+                        if cm:
+                            if not cm.ad_headline and cfields["headline"]:
+                                cm.ad_headline = cfields["headline"][:255]
+                            if not cm.ad_primary_text and cfields["primary_text"]:
+                                cm.ad_primary_text = cfields["primary_text"]
+
+                        rec = existing_creatives.get(ad_id)
+                        if rec is None:
+                            rec = MetaAdCreative(
+                                meta_ad_id=ad_id,
+                                meta_ad_account_id=acct_id,
+                                meta_campaign_id=mcid,
+                                ad_name=(ad.get("name") or ad_id)[:255],
+                            )
+                            db.add(rec)
+                            existing_creatives[ad_id] = rec
+
+                        rec.campaign_mapping_id = cm.id if cm else rec.campaign_mapping_id
+                        rec.meta_ad_account_name = acct_name
+                        rec.meta_campaign_name = meta_camp_name_by_id.get(mcid) or rec.meta_campaign_name
+                        rec.meta_adset_id = asid or None
+                        rec.meta_adset_name = as_info.get("name")
+                        rec.ad_name = (ad.get("name") or ad_id)[:255]
+                        rec.status = ad.get("status")
+                        rec.effective_status = ad.get("effective_status")
+                        rec.creative_id = cfields["creative_id"]
+                        rec.headline = cfields["headline"][:500] if cfields["headline"] else None
+                        rec.primary_text = cfields["primary_text"]
+                        rec.description = cfields["description"]
+                        rec.call_to_action = cfields["call_to_action"]
+                        rec.thumbnail_url = cfields["thumbnail_url"]
+                        rec.image_url = cfields["image_url"]
+                        rec.video_id = cfields["video_id"]
+                        rec.video_url = cfields["video_url"]
+                        rec.is_video = bool(cfields["is_video"])
+                        rec.targeting_summary = as_info.get("targeting_summary")
+                        rec.adset_daily_budget_usd = (
+                            Decimal(str(as_info["daily_budget_usd"]))
+                            if as_info.get("daily_budget_usd") is not None
+                            else None
+                        )
+                        rec.spend_usd = Decimal(str(a_spend_usd))
+                        rec.impressions = a_impr
+                        rec.reach = a_reach
+                        rec.clicks = a_clicks
+                        rec.ctr = Decimal(str(a_ctr)) if a_ctr is not None else None
+                        rec.cpc = Decimal(str(a_cpc)) if a_cpc is not None else None
+                        rec.cpm = Decimal(str(a_cpm)) if a_cpm is not None else None
+                        rec.meta_leads = a_leads
+                        rec.video_plays_3s = a_v3s
+                        rec.meta_updated_time = _parse_meta_dt(ad.get("updated_time"))
+                        rec.last_synced_at = now
+
+                        acct_report["creatives_upserted"] += 1
+                        summary["creatives_upserted"] += 1
+
+                # 5. Account Activities -> Auto-grouped Publications & Change Logs
+                if include_activities and mapping_by_meta_cid:
+                    # Build object_id -> CampaignMapping lookup (campaign IDs, adset IDs, ad IDs)
+                    obj_to_mapping: Dict[str, CampaignMapping] = dict(mapping_by_meta_cid)
+                    for cr in existing_creatives.values() if include_creatives else []:
+                        cm = mapping_by_meta_cid.get(cr.meta_campaign_id)
+                        if cm:
+                            obj_to_mapping[cr.meta_ad_id] = cm
+                            if cr.meta_adset_id:
+                                obj_to_mapping[cr.meta_adset_id] = cm
+
+                    acts_raw = await _meta_get_paginated(
+                        client,
+                        f"{acct_id}/activities",
+                        {
+                            "fields": "event_type,event_time,object_id,object_name,actor_name,extra_data,translated_event_type",
+                            "limit": 100,
+                        },
+                        max_pages=2,
+                    )
+
+                    # Preload existing meta_event_keys
+                    existing_keys = set(
+                        (
+                            await db.execute(
+                                select(CampaignChangeLog.meta_event_key).where(
+                                    CampaignChangeLog.meta_event_key.is_not(None)
+                                )
+                            )
+                        ).scalars().all()
+                    )
+
+                    # Sort oldest-first so publications number chronologically
+                    acts_sorted = sorted(
+                        acts_raw,
+                        key=lambda a: a.get("event_time") or "",
+                    )
+
+                    # Cache publications per campaign_mapping_id
+                    pubs_by_cm: Dict[UUID, List[CampaignPublication]] = defaultdict(list)
+                    ex_pubs = (
+                        await db.execute(
+                            select(CampaignPublication)
+                            .where(CampaignPublication.campaign_mapping_id.in_(matched_mapping_ids))
+                            .order_by(CampaignPublication.published_at.asc())
+                        )
+                    ).scalars().all()
+                    for p in ex_pubs:
+                        pubs_by_cm[p.campaign_mapping_id].append(p)
+
+                    for act in acts_sorted:
+                        etype = act.get("event_type") or ""
+                        if etype not in _TRACKED_ACTIVITY_EVENTS:
+                            continue
+                        obj_id = str(act.get("object_id") or "")
+                        obj_name = (act.get("object_name") or "").strip()
+                        cm = obj_to_mapping.get(obj_id)
+                        if not cm and obj_name:
+                            cm = _match_campaign_mapping(obj_id, obj_name, all_mappings)
+                        if not cm:
+                            continue
+
+                        ev_dt = _parse_meta_dt(act.get("event_time")) or now
+                        raw_key = f"meta:{acct_id}:{etype}:{obj_id}:{act.get('event_time')}"
+                        ev_key = hashlib.sha256(raw_key.encode()).hexdigest()[:48]
+                        if ev_key in existing_keys:
+                            continue
+
+                        category, default_label = _TRACKED_ACTIVITY_EVENTS[etype]
+                        translated = (act.get("translated_event_type") or default_label).strip()
+                        actor = (act.get("actor_name") or "Meta").strip()
+
+                        prev_val = None
+                        new_val = None
+                        extra_raw = act.get("extra_data")
+                        if extra_raw:
+                            try:
+                                extra_obj = json.loads(extra_raw) if isinstance(extra_raw, str) else extra_raw
+                                if isinstance(extra_obj, dict):
+                                    old_v = extra_obj.get("old_value")
+                                    new_v = extra_obj.get("new_value")
+                                    if category == "budget":
+                                        if isinstance(old_v, (int, float)):
+                                            prev_val = f"${round((old_v / 100.0) * fx_rate, 2)}/day"
+                                        elif old_v is not None:
+                                            prev_val = str(old_v)
+                                        if isinstance(new_v, (int, float)):
+                                            new_val = f"${round((new_v / 100.0) * fx_rate, 2)}/day"
+                                        elif new_v is not None:
+                                            new_val = str(new_v)
+                                    else:
+                                        if old_v is not None:
+                                            prev_val = str(old_v)[:500]
+                                        if new_v is not None:
+                                            new_val = str(new_v)[:500]
+                            except Exception:
+                                pass
+
+                        # Find or create a Publication within ±30 minutes on this campaign
+                        target_pub: Optional[CampaignPublication] = None
+                        for p in pubs_by_cm[cm.id]:
+                            if abs((ev_dt - p.published_at).total_seconds()) <= 1800:
+                                target_pub = p
+                                break
+                        if target_pub is None:
+                            next_num = max((p.publication_number for p in pubs_by_cm[cm.id]), default=0) + 1
+                            target_pub = CampaignPublication(
+                                campaign_mapping_id=cm.id,
+                                publication_number=next_num,
+                                title=f"Meta Update #{next_num} ({actor})",
+                                notes=f"Auto-synced from Meta Ads Manager ({acct_name})",
+                                published_at=ev_dt,
+                            )
+                            db.add(target_pub)
+                            await db.flush()
+                            pubs_by_cm[cm.id].append(target_pub)
+                            summary["publications_created"] += 1
+
+                        cl = CampaignChangeLog(
+                            campaign_mapping_id=cm.id,
+                            publication_id=target_pub.id,
+                            category=category,
+                            scope="external",
+                            summary=f"{translated}: {obj_name or cm.display_name}"[:255],
+                            previous_value=prev_val,
+                            new_value=new_val,
+                            reason=f"Synced from Meta Ads Manager (by {actor})",
+                            effective_at=ev_dt,
+                            is_manual=False,
+                            meta_event_key=ev_key,
+                        )
+                        db.add(cl)
+                        existing_keys.add(ev_key)
+                        acct_report["changes_logged"] += 1
+                        summary["changes_logged"] += 1
+
+            except Exception as exc:
+                logger.exception("Meta read-only sync error for %s", acct_id)
+                acct_report["error"] = str(exc)
+
+            summary["accounts"].append(acct_report)
+
+    await db.commit()
+    summary["accounts_synced"] = len([a for a in summary["accounts"] if not a.get("error")])
+    try:
+        from app.services.campaign_settings_service import record_meta_metrics_sync_status
+        status_msg = (
+            f"OK: {summary['accounts_synced']} accounts, {summary['campaigns_matched']} campaigns, "
+            f"{summary['spend_rows_upserted']} daily rows, {summary['creatives_upserted']} ads/videos"
+        )
+        await record_meta_metrics_sync_status(db, status_msg, synced_at=now)
+    except Exception:
+        logger.debug("Could not persist meta metrics sync status", exc_info=True)
+    return summary

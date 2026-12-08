@@ -17,6 +17,7 @@ import {
     GitBranch,
     MessageSquare,
     Gauge,
+    Megaphone,
 } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -87,6 +88,14 @@ const settingsSections: SettingSection[] = [
         icon: Tag,
         adminOnly: true,
         allowBdc: true,
+    },
+    {
+        title: "Campaign Settings",
+        description: "Reporting currency, Meta leads receiving status, and ad metrics sync controls",
+        href: "/settings/campaign-settings",
+        icon: Megaphone,
+        superAdminOnly: true,
+        highlight: true,
     },
     {
         title: "Lead Sync Sources",

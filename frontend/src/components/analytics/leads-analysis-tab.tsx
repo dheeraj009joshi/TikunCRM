@@ -239,6 +239,13 @@ function metricTone(
     }
 }
 
+function toneTextClass(tone?: MetricTone) {
+    if (tone === "good") return "text-emerald-600 dark:text-emerald-400"
+    if (tone === "warn") return "text-amber-600 dark:text-amber-400"
+    if (tone === "bad") return "text-rose-600 dark:text-rose-400"
+    return "text-muted-foreground"
+}
+
 function toggleValue(list: string[], value: string): string[] {
     return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
@@ -564,18 +571,24 @@ function CohortLeadCards({
     if (customers.length === 0) return null
     return (
         <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                {title} ({customers.length})
-            </div>
-            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-56 overflow-y-auto pr-1">
+            {title ? (
+                <div className="text-sm font-medium text-foreground">
+                    {title}
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">{customers.length}</span>
+                </div>
+            ) : null}
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 max-h-64 overflow-y-auto pr-1">
                 {customers.map((c) => (
                     <button
                         key={c.lead_id}
                         type="button"
                         onClick={() => onOpenLead(c.lead_id)}
-                        className="flex items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-left text-xs hover:border-primary/50 transition-colors"
+                        className="flex items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-left text-xs hover:border-primary/40 hover:bg-muted/30 transition-colors"
                     >
-                        <div className="min-w-0">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-foreground">
+                            {(c.customer_name || "?").trim().charAt(0).toUpperCase()}
+                        </span>
+                        <div className="min-w-0 flex-1">
                             <div className="font-medium truncate">{c.customer_name}</div>
                             <div className="text-[11px] text-muted-foreground truncate">
                                 {c.stage_name}{c.partner_store_name ? ` · ${c.partner_store_name}` : ""}
@@ -952,6 +965,7 @@ export function LeadsAnalysisTab({
     const [stageIds, setStageIds] = React.useState<string[]>([])
     const [hasStip, setHasStip] = React.useState<"yes" | "no" | null>(null)
     const [includeReturning, setIncludeReturning] = React.useState<boolean>(true)
+    const [currentStageOnly, setCurrentStageOnly] = React.useState<boolean>(false)
     const [drill, setDrill] = React.useState<{ metric: string; label: string; filters: LeadsCohortFilters } | null>(null)
     const [bdcMode, setBdcMode] = React.useState<"activity" | "cohort">("activity")
     const [showInactiveBdc, setShowInactiveBdc] = React.useState<boolean>(false)
@@ -983,6 +997,7 @@ export function LeadsAnalysisTab({
         const filters: LeadsCohortFilters = {
             bdc_mode: bdcMode,
             include_returning: includeReturning,
+            current_stage_only: currentStageOnly,
         }
         if (dateMode === "single" && singleDate) {
             filters.date_from = getDayStartIsoInTimezone(singleDate, DEFAULT_TIMEZONE)
@@ -1014,6 +1029,7 @@ export function LeadsAnalysisTab({
         stageIds,
         hasStip,
         includeReturning,
+        currentStageOnly,
         bdcMode,
     ])
 
@@ -1341,7 +1357,8 @@ export function LeadsAnalysisTab({
                                 (sources.length > 0 ? 1 : 0) +
                                 (stageIds.length > 0 ? 1 : 0) +
                                 (hasStip ? 1 : 0) +
-                                (!includeReturning ? 1 : 0)
+                                (!includeReturning ? 1 : 0) +
+                                (currentStageOnly ? 1 : 0)
                             }
                             onReset={() => {
                                 setCampaigns([])
@@ -1352,6 +1369,7 @@ export function LeadsAnalysisTab({
                                 setStageIds([])
                                 setHasStip(null)
                                 setIncludeReturning(true)
+                                setCurrentStageOnly(false)
                             }}
                         >
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1453,6 +1471,20 @@ export function LeadsAnalysisTab({
                                 />
                                 Count repeat submissions
                             </label>
+                            <label className="flex items-start gap-2 pt-1 text-xs text-muted-foreground cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={currentStageOnly}
+                                    onChange={(e) => setCurrentStageOnly(e.target.checked)}
+                                    className="mt-0.5 rounded border-input"
+                                />
+                                <span>
+                                    <span className="text-foreground">Count current stage only</span>
+                                    <span className="mt-0.5 block">
+                                        Off: Interested includes anyone who was ever marked interested, even if their stage changed later. On: only leads in that stage right now. Lost, sold, appointments, and stips stay as they are.
+                                    </span>
+                                </span>
+                            </label>
                         </AdvancedFiltersMenu>
                     </div>
                 </CardContent>
@@ -1482,6 +1514,9 @@ export function LeadsAnalysisTab({
                                     {includeReturning
                                         ? " Includes people who already existed and submitted again."
                                         : " Repeat submissions are not included."}
+                                    {currentStageOnly
+                                        ? " Interested counts the current stage only."
+                                        : " Interested counts anyone who was ever marked interested."}
                                     {" "}Dealership clock is {dealershipTimezone}.
                                 </p>
                             </div>
@@ -2019,7 +2054,7 @@ export function LeadsAnalysisTab({
                                         Campaign performance by publication
                                     </CardTitle>
                                     <CardDescription className="mt-0.5">
-                                        Every push to Meta is a publication with its own metrics. Expand one to see each change that went out in it.
+                                        Expand a campaign to see each publication, its results, the changes in that push, and the leads.
                                     </CardDescription>
                                 </div>
                                 {campaigns.length > 0 && (
@@ -2099,39 +2134,25 @@ export function LeadsAnalysisTab({
                                     </div>
                                 )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 pt-2.5">
-                                <span className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                                    <span className="h-2.5 w-2.5 rounded-[2px] bg-foreground" />
-                                    Campaign (core, untouched)
-                                </span>
-                                <span className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                                    <span className="h-2.5 w-2.5 rounded-[2px] bg-blue-600" />
-                                    Publication (one push, own metrics)
-                                </span>
-                                <span className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                                    <span className="h-2.5 w-2.5 rounded-[2px] bg-indigo-300 dark:bg-indigo-500" />
-                                    Change (each edit in that push)
-                                </span>
-                            </div>
                         </CardHeader>
                         <CardContent>
-                            <div className="rounded-lg border overflow-x-auto bg-background">
-                                <Table>
+                            <div className="overflow-hidden rounded-lg border bg-background">
+                                <Table className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:h-10 [&_th]:px-3 [&_th]:text-xs">
                                     <TableHeader>
-                                        <TableRow className="bg-muted/35 hover:bg-muted/35 border-b">
+                                        <TableRow className="border-b bg-muted/40 hover:bg-muted/40">
                                             <TableHead className="sticky left-0 z-20 bg-muted/95 backdrop-blur-xs border-r min-w-[280px] max-w-[320px] text-xs font-medium text-muted-foreground py-3">
                                                 <button type="button" className="inline-flex items-center gap-1 hover:text-foreground transition-colors" onClick={() => toggleCampaignSort("campaign_name")}>
-                                                    Campaign / Publication / Change <ArrowUpDown className="h-3 w-3" />
+                                                    Campaign <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("leads")}>
-                                                    Leads (% share) <ArrowUpDown className="h-3 w-3" />
+                                                    Leads <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("daily_budget")}>
-                                                    Daily Budget <ArrowUpDown className="h-3 w-3" />
+                                                    Budget <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
@@ -2155,7 +2176,7 @@ export function LeadsAnalysisTab({
                                                     Stips <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">Sent to Store</TableHead>
+                                            <TableHead className="text-right whitespace-nowrap">Sent</TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("appt_set")}>
                                                     Appt Set <ArrowUpDown className="h-3 w-3" />
@@ -2163,13 +2184,13 @@ export function LeadsAnalysisTab({
                                             </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("show_rate_pct")}>
-                                                    Showed (Show %) <ArrowUpDown className="h-3 w-3" />
+                                                    Showed <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">No Show</TableHead>
                                             <TableHead className="text-right whitespace-nowrap">
                                                 <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("converted")}>
-                                                    Sold (Conv %) <ArrowUpDown className="h-3 w-3" />
+                                                    Sold <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
                                             <TableHead className="text-right whitespace-nowrap">Lost</TableHead>
@@ -2195,14 +2216,15 @@ export function LeadsAnalysisTab({
                                                 <TableRow
                                                     className={cn(
                                                         "cursor-pointer hover:bg-muted/40",
-                                                        campaigns.includes(row.campaign_name) && "bg-primary/5"
+                                                        isExpanded && "bg-muted/50",
+                                                        !isExpanded && campaigns.includes(row.campaign_name) && "bg-primary/5"
                                                     )}
                                                     onClick={() => setCampaigns((prev) => toggleValue(prev, row.campaign_name))}
                                                 >
                                                     <TableCell
                                                         className={cn(
                                                             "sticky left-0 z-10 border-r font-medium min-w-[280px] max-w-[320px] py-3.5",
-                                                            campaigns.includes(row.campaign_name) ? "bg-muted" : "bg-background"
+                                                            isExpanded || campaigns.includes(row.campaign_name) ? "bg-muted" : "bg-background"
                                                         )}
                                                         title={row.campaign_name}
                                                     >
@@ -2356,31 +2378,18 @@ export function LeadsAnalysisTab({
                                                     </TableCell>
                                                 </TableRow>
                                                 {isExpanded && (
-                                                    <TableRow className="bg-slate-100/80 dark:bg-slate-900/70 hover:bg-slate-100/80 dark:hover:bg-slate-900/70 border-b-2 border-b-slate-300/80 dark:border-b-slate-700">
+                                                    <TableRow className="hover:bg-transparent border-b bg-muted/30">
                                                         <TableCell colSpan={14} className="p-0">
                                                             <div
-                                                                className="sticky left-0 w-[min(100%,calc(100vw-3rem))] lg:w-[min(100%,calc(100vw-20rem))] px-4 py-4 sm:px-6"
+                                                                className="sticky left-0 w-[min(100%,calc(100vw-3rem))] lg:w-[min(100%,calc(100vw-20rem))] px-3 py-3 sm:px-4"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             >
-                                                                {/* Inset nested Campaign panel — unmistakably nested inside Campaign, zero scroll overlap */}
-                                                                <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-background shadow-sm overflow-hidden">
-                                                                    {/* Campaign Message + Actions header */}
-                                                                    <div className="px-4 py-3 bg-slate-50/80 dark:bg-slate-900/50 border-b flex flex-wrap items-start justify-between gap-3 text-xs">
-                                                                        <div className="min-w-0 flex-1">
-                                                                            {row.targeting_message ? (
-                                                                                <div className="leading-relaxed">
-                                                                                    <span className="inline-block font-semibold uppercase tracking-wider text-[10px] mr-2 px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-muted-foreground">
-                                                                                        Message
-                                                                                    </span>
-                                                                                    <span className="text-foreground">{row.targeting_message}</span>
-                                                                                </div>
-                                                                            ) : (
-                                                                                <span className="text-[11px] text-muted-foreground">
-                                                                                    Publications sit inside this campaign with their own dates, metrics, changes, and leads.
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                        <div className="flex items-center gap-3 shrink-0">
+                                                                <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+                                                                    <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3">
+                                                                        <p className="min-w-0 flex-1 text-sm leading-relaxed text-foreground">
+                                                                            {row.targeting_message || "Each publication is one push, with its own dates, results, changes, and leads."}
+                                                                        </p>
+                                                                        <div className="flex shrink-0 items-center gap-3">
                                                                             {(() => {
                                                                                 const internalCount = (row.change_history ?? []).filter(
                                                                                     (ch) => ch.scope === "internal"
@@ -2396,9 +2405,9 @@ export function LeadsAnalysisTab({
                                                                                                 [row.campaign_name]: !isShowingInternal,
                                                                                             }))
                                                                                         }
-                                                                                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                                                                                        className="text-xs font-medium text-muted-foreground hover:text-foreground"
                                                                                     >
-                                                                                        {isShowingInternal ? "Hide" : "Show"} CRM Logs ({internalCount})
+                                                                                        {isShowingInternal ? "Hide" : "Show"} CRM logs ({internalCount})
                                                                                     </button>
                                                                                 )
                                                                             })()}
@@ -2407,30 +2416,27 @@ export function LeadsAnalysisTab({
                                                                                     href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}
                                                                                     className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                                                                                 >
-                                                                                    Manage campaign
+                                                                                    Manage
                                                                                     <ExternalLink className="h-3 w-3" />
                                                                                 </Link>
                                                                             )}
                                                                         </div>
                                                                     </div>
 
-                                                                    {/* Level 2: Publications stack */}
-                                                                    <div className="p-4 space-y-3">
-                                                                        <div className="flex items-center justify-between">
-                                                                            <div className="flex items-center gap-2">
-                                                                                <span className="inline-block h-2 w-2 rounded-full bg-blue-600" />
-                                                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                                                                    Publications ({pubs.length})
-                                                                                </span>
-                                                                            </div>
+                                                                    <div className="space-y-3 p-3">
+                                                                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                                                            <span className="text-sm font-medium">
+                                                                                Publications
+                                                                                <span className="ml-1.5 text-xs font-normal text-muted-foreground">{pubs.length}</span>
+                                                                            </span>
                                                                             {row.stores_sold && row.stores_sold.length > 0 && (
                                                                                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                                                                    <span className="text-[11px] font-medium text-muted-foreground">Stores Sold:</span>
+                                                                                    <span className="text-muted-foreground">Sold at</span>
                                                                                     {row.stores_sold.map((st) => (
                                                                                         <Badge
                                                                                             key={st.partner_store_name}
                                                                                             variant="secondary"
-                                                                                            className="text-[11px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-0"
+                                                                                            className="border-0 bg-emerald-500/15 text-[11px] text-emerald-700 dark:text-emerald-300"
                                                                                         >
                                                                                             {st.partner_store_name}: {st.count}
                                                                                         </Badge>
@@ -2474,7 +2480,7 @@ export function LeadsAnalysisTab({
                                                                                         { label: "Worked", count: pub.worked, pct: pub.worked_pct, tone: metricTone("worked", pub.worked_pct, pub.leads) },
                                                                                         { label: "Interested", count: pub.interested, pct: pub.interested_pct, tone: metricTone("interested", pub.interested_pct, pub.leads) },
                                                                                         { label: "Stips", count: pub.stips, pct: pub.stips_pct },
-                                                                                        { label: "Sent to Store", count: pub.partner_sent, pct: pub.partner_sent_pct, tone: metricTone("partner_sent", pub.partner_sent_pct, pub.leads) },
+                                                                                        { label: "Sent", count: pub.partner_sent, pct: pub.partner_sent_pct, tone: metricTone("partner_sent", pub.partner_sent_pct, pub.leads) },
                                                                                         { label: "Appt Set", count: pub.appt_set, pct: pub.appt_set_pct, tone: metricTone("appt_set", pub.appt_set_pct, pub.leads) },
                                                                                         { label: "Showed", count: pub.showed_up, pct: pub.show_rate_pct, tone: metricTone("showed", pub.show_rate_pct, pub.appt_set) },
                                                                                         { label: "No Show", count: pub.no_show, pct: pub.no_show_pct, tone: pub.no_show_pct >= 40 ? "bad" : "neutral" },
@@ -2485,145 +2491,90 @@ export function LeadsAnalysisTab({
                                                                                     return (
                                                                                         <div
                                                                                             key={pub.publication_id}
-                                                                                            className="rounded-lg border border-slate-200 dark:border-slate-800 border-l-4 border-l-blue-600 bg-slate-50/50 dark:bg-slate-900/40 overflow-hidden"
+                                                                                            className="overflow-hidden rounded-lg border bg-background"
                                                                                         >
-                                                                                            {/* Publication Header Row */}
-                                                                                            <div
-                                                                                                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-blue-50/40 dark:hover:bg-blue-950/25 transition-colors"
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                className="flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/40"
                                                                                                 onClick={() => toggleExpandPublication(pub.publication_id)}
+                                                                                                aria-expanded={isPubExpanded}
                                                                                             >
-                                                                                                <div className="flex items-start gap-2.5 min-w-0">
-                                                                                                    <button
-                                                                                                        type="button"
-                                                                                                        className="p-0.5 mt-0.5 rounded hover:bg-blue-100/70 dark:hover:bg-blue-900/40 shrink-0"
-                                                                                                        aria-label={isPubExpanded ? "Collapse publication" : "Expand publication"}
-                                                                                                    >
-                                                                                                        {isPubExpanded ? (
-                                                                                                            <ChevronDown className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                                                                                                        ) : (
-                                                                                                            <ChevronRight className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                                                                                                        )}
-                                                                                                    </button>
-                                                                                                    <div className="min-w-0">
-                                                                                                        <div className="flex flex-wrap items-center gap-2">
-                                                                                                            <span className="font-semibold text-sm text-foreground">
-                                                                                                                {pubLabel}
+                                                                                                {isPubExpanded ? (
+                                                                                                    <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                                                                                ) : (
+                                                                                                    <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                                                                                )}
+                                                                                                <div className="min-w-0 flex-1">
+                                                                                                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                                                                                        <span className="text-sm font-semibold text-foreground">{pubLabel}</span>
+                                                                                                        <span className="text-xs text-muted-foreground">
+                                                                                                            {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
+                                                                                                        </span>
+                                                                                                        <span className="text-xs text-muted-foreground">
+                                                                                                            · {pub.changes.length} {pub.changes.length === 1 ? "change" : "changes"}
+                                                                                                        </span>
+                                                                                                    </div>
+                                                                                                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+                                                                                                        <span><span className="font-medium text-foreground">{pub.leads}</span> leads</span>
+                                                                                                        <span>Budget <span className="font-medium text-foreground">{pub.daily_budget != null ? `${fmtMoney(pub.daily_budget, row.currency)}/d` : "—"}</span></span>
+                                                                                                        <span>
+                                                                                                            Spend{" "}
+                                                                                                            <span className="font-medium text-foreground">
+                                                                                                                {pub.spend > 0 ? fmtMoney(pub.spend, row.currency) : "—"}
                                                                                                             </span>
-                                                                                                            <Badge
-                                                                                                                variant="secondary"
-                                                                                                                className="h-5 px-2 text-[11px] font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 border-0"
-                                                                                                            >
-                                                                                                                {pub.changes.length} {pub.changes.length === 1 ? "change" : "changes"}
-                                                                                                            </Badge>
-                                                                                                        </div>
-                                                                                                        <div className="text-xs text-muted-foreground mt-0.5">
-                                                                                                            Published {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Ongoing"}
-                                                                                                        </div>
+                                                                                                            {pub.spend > 0 && pub.spend_estimated ? " est." : ""}
+                                                                                                        </span>
+                                                                                                        <span>CPL <span className="font-medium text-foreground">{pub.cpl != null ? fmtMoney(pub.cpl, row.currency) : "—"}</span></span>
                                                                                                     </div>
                                                                                                 </div>
+                                                                                            </button>
 
-                                                                                                {/* Headline Numbers (Leads · Budget · Spend · CPL) */}
-                                                                                                <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs tabular-nums">
-                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[68px]">
-                                                                                                        <div className="text-[10px] text-muted-foreground">Leads</div>
-                                                                                                        <div className="font-semibold text-foreground">{pub.leads}</div>
-                                                                                                    </div>
-                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[68px]">
-                                                                                                        <div className="text-[10px] text-muted-foreground">Budget</div>
-                                                                                                        <div className="font-semibold text-foreground">
-                                                                                                            {pub.daily_budget != null ? `${fmtMoney(pub.daily_budget, row.currency)}/d` : "—"}
-                                                                                                        </div>
-                                                                                                    </div>
-                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[74px]">
-                                                                                                        <div className="text-[10px] text-muted-foreground">Spend</div>
-                                                                                                        <div className="font-semibold text-foreground">
-                                                                                                            {pub.spend > 0 ? (
-                                                                                                                <>
-                                                                                                                    {fmtMoney(pub.spend, row.currency)}
-                                                                                                                    {pub.spend_estimated && (
-                                                                                                                        <span className="ml-0.5 text-[10px] font-normal text-muted-foreground">est.</span>
-                                                                                                                    )}
-                                                                                                                </>
-                                                                                                            ) : "—"}
-                                                                                                        </div>
-                                                                                                    </div>
-                                                                                                    <div className="rounded-md bg-background border px-2.5 py-1.5 text-center min-w-[68px]">
-                                                                                                        <div className="text-[10px] text-muted-foreground">CPL</div>
-                                                                                                        <div className="font-semibold text-foreground">
-                                                                                                            {pub.cpl != null ? fmtMoney(pub.cpl, row.currency) : "—"}
-                                                                                                        </div>
-                                                                                                    </div>
-                                                                                                </div>
-                                                                                            </div>
-
-                                                                                            {/* Responsive Funnel Metrics Strip (Zero horizontal scroll) */}
-                                                                                            <div className="px-4 py-2.5 border-t border-slate-200/70 dark:border-slate-800 bg-background/70 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 text-xs">
+                                                                                            <div className="grid grid-cols-3 gap-px border-t bg-border sm:grid-cols-9">
                                                                                                 {kpiItems.map((k) => (
-                                                                                                    <div key={k.label} className="flex flex-col gap-0.5">
-                                                                                                        <span className="text-[10px] text-muted-foreground truncate">{k.label}</span>
-                                                                                                        <div className="flex items-center gap-1 tabular-nums">
-                                                                                                            <span className="font-semibold text-foreground">{k.count}</span>
-                                                                                                            {k.pct != null && (
-                                                                                                                <span
-                                                                                                                    className={cn(
-                                                                                                                        "text-[10px] rounded px-1 py-0 font-medium",
-                                                                                                                        k.tone === "good"
-                                                                                                                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-                                                                                                                            : k.tone === "warn"
-                                                                                                                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
-                                                                                                                            : k.tone === "bad"
-                                                                                                                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-400"
-                                                                                                                            : "bg-muted text-muted-foreground"
-                                                                                                                    )}
-                                                                                                                >
-                                                                                                                    {formatPct(k.pct)}
-                                                                                                                </span>
-                                                                                                            )}
-                                                                                                        </div>
+                                                                                                    <div key={k.label} className="bg-muted/20 px-2 py-2.5 text-center">
+                                                                                                        <div className="truncate text-[11px] text-muted-foreground">{k.label}</div>
+                                                                                                        <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{k.count}</div>
+                                                                                                        {k.pct != null && (
+                                                                                                            <div className={cn("text-[11px] font-medium tabular-nums", toneTextClass(k.tone))}>
+                                                                                                                {formatPct(k.pct)}
+                                                                                                            </div>
+                                                                                                        )}
                                                                                                     </div>
                                                                                                 ))}
                                                                                             </div>
 
-                                                                                            {/* Level 3: Expanded Publication Details (Changes + Collapsible Leads) */}
                                                                                             {isPubExpanded && (
-                                                                                                <div className="px-4 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-background space-y-3">
-                                                                                                    {/* Changes inside this publication */}
+                                                                                                <div className="space-y-4 border-t bg-muted/15 px-3 py-3">
                                                                                                     {pub.changes.length > 0 && (
                                                                                                         <div className="space-y-2">
-                                                                                                            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                                                                                                Changes in {pubLabel}
-                                                                                                            </div>
-                                                                                                            <div className="space-y-2">
+                                                                                                            <div className="text-sm font-medium">Changes</div>
+                                                                                                            <ul className="divide-y overflow-hidden rounded-lg border bg-background">
                                                                                                                 {pub.changes.map((ch) => {
                                                                                                                     const catMeta = CHANGE_CATEGORY_META[ch.category] || CHANGE_CATEGORY_META.other
                                                                                                                     return (
-                                                                                                                        <div
+                                                                                                                        <li
                                                                                                                             key={ch.change_log_id}
-                                                                                                                            className="rounded-lg border border-slate-200/80 dark:border-slate-800 border-l-[3px] border-l-indigo-400 dark:border-l-indigo-600 bg-slate-50/50 dark:bg-slate-900/30 p-3 flex flex-wrap items-start justify-between gap-4"
+                                                                                                                            className="flex flex-wrap items-start justify-between gap-3 px-3 py-2.5"
                                                                                                                         >
-                                                                                                                            <div className="space-y-1 min-w-[200px] flex-1">
+                                                                                                                            <div className="min-w-[180px] flex-1 space-y-1">
                                                                                                                                 <div className="flex flex-wrap items-center gap-2">
                                                                                                                                     <Badge
                                                                                                                                         variant="outline"
-                                                                                                                                        className={cn("text-[10px] h-4 px-1.5 font-semibold", catMeta.className)}
+                                                                                                                                        className={cn("h-5 px-1.5 text-[10px] font-medium", catMeta.className)}
                                                                                                                                     >
                                                                                                                                         {catMeta.label}
                                                                                                                                     </Badge>
-                                                                                                                                    <span className="font-semibold text-xs text-foreground">
-                                                                                                                                        {ch.summary}
-                                                                                                                                    </span>
+                                                                                                                                    <span className="text-sm font-medium text-foreground">{ch.summary}</span>
                                                                                                                                 </div>
                                                                                                                                 {(ch.previous_value || ch.new_value) && (
-                                                                                                                                    <div className="text-[11px] text-muted-foreground">
+                                                                                                                                    <div className="text-xs text-muted-foreground">
                                                                                                                                         {ch.previous_value && <span>{ch.previous_value}</span>}
                                                                                                                                         {ch.previous_value && ch.new_value && <span> → </span>}
                                                                                                                                         {ch.new_value && <span className="font-medium text-foreground">{ch.new_value}</span>}
                                                                                                                                     </div>
                                                                                                                                 )}
                                                                                                                                 {ch.reason && (
-                                                                                                                                    <p className="text-xs text-muted-foreground leading-relaxed pt-0.5">
-                                                                                                                                        {ch.reason}
-                                                                                                                                    </p>
+                                                                                                                                    <p className="text-xs leading-relaxed text-muted-foreground">{ch.reason}</p>
                                                                                                                                 )}
                                                                                                                             </div>
                                                                                                                             {ch.video_url && (
@@ -2631,41 +2582,42 @@ export function LeadsAnalysisTab({
                                                                                                                                     <EmbeddedChangeVideo url={ch.video_url} />
                                                                                                                                 </div>
                                                                                                                             )}
-                                                                                                                        </div>
+                                                                                                                        </li>
                                                                                                                     )
                                                                                                                 })}
-                                                                                                            </div>
+                                                                                                            </ul>
                                                                                                         </div>
                                                                                                     )}
 
-                                                                                                    {/* Collapsible Publication Leads */}
-                                                                                                    <div className="pt-1">
+                                                                                                    <div className="space-y-2">
                                                                                                         <button
                                                                                                             type="button"
                                                                                                             onClick={togglePubLeads}
-                                                                                                            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                                                                                                            className="flex w-full items-center justify-between rounded-md py-1 text-left text-sm font-medium hover:text-foreground"
                                                                                                         >
-                                                                                                            {isPubLeadsOpen ? (
-                                                                                                                <ChevronDown className="h-3.5 w-3.5" />
-                                                                                                            ) : (
-                                                                                                                <ChevronRight className="h-3.5 w-3.5" />
-                                                                                                            )}
-                                                                                                            {isPubLeadsOpen ? "Hide" : "Show"} leads in {pubLabel} ({pubLeads.length})
+                                                                                                            <span>
+                                                                                                                Leads
+                                                                                                                <span className="ml-1.5 text-xs font-normal text-muted-foreground">{pubLeads.length}</span>
+                                                                                                            </span>
+                                                                                                            <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                                                                                                                {isPubLeadsOpen ? "Hide" : "Show"}
+                                                                                                                {isPubLeadsOpen ? (
+                                                                                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                                                                                ) : (
+                                                                                                                    <ChevronRight className="h-3.5 w-3.5" />
+                                                                                                                )}
+                                                                                                            </span>
                                                                                                         </button>
                                                                                                         {isPubLeadsOpen && (
-                                                                                                            <div className="mt-2.5">
-                                                                                                                {pubLeads.length > 0 ? (
-                                                                                                                    <CohortLeadCards
-                                                                                                                        title={`Leads in ${pubLabel}`}
-                                                                                                                        customers={pubLeads}
-                                                                                                                        onOpenLead={openLead}
-                                                                                                                    />
-                                                                                                                ) : (
-                                                                                                                    <p className="text-xs text-muted-foreground">
-                                                                                                                        No leads in this publication window.
-                                                                                                                    </p>
-                                                                                                                )}
-                                                                                                            </div>
+                                                                                                            pubLeads.length > 0 ? (
+                                                                                                                <CohortLeadCards
+                                                                                                                    title=""
+                                                                                                                    customers={pubLeads}
+                                                                                                                    onOpenLead={openLead}
+                                                                                                                />
+                                                                                                            ) : (
+                                                                                                                <p className="text-xs text-muted-foreground">No leads in this publication.</p>
+                                                                                                            )
                                                                                                         )}
                                                                                                     </div>
                                                                                                 </div>
@@ -2683,37 +2635,37 @@ export function LeadsAnalysisTab({
                                                                             )
                                                                             if (internalChanges.length === 0) return null
                                                                             return (
-                                                                                <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
-                                                                                    <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-                                                                                        CRM / Internal Updates ({internalChanges.length})
+                                                                                <div className="space-y-2">
+                                                                                    <div className="px-1 text-sm font-medium">
+                                                                                        CRM logs
+                                                                                        <span className="ml-1.5 text-xs font-normal text-muted-foreground">{internalChanges.length}</span>
                                                                                     </div>
-                                                                                    <div className="divide-y text-xs">
+                                                                                    <ul className="divide-y overflow-hidden rounded-lg border bg-background text-sm">
                                                                                         {internalChanges.map((ch) => (
-                                                                                            <div key={ch.change_log_id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
-                                                                                                <div>
+                                                                                            <li key={ch.change_log_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                                                                                                <div className="min-w-0">
                                                                                                     <span className="font-medium text-foreground">{ch.summary}</span>
                                                                                                     {(ch.previous_value || ch.new_value) && (
-                                                                                                        <span className="ml-2 text-muted-foreground">
+                                                                                                        <span className="ml-2 text-xs text-muted-foreground">
                                                                                                             {ch.previous_value ? `${ch.previous_value} → ` : ""}
                                                                                                             {ch.new_value}
                                                                                                         </span>
                                                                                                     )}
                                                                                                 </div>
-                                                                                                <span className="text-[11px] text-muted-foreground">
+                                                                                                <span className="text-xs text-muted-foreground">
                                                                                                     {fmtShortDate(ch.effective_at)}
                                                                                                 </span>
-                                                                                            </div>
+                                                                                            </li>
                                                                                         ))}
-                                                                                    </div>
+                                                                                    </ul>
                                                                                 </div>
                                                                             )
                                                                         })()}
 
-                                                                        {/* Collapsible All Campaign Customers */}
                                                                         {row.customers && row.customers.length > 0 && (() => {
                                                                             const isCustOpen = expandedCampaignCustomers.has(row.campaign_name)
                                                                             return (
-                                                                                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                                                                                <div className="space-y-2 border-t pt-3">
                                                                                     <button
                                                                                         type="button"
                                                                                         onClick={() =>
@@ -2724,23 +2676,27 @@ export function LeadsAnalysisTab({
                                                                                                 return next
                                                                                             })
                                                                                         }
-                                                                                        className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                                                                        className="flex w-full items-center justify-between px-1 text-left text-sm font-medium"
                                                                                     >
-                                                                                        {isCustOpen ? (
-                                                                                            <ChevronDown className="h-3.5 w-3.5" />
-                                                                                        ) : (
-                                                                                            <ChevronRight className="h-3.5 w-3.5" />
-                                                                                        )}
-                                                                                        {isCustOpen ? "Hide" : "Show"} all customers in this campaign ({row.customers.length})
+                                                                                        <span>
+                                                                                            Everyone in this campaign
+                                                                                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">{row.customers.length}</span>
+                                                                                        </span>
+                                                                                        <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                                                                                            {isCustOpen ? "Hide" : "Show"}
+                                                                                            {isCustOpen ? (
+                                                                                                <ChevronDown className="h-3.5 w-3.5" />
+                                                                                            ) : (
+                                                                                                <ChevronRight className="h-3.5 w-3.5" />
+                                                                                            )}
+                                                                                        </span>
                                                                                     </button>
                                                                                     {isCustOpen && (
-                                                                                        <div className="mt-2.5">
-                                                                                            <CohortLeadCards
-                                                                                                title="Customers"
-                                                                                                customers={row.customers}
-                                                                                                onOpenLead={openLead}
-                                                                                            />
-                                                                                        </div>
+                                                                                        <CohortLeadCards
+                                                                                            title=""
+                                                                                            customers={row.customers}
+                                                                                            onOpenLead={openLead}
+                                                                                        />
                                                                                     )}
                                                                                 </div>
                                                                             )

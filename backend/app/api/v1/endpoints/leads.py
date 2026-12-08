@@ -2406,6 +2406,13 @@ async def update_lead_stage(
         except Exception as e:
             logger.warning("Failed to cancel follow-ups for lead %s (stage: %s): %s", lead.id, new_stage.name, e)
 
+    from app.services.lead_milestones import mark_interested_if_reached
+    mark_interested_if_reached(
+        lead,
+        new_stage.name,
+        when=lead.converted_at if new_stage.name == "converted" else None,
+    )
+
     performer_name = f"{current_user.first_name} {current_user.last_name}"
     await ActivityService.log_lead_status_change(
         db,

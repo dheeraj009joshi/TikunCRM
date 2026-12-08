@@ -259,6 +259,7 @@ export interface LeadsCohortFilters {
     campaign?: string[];
     has_stip?: "yes" | "no";
     include_returning?: boolean;
+    current_stage_only?: boolean;
     bdc_mode?: "activity" | "cohort";
 }
 

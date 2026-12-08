@@ -147,6 +147,38 @@ def setup_scheduler():
         misfire_grace_time=3 * 60 * 60,
     )
 
+    # Meta Ads read-only metrics, creatives & activities sync (every 20 min when configured)
+    from app.tasks.meta_ads_sync import run_meta_ads_sync, run_meta_leads_fallback_poll
+    from app.core.config import settings as _sched_settings
+    scheduler.add_job(
+        run_meta_ads_sync,
+        trigger=IntervalTrigger(
+            minutes=max(10, int(_sched_settings.meta_sync_interval_minutes or 20)),
+            start_date=datetime.now() + timedelta(minutes=1),
+        ),
+        id="meta_ads_readonly_sync",
+        name="Sync Meta Ads metrics, creatives & change logs (read-only)",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=600,
+    )
+
+    # Meta Lead Ads safety fallback poller (every 3 min; complements instant webhook)
+    scheduler.add_job(
+        run_meta_leads_fallback_poll,
+        trigger=IntervalTrigger(
+            minutes=max(2, int(_sched_settings.meta_lead_poll_interval_minutes or 3)),
+            start_date=datetime.now() + timedelta(seconds=45),
+        ),
+        id="meta_leads_fallback_poll",
+        name="Fallback poll for recent Meta Lead Ads submissions",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=120,
+    )
+
     from app.services.voice_service import move_twilio_recordings_to_azure
     scheduler.add_job(
         move_twilio_recordings_to_azure,

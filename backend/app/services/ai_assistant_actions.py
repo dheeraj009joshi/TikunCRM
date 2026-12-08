@@ -409,6 +409,12 @@ async def execute_update_stages(
                 lead.converted_at = utc_now()
                 lead.snapshot_sold_partner()
             lead.closed_at = utc_now()
+        from app.services.lead_milestones import mark_interested_if_reached
+        mark_interested_if_reached(
+            lead,
+            stage.name,
+            when=lead.converted_at if stage.name == "converted" else None,
+        )
         await ActivityService.log_activity(
             db,
             activity_type=ActivityType.STATUS_CHANGED,

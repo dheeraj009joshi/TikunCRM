@@ -372,6 +372,8 @@ async def check_in(
     in_showroom_stage = await LeadStageService.get_stage_by_name(db, "in_showroom", dealership_id)
     if in_showroom_stage:
         lead.stage_id = in_showroom_stage.id
+        from app.services.lead_milestones import mark_interested_if_reached
+        mark_interested_if_reached(lead, in_showroom_stage.name)
 
     # Log activity
     cust_r = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
@@ -509,6 +511,13 @@ async def check_out(
                     is_converted=True,
                 )
                 lead.snapshot_sold_partner()
+
+        from app.services.lead_milestones import mark_interested_if_reached
+        mark_interested_if_reached(
+            lead,
+            target_stage.name,
+            when=lead.converted_at if target_stage.name == "converted" else None,
+        )
 
         # Log activity
         _co = await db.execute(select(Customer).where(Customer.id == lead.customer_id))

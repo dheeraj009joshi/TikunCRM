@@ -16,6 +16,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { LeadsAnalysisTab } from "@/components/analytics/leads-analysis-tab"
+import { CampaignsAnalysisTab } from "@/components/analytics/campaigns-analysis-tab"
 import { StoreComparisonTab } from "@/components/analytics/store-comparison-tab"
 import {
     Table,
@@ -386,22 +387,30 @@ function AnalyticsPageContent() {
     const canView = isDealershipAdmin || isDealershipOwner || isSuperAdmin || isBdc
 
     const rawTab = searchParams.get("tab")
-    const urlTab: "overview" | "leads" | "stores" =
-        rawTab === "leads" ? "leads" : rawTab === "stores" ? "stores" : "overview"
-    const [activeTab, setActiveTab] = React.useState<"overview" | "leads" | "stores">(urlTab)
+    const urlTab: "overview" | "leads" | "campaigns" | "stores" =
+        rawTab === "leads"
+            ? "leads"
+            : rawTab === "campaigns"
+                ? "campaigns"
+                : rawTab === "stores"
+                    ? "stores"
+                    : "overview"
+    const [activeTab, setActiveTab] = React.useState<"overview" | "leads" | "campaigns" | "stores">(urlTab)
 
     React.useEffect(() => {
         setActiveTab(urlTab)
     }, [urlTab])
 
-    const handleTabChange = (next: "overview" | "leads" | "stores") => {
+    const handleTabChange = (next: "overview" | "leads" | "campaigns" | "stores") => {
         setActiveTab(next)
         const target =
             next === "leads"
                 ? "/analytics?tab=leads"
-                : next === "stores"
-                    ? "/analytics?tab=stores"
-                    : "/analytics"
+                : next === "campaigns"
+                    ? "/analytics?tab=campaigns"
+                    : next === "stores"
+                        ? "/analytics?tab=stores"
+                        : "/analytics"
         router.replace(target, { scroll: false })
     }
     const [analysis, setAnalysis] = React.useState<DealershipAnalysisResponse | null>(null)
@@ -713,12 +722,21 @@ function AnalyticsPageContent() {
                 </CardContent>
             </Card>
 
-            <Tabs value={activeTab} onValueChange={(v) => handleTabChange(v as "overview" | "leads" | "stores")} className="space-y-6">
+            <Tabs value={activeTab} onValueChange={(v) => handleTabChange(v as "overview" | "leads" | "campaigns" | "stores")} className="space-y-6">
                 <TabsList>
                     <TabsTrigger value="overview">Overview</TabsTrigger>
                     <TabsTrigger value="leads">Leads Analysis</TabsTrigger>
+                    <TabsTrigger value="campaigns">Campaigns Analysis</TabsTrigger>
                     <TabsTrigger value="stores">Store Comparison</TabsTrigger>
                 </TabsList>
+
+                <TabsContent value="campaigns" className="mt-0">
+                    <CampaignsAnalysisTab
+                        orgDealershipId={dealershipId || orgDealershipId}
+                        sharedDateFrom={effectiveDateFrom}
+                        sharedDateTo={effectiveDateTo}
+                    />
+                </TabsContent>
 
                 <TabsContent value="stores" className="mt-0">
                     <StoreComparisonTab

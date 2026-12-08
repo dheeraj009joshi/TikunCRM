@@ -89,10 +89,31 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/api/v1/auth/oauth/google/callback"
     
-    # Meta OAuth
+    # Meta OAuth & Marketing API (strictly read-only ads_read sync + Lead Ads ingestion)
     meta_app_id: str = ""
     meta_app_secret: str = ""
     meta_redirect_uri: str = "http://localhost:8000/api/v1/auth/oauth/meta/callback"
+    meta_access_token: str = ""
+    meta_ad_account_ids: str = ""
+    meta_inr_to_usd_rate: float = 0.0118
+    meta_sync_interval_minutes: int = 20
+    meta_lead_poll_interval_minutes: int = 3
+    meta_verify_token: str = "tikuncrm_meta_webhook_verify"
+
+    @property
+    def meta_ad_account_ids_list(self) -> List[str]:
+        """Normalized Meta Ad Account IDs (always prefixed with 'act_')."""
+        out: List[str] = []
+        seen: set[str] = set()
+        for raw in (self.meta_ad_account_ids or "").split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            norm = item if item.startswith("act_") else f"act_{item}"
+            if norm not in seen:
+                seen.add(norm)
+                out.append(norm)
+        return out
     
     # Frontend URL (for email links, password reset, etc.)
     frontend_url: str = "https://tikuncrm.com"

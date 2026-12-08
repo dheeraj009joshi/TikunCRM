@@ -38,6 +38,15 @@ class CampaignSpendEntry(Base):
     currency: Mapped[str] = mapped_column(String(10), nullable=False, default="USD", server_default="USD")
     impressions: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     clicks: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    reach: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    frequency: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 3), nullable=True)
+    ctr: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 4), nullable=True)
+    cpc: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    cpm: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    meta_leads: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    original_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    original_currency: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="manual", server_default="manual", index=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -125,6 +134,7 @@ class CampaignChangeLog(Base):
     removed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     removal_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    meta_event_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -170,3 +180,52 @@ class CampaignNote(Base):
         "CampaignMapping", back_populates="notes_list"
     )
     creator: Mapped[Optional["User"]] = relationship("User", foreign_keys=[created_by], lazy="selectin")
+
+
+class MetaAdCreative(Base):
+    """Read-only synced Meta Ad / Video Creative snapshot & rolling performance."""
+    __tablename__ = "meta_ad_creatives"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    campaign_mapping_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("campaign_mappings.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    meta_ad_account_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    meta_ad_account_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    meta_campaign_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    meta_campaign_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    meta_adset_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    meta_adset_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    meta_ad_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    ad_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    effective_status: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    creative_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    headline: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    primary_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    call_to_action: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    thumbnail_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    video_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    video_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_video: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    targeting_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    adset_daily_budget_usd: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    spend_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=0, server_default="0")
+    impressions: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    reach: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    clicks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    ctr: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 4), nullable=True)
+    cpc: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    cpm: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    meta_leads: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    video_plays_3s: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    meta_updated_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

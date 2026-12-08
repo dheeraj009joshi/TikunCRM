@@ -182,6 +182,28 @@ class CampaignMapping(Base):
         comment="Auto-send WhatsApp template when new lead matches this campaign"
     )
 
+    # Meta Marketing API read-only sync link
+    meta_campaign_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True,
+        comment="Linked Meta Ads campaign ID (read-only sync)"
+    )
+    meta_ad_account_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True,
+        comment="Linked Meta Ad Account ID (e.g. act_1068808419242899)"
+    )
+    meta_ad_account_name: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True,
+        comment="Friendly name of the linked Meta Ad Account"
+    )
+    meta_status: Mapped[Optional[str]] = mapped_column(
+        String(50), nullable=True,
+        comment="Live effective_status from Meta (ACTIVE, PAUSED, etc.)"
+    )
+    meta_last_synced_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Timestamp of last successful Meta read-only sync"
+    )
+
     # Statistics
     leads_matched: Mapped[int] = mapped_column(
         Integer, default=0, nullable=False,

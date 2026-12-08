@@ -35,6 +35,7 @@ import {
     QrCode,
     Timer,
     Smartphone,
+    Megaphone,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAuthStore, UserRole } from "@/stores/auth-store"
@@ -166,6 +167,7 @@ const allSidebarItems: SidebarItem[] = [
         children: [
             { name: "Analytics", icon: BarChart3, href: "/analytics" },
             { name: "Leads Analysis", icon: Users, href: "/analytics?tab=leads" },
+            { name: "Campaigns Analysis", icon: Megaphone, href: "/analytics?tab=campaigns" },
             { name: "Team Activity", icon: Activity, href: "/team-activity" },
             { name: "Sold Cars", icon: Car, href: "/sold-cars" },
             { name: "BDC Export", icon: QrCode, href: "/reports/bdc-export" },
@@ -215,7 +217,8 @@ function isSidebarLinkActive(pathname: string, searchParams: URLSearchParams, hr
         return !filter || filter === "all"
     }
     if (href === "/analytics") {
-        return pathname === "/analytics" && searchParams.get("tab") !== "leads"
+        const tab = searchParams.get("tab")
+        return pathname === "/analytics" && tab !== "leads" && tab !== "campaigns"
     }
     if (href.includes("?")) {
         const [path, query] = href.split("?", 2)

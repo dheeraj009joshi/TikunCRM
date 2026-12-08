@@ -487,6 +487,7 @@ class LeadCohortAnalysisResponse(BaseModel):
     dealership_id: Optional[str] = None
     bdc_mode: str = "activity"
     include_returning: bool = False
+    current_stage_only: bool = False
     available_campaigns: List[str] = []
     available_campaign_options: List[CampaignOptionBrief] = []
     available_brands: List[str] = []
@@ -708,6 +709,7 @@ async def build_lead_cohort_analysis(
     campaign: Optional[List[str]] = None,
     has_stip: Optional[str] = None,
     include_returning: bool = False,
+    current_stage_only: bool = False,
     bdc_mode: str = "activity",
     drill_metric: Optional[str] = None,
 ) -> Any:
@@ -828,6 +830,7 @@ async def build_lead_cohort_analysis(
         all_mappings_q = all_mappings_q.where(
             or_(
                 CampaignMapping.dealership_id == dealership_id,
+                CampaignMapping.dealership_id.is_(None),
                 CampaignMapping.id.in_(mapping_ids) if mapping_ids else False,
             )
         )
@@ -1167,14 +1170,23 @@ async def build_lead_cohort_analysis(
             return last_lost_actor_by_lead[l.id] in actor_filter_set
         return l.assigned_to in actor_filter_set
 
-    def _is_interested(l: Lead) -> bool:
-        if _is_converted(l):
-            return True
+    def _reached_interested(l: Lead) -> bool:
+        """Ever marked interested, unless the report is pinned to the current stage."""
         st = stages_by_id.get(l.stage_id)
-        is_int_state = st is not None and st.name.lower() in INTERESTED_STAGE_NAMES
-        if not is_int_state:
+        st_name = st.name.lower() if st else ""
+        in_stage_now = st_name in INTERESTED_STAGE_NAMES
+        if current_stage_only:
+            return in_stage_now or _is_converted(l)
+        if l.interested_at is not None or in_stage_now:
+            return True
+        return _is_converted(l)
+
+    def _is_interested(l: Lead) -> bool:
+        if not _reached_interested(l):
             return False
         if not actor_filter_set:
+            return True
+        if _is_converted(l):
             return True
         return l.id in interested_by_actor_leads
 
@@ -1429,6 +1441,17 @@ async def build_lead_cohort_analysis(
         if clean and clean not in mapping_id_by_campaign_name:
             mapping_id_by_campaign_name[clean] = mid
 
+    # Always include every active campaign in the matrix even if it has 0 leads
+    # in the selected date range (unless explicitly excluded by campaign filter).
+    for mid in active_mapping_ids:
+        dname = (mapping_names.get(mid) or "").strip()
+        if not dname:
+            continue
+        if campaign_targets and dname.lower() not in campaign_targets:
+            continue
+        if dname not in campaign_buckets:
+            campaign_buckets[dname] = defaultdict(int)
+
     matrix_mapping_ids = {
         mapping_id_by_campaign_name[c_name]
         for c_name in campaign_buckets.keys()
@@ -1440,20 +1463,31 @@ async def build_lead_cohort_analysis(
     manual_spend_by_mapping: Dict[UUID, Dict[date, float]] = defaultdict(dict)
     budget_logs_by_mapping: Dict[UUID, List[CampaignChangeLog]] = defaultdict(list)
     if matrix_mapping_ids:
-        # Load manual daily spend entries for all campaigns in the matrix
+        # Load daily spend entries (prefer exact `meta_api` spend over manual overrides for the same date)
         sp_rows = (
             await db.execute(
                 select(
                     CampaignSpendEntry.campaign_mapping_id,
                     CampaignSpendEntry.spend_date,
+                    CampaignSpendEntry.source,
                     func.coalesce(func.sum(CampaignSpendEntry.amount), 0),
                 )
                 .where(CampaignSpendEntry.campaign_mapping_id.in_(matrix_mapping_ids))
-                .group_by(CampaignSpendEntry.campaign_mapping_id, CampaignSpendEntry.spend_date)
+                .group_by(
+                    CampaignSpendEntry.campaign_mapping_id,
+                    CampaignSpendEntry.spend_date,
+                    CampaignSpendEntry.source,
+                )
             )
         ).all()
-        for mid, sp_d, amt in sp_rows:
-            manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
+        meta_api_dates: Dict[UUID, Set[date]] = defaultdict(set)
+        for mid, sp_d, src, amt in sp_rows:
+            if src == "meta_api":
+                manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
+                meta_api_dates[mid].add(sp_d)
+        for mid, sp_d, src, amt in sp_rows:
+            if src != "meta_api" and sp_d not in meta_api_dates[mid]:
+                manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
 
         pub_res = await db.execute(
             select(CampaignPublication)
@@ -1632,7 +1666,11 @@ async def build_lead_cohort_analysis(
                     st_name = st_obj.name.lower() if st_obj else ""
                     is_c = (ld.outcome == "converted") or (st_name == "converted")
                     is_l = ((ld.outcome == "lost") or (st_name in LOST_STAGE_NAMES)) and not is_c
-                    is_i = is_c or (st_name in INTERESTED_STAGE_NAMES)
+                    is_i = (
+                        (is_c or (st_name in INTERESTED_STAGE_NAMES))
+                        if current_stage_only
+                        else (ld.interested_at is not None or is_c or (st_name in INTERESTED_STAGE_NAMES))
+                    )
                     has_st = (
                         lid in ch_stip_lead_ids
                         or (ld.customer_id and ld.customer_id in ch_stip_cust_ids)
@@ -1804,7 +1842,11 @@ async def build_lead_cohort_analysis(
                         st_name = st_obj.name.lower() if st_obj else ""
                         is_c = (ld.outcome == "converted") or (st_name == "converted")
                         is_l = ((ld.outcome == "lost") or (st_name in LOST_STAGE_NAMES)) and not is_c
-                        is_i = is_c or (st_name in INTERESTED_STAGE_NAMES)
+                        is_i = (
+                            (is_c or (st_name in INTERESTED_STAGE_NAMES))
+                            if current_stage_only
+                            else (ld.interested_at is not None or is_c or (st_name in INTERESTED_STAGE_NAMES))
+                        )
                         has_st = (
                             lid in ch_stip_lead_ids
                             or (ld.customer_id and ld.customer_id in ch_stip_cust_ids)
@@ -2163,6 +2205,7 @@ async def build_lead_cohort_analysis(
         dealership_id=str(dealership_id) if dealership_id else None,
         bdc_mode=mode,
         include_returning=include_returning,
+        current_stage_only=current_stage_only,
         available_campaigns=available_campaigns,
         available_campaign_options=available_campaign_options,
         available_brands=available_brands,
