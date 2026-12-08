@@ -19,16 +19,21 @@ import {
     Layers,
     Loader2,
     Megaphone,
+    Menu,
+    MoreHorizontal,
     MousePointerClick,
     Play,
     RefreshCw,
+    RotateCcw,
     Search,
     Settings,
     ShieldCheck,
+    SlidersHorizontal,
     Target,
     TrendingUp,
     Users,
     Video,
+    X,
 } from "lucide-react"
 import {
     Card,
@@ -40,6 +45,18 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import {
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+} from "@/components/ui/popover"
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
     Table,
     TableBody,
@@ -299,6 +316,7 @@ export function CampaignsAnalysisTab({
             cpc: spend > 0 && clicks > 0 ? spend / clicks : null,
             cpm: spend > 0 && impr > 0 ? (spend / impr) * 1000 : null,
             metaLeads,
+            metaCpl: spend > 0 && metaLeads > 0 ? spend / metaLeads : null,
             crmLeads,
             blendedCpl: spend > 0 && crmLeads > 0 ? spend / crmLeads : null,
             worked,
@@ -313,20 +331,27 @@ export function CampaignsAnalysisTab({
         }
     }, [filteredCampaigns])
 
-    // Filtered creatives
+    // Single source of truth: campaign IDs currently visible after all filters
+    const filteredCampaignIdSet = React.useMemo(() => {
+        const s = new Set<string>()
+        for (const c of filteredCampaigns) {
+            if (c.campaign_mapping_id) s.add(c.campaign_mapping_id)
+        }
+        return s
+    }, [filteredCampaigns])
+
+    // Filtered creatives — 100% synchronized with campaign filters + status
     const filteredCreatives = React.useMemo(() => {
         if (!data) return []
         const q = searchQuery.trim().toLowerCase()
         return data.creatives.filter((cr) => {
+            if (cr.campaign_mapping_id && !filteredCampaignIdSet.has(cr.campaign_mapping_id)) return false
             if (selectedAccount !== "all" && cr.meta_ad_account_id !== selectedAccount) return false
             if (selectedBrand !== "all" && (cr.brand_category || "General") !== selectedBrand) return false
             if (videosOnly && !cr.is_video) return false
             const isAct = (cr.effective_status || cr.status || "").toUpperCase() === "ACTIVE"
             if (activeCreativesOnly && !isAct) return false
-            if (statusFilter === "active" && !isAct && !activeCreativesOnly) {
-                // Keep showing creatives of matching status when statusFilter is active/inactive
-                return false
-            }
+            if (statusFilter === "active" && !isAct) return false
             if (statusFilter === "inactive" && isAct) return false
             if (q) {
                 const hay = `${cr.ad_name} ${cr.campaign_name || ""} ${cr.headline || ""} ${cr.primary_text || ""} ${cr.meta_adset_name || ""}`.toLowerCase()
@@ -334,22 +359,41 @@ export function CampaignsAnalysisTab({
             }
             return true
         })
-    }, [data, selectedAccount, selectedBrand, videosOnly, activeCreativesOnly, statusFilter, searchQuery])
+    }, [data, filteredCampaignIdSet, selectedAccount, selectedBrand, videosOnly, activeCreativesOnly, statusFilter, searchQuery])
 
-    // Filtered ad sets
+    // Filtered ad sets — 100% synchronized with campaign filters + status
     const filteredAdSets = React.useMemo(() => {
         if (!data) return []
         const q = searchQuery.trim().toLowerCase()
         return data.ad_sets.filter((a) => {
             if (selectedAccount !== "all" && a.meta_ad_account_id !== selectedAccount) return false
             if (selectedBrand !== "all" && (a.brand_category || "General") !== selectedBrand) return false
+            if (statusFilter === "active" && a.active_ads_count <= 0) return false
+            if (statusFilter === "inactive" && a.active_ads_count > 0) return false
             if (q) {
                 const hay = `${a.adset_name} ${a.campaign_name || ""} ${a.targeting_summary || ""}`.toLowerCase()
                 if (!hay.includes(q)) return false
             }
             return true
         })
-    }, [data, selectedAccount, selectedBrand, searchQuery])
+    }, [data, selectedAccount, selectedBrand, statusFilter, searchQuery])
+
+    const activeFilterCount = React.useMemo(() => {
+        let count = 0
+        if (statusFilter !== "active") count += 1
+        if (selectedAccount !== "all") count += 1
+        if (selectedBrand !== "all") count += 1
+        if (!includeReturning) count += 1
+        return count
+    }, [statusFilter, selectedAccount, selectedBrand, includeReturning])
+
+    const resetFilters = () => {
+        setStatusFilter("active")
+        setSelectedAccount("all")
+        setSelectedBrand("all")
+        setSearchQuery("")
+        setIncludeReturning(true)
+    }
 
     // Cross-campaign Publications & Changes timeline
     const publicationsTimeline = React.useMemo(() => {
@@ -425,210 +469,297 @@ export function CampaignsAnalysisTab({
     const showCrmCols = columnPreset === "overview" || columnPreset === "crm" || columnPreset === "all"
 
     return (
-        <div className="space-y-5">
-            {/* Top Meta Sync & Status Header */}
-            <Card>
-                <CardContent className="pt-4 pb-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5">
-                            <div className="h-9 w-9 rounded-lg bg-blue-600/10 text-blue-600 flex items-center justify-center">
-                                <Megaphone className="h-5 w-5" />
-                            </div>
-                            <div>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <h2 className="text-base font-semibold">Campaigns Analysis</h2>
-                                    <Badge variant="outline" className="text-[11px] gap-1 bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300">
-                                        <ShieldCheck className="h-3 w-3" />
-                                        Meta Read-Only
-                                    </Badge>
-                                    <Badge variant="secondary" className="text-[11px]">
-                                        {displayCurrency} ({currencySymbol})
-                                    </Badge>
-                                    <Badge
-                                        variant="outline"
-                                        className={`text-[11px] ${
-                                            data?.leads_sync_enabled
-                                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                                : "bg-slate-100 text-slate-600"
-                                        }`}
-                                        title={`Last leads pull: ${data?.leads_last_synced_at ? fmtRelativeTime(data.leads_last_synced_at) : "Never"}`}
-                                    >
-                                        Leads: {data?.leads_sync_enabled ? "Active" : "Paused"} · {fmtRelativeTime(data?.leads_last_synced_at)}
-                                    </Badge>
-                                    <Badge
-                                        variant="outline"
-                                        className={`text-[11px] ${
-                                            data?.metrics_sync_enabled
-                                                ? "bg-blue-50 text-blue-700 border-blue-200"
-                                                : "bg-slate-100 text-slate-600"
-                                        }`}
-                                        title={`Last metrics pull: ${data?.last_synced_at ? fmtRelativeTime(data.last_synced_at) : "Never"}`}
-                                    >
-                                        Metrics: {data?.metrics_sync_enabled ? "Active" : "Paused"} · {fmtRelativeTime(data?.last_synced_at)}
-                                    </Badge>
-                                </div>
-                                <p className="text-xs text-muted-foreground">
-                                    Live Meta delivery metrics, ads &amp; videos, targeting, and auto-tracked publications unified with CRM funnel ROI.
-                                </p>
-                            </div>
-                        </div>
+        <div className="space-y-4">
+            {/* Compact 1-Line Analyst Toolbar (All filters tucked inside the Hamburger Filter menu) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border bg-card px-4 py-2.5 shadow-sm">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                    <div className="h-8 w-8 rounded-lg bg-blue-600/10 text-blue-600 flex items-center justify-center shrink-0">
+                        <Megaphone className="h-4 w-4" />
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-semibold">Campaigns Analysis</h2>
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <span className={`h-1.5 w-1.5 rounded-full ${data?.meta_configured ? "bg-emerald-500" : "bg-amber-500"}`} />
+                            {data?.meta_configured
+                                ? `Meta Live · ${fmtRelativeTime(data?.last_synced_at)}`
+                                : "Meta not connected"}
+                        </span>
+                        <Badge variant="secondary" className="text-[10px] h-5 px-1.5">
+                            {displayCurrency} ({currencySymbol})
+                        </Badge>
+                    </div>
+                </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs text-muted-foreground flex items-center gap-1 mr-1">
-                                <Clock className="h-3.5 w-3.5" />
-                                {data?.last_synced_at ? `Synced ${fmtRelativeTime(data.last_synced_at)}` : "Not synced yet"}
-                            </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                    {/* Compact Search */}
+                    <div className="relative w-44 sm:w-56">
+                        <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search campaigns, ads..."
+                            className="h-8 pl-8 pr-7 text-xs"
+                        />
+                        {searchQuery && (
+                            <button
+                                onClick={() => setSearchQuery("")}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                title="Clear search"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Hamburger Filter Popover */}
+                    <Popover>
+                        <PopoverTrigger asChild>
                             <Button
                                 size="sm"
-                                variant="default"
-                                disabled={syncing || !data?.meta_configured}
-                                onClick={() => handleSyncMeta(7)}
-                                className="gap-1.5 h-8"
+                                variant={activeFilterCount > 0 ? "default" : "outline"}
+                                className="h-8 gap-1.5 text-xs px-2.5"
+                                title="Open Filters"
                             >
-                                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                                {syncing ? "Syncing..." : "Sync Meta (7d)"}
+                                <Menu className="h-3.5 w-3.5" />
+                                <span>Filters</span>
+                                {activeFilterCount > 0 && (
+                                    <span className="ml-0.5 rounded-full bg-background/25 px-1.5 py-0.2 text-[10px] font-semibold">
+                                        {activeFilterCount}
+                                    </span>
+                                )}
                             </Button>
+                        </PopoverTrigger>
+                        <PopoverContent align="end" className="w-80 p-4 space-y-4">
+                            <div className="flex items-center justify-between border-b pb-2">
+                                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                                    <SlidersHorizontal className="h-3.5 w-3.5 text-blue-600" />
+                                    Filter Campaigns &amp; Ads
+                                </div>
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={resetFilters}
+                                    className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
+                                >
+                                    <RotateCcw className="h-3 w-3" />
+                                    Reset
+                                </Button>
+                            </div>
+
+                            {/* Status */}
+                            <div className="space-y-1.5">
+                                <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                                    Campaign Status
+                                </label>
+                                <div className="grid grid-cols-3 gap-1 rounded-lg border p-1 bg-muted/30">
+                                    {(
+                                        [
+                                            { key: "active", label: `Active (${statusCounts.active})` },
+                                            { key: "inactive", label: `Paused (${statusCounts.inactive})` },
+                                            { key: "all", label: `All (${statusCounts.all})` },
+                                        ] as const
+                                    ).map((opt) => (
+                                        <Button
+                                            key={opt.key}
+                                            size="sm"
+                                            variant={statusFilter === opt.key ? "default" : "ghost"}
+                                            onClick={() => setStatusFilter(opt.key)}
+                                            className="h-7 px-2 text-[11px]"
+                                        >
+                                            {opt.label}
+                                        </Button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Brand */}
+                            {data && data.available_brands.length > 0 && (
+                                <div className="space-y-1.5">
+                                    <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                                        Brand Category
+                                    </label>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        <Button
+                                            size="sm"
+                                            variant={selectedBrand === "all" ? "default" : "outline"}
+                                            onClick={() => setSelectedBrand("all")}
+                                            className="h-7 px-2.5 text-xs"
+                                        >
+                                            All Brands
+                                        </Button>
+                                        {data.available_brands.map((brand) => (
+                                            <Button
+                                                key={brand}
+                                                size="sm"
+                                                variant={selectedBrand === brand ? "default" : "outline"}
+                                                onClick={() => setSelectedBrand(brand)}
+                                                className="h-7 px-2.5 text-xs"
+                                            >
+                                                {brand}
+                                            </Button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Ad Account */}
+                            {data && data.ad_accounts.length > 0 && (
+                                <div className="space-y-1.5">
+                                    <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                                        Meta Ad Account
+                                    </label>
+                                    <div className="flex flex-col gap-1">
+                                        <Button
+                                            size="sm"
+                                            variant={selectedAccount === "all" ? "default" : "outline"}
+                                            onClick={() => setSelectedAccount("all")}
+                                            className="h-7 justify-between text-xs px-2.5"
+                                        >
+                                            <span>All Accounts ({data.ad_accounts.length})</span>
+                                        </Button>
+                                        {data.ad_accounts.map((acc) => (
+                                            <Button
+                                                key={acc.ad_account_id}
+                                                size="sm"
+                                                variant={selectedAccount === acc.ad_account_id ? "default" : "outline"}
+                                                onClick={() => setSelectedAccount(acc.ad_account_id)}
+                                                className="h-7 justify-between text-xs px-2.5"
+                                            >
+                                                <span className="truncate">{acc.name}</span>
+                                                <span className="opacity-75 text-[11px] tabular-nums">{fmtUsd(acc.spend_usd, 0)}</span>
+                                            </Button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Returning Leads Toggle */}
+                            <div className="border-t pt-3">
+                                <label className="flex items-center justify-between text-xs cursor-pointer select-none">
+                                    <div>
+                                        <div className="font-medium">Include returning leads</div>
+                                        <div className="text-[11px] text-muted-foreground">Count repeat inbound leads in period</div>
+                                    </div>
+                                    <input
+                                        type="checkbox"
+                                        checked={includeReturning}
+                                        onChange={(e) => setIncludeReturning(e.target.checked)}
+                                        className="h-4 w-4 rounded border-input"
+                                    />
+                                </label>
+                            </div>
+                        </PopoverContent>
+                    </Popover>
+
+                    {/* Compact Actions Dropdown (Sync / Backfill / Settings) */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
                             <Button
                                 size="sm"
                                 variant="outline"
+                                disabled={syncing}
+                                className="h-8 gap-1.5 text-xs px-2.5"
+                                title="Meta Sync & Settings"
+                            >
+                                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                                <span className="hidden sm:inline">{syncing ? "Syncing..." : "Sync"}</span>
+                                <MoreHorizontal className="h-3.5 w-3.5 opacity-60" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-52">
+                            <DropdownMenuItem
+                                disabled={syncing || !data?.meta_configured}
+                                onClick={() => handleSyncMeta(7)}
+                            >
+                                <RefreshCw className="h-3.5 w-3.5 mr-2" />
+                                Sync Meta (Last 7 days)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
                                 disabled={syncing || !data?.meta_configured}
                                 onClick={() => handleSyncMeta(60)}
-                                className="h-8 text-xs"
-                                title="Pull last 60 days of daily Meta metrics, creatives & change history (read-only)"
                             >
-                                Backfill 60d
-                            </Button>
+                                <History className="h-3.5 w-3.5 mr-2" />
+                                Backfill 60 days
+                            </DropdownMenuItem>
                             {isSuperAdmin && (
-                                <Button asChild size="sm" variant="outline" className="h-8 text-xs gap-1">
-                                    <Link href="/settings/campaign-settings">
-                                        <Settings className="h-3.5 w-3.5" />
-                                        Campaign Settings
-                                    </Link>
-                                </Button>
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem asChild>
+                                        <Link href="/settings/campaign-settings" className="flex items-center">
+                                            <Settings className="h-3.5 w-3.5 mr-2" />
+                                            Campaign Settings
+                                        </Link>
+                                    </DropdownMenuItem>
+                                </>
                             )}
-                        </div>
-                    </div>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
+            </div>
 
-                    {!data?.meta_configured && (
-                        <div className="rounded-md border border-amber-200 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
-                            <AlertCircle className="h-4 w-4 shrink-0" />
-                            <span>
-                                Set <code className="font-mono">META_ACCESS_TOKEN</code> and <code className="font-mono">META_AD_ACCOUNT_IDS</code> in your backend environment to enable live Meta metrics &amp; creative sync. Currently showing CRM campaign metrics.
-                            </span>
-                        </div>
+            {/* Active Filter Chips (only visible when user narrows beyond default) */}
+            {(statusFilter !== "active" || selectedBrand !== "all" || selectedAccount !== "all" || !includeReturning || searchQuery.trim()) && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[11px] text-muted-foreground mr-1">Active filters:</span>
+                    {statusFilter !== "active" && (
+                        <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+                            Status: {statusFilter === "all" ? "All" : "Paused"}
+                            <button onClick={() => setStatusFilter("active")}><X className="h-3 w-3" /></button>
+                        </Badge>
                     )}
-
-                    {syncMessage && (
-                        <div className="rounded-md border border-blue-200 bg-blue-50/70 dark:bg-blue-950/20 px-3 py-2 text-xs text-blue-800 dark:text-blue-200">
-                            {syncMessage}
-                        </div>
+                    {selectedBrand !== "all" && (
+                        <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+                            Brand: {selectedBrand}
+                            <button onClick={() => setSelectedBrand("all")}><X className="h-3 w-3" /></button>
+                        </Badge>
                     )}
+                    {selectedAccount !== "all" && (
+                        <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+                            Account: {data?.ad_accounts.find((a) => a.ad_account_id === selectedAccount)?.name || selectedAccount}
+                            <button onClick={() => setSelectedAccount("all")}><X className="h-3 w-3" /></button>
+                        </Badge>
+                    )}
+                    {!includeReturning && (
+                        <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+                            New leads only
+                            <button onClick={() => setIncludeReturning(true)}><X className="h-3 w-3" /></button>
+                        </Badge>
+                    )}
+                    {searchQuery.trim() && (
+                        <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+                            Search: &ldquo;{searchQuery.trim()}&rdquo;
+                            <button onClick={() => setSearchQuery("")}><X className="h-3 w-3" /></button>
+                        </Badge>
+                    )}
+                    <button
+                        onClick={resetFilters}
+                        className="text-[11px] text-blue-600 hover:underline ml-1"
+                    >
+                        Reset all
+                    </button>
+                </div>
+            )}
 
-                    {/* Meta-Style Filter Strip */}
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t">
-                        {/* Search */}
-                        <div className="relative w-full sm:w-64">
-                            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                            <Input
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Search campaign, ad set, video..."
-                                className="h-8 pl-8 text-xs"
-                            />
-                        </div>
+            {!data?.meta_configured && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                        Set <code className="font-mono">META_ACCESS_TOKEN</code> and <code className="font-mono">META_AD_ACCOUNT_IDS</code> in your backend environment to enable live Meta metrics &amp; creative sync.
+                    </span>
+                </div>
+            )}
 
-                        {/* Status Pills */}
-                        <div className="flex items-center gap-1 rounded-md border p-0.5 bg-muted/30">
-                            {(
-                                [
-                                    { key: "all", label: `All (${statusCounts.all})` },
-                                    { key: "active", label: `Active (${statusCounts.active})` },
-                                    { key: "inactive", label: `Inactive (${statusCounts.inactive})` },
-                                ] as const
-                            ).map((opt) => (
-                                <Button
-                                    key={opt.key}
-                                    size="sm"
-                                    variant={statusFilter === opt.key ? "default" : "ghost"}
-                                    onClick={() => setStatusFilter(opt.key)}
-                                    className="h-7 px-2.5 text-xs"
-                                >
-                                    {opt.label}
-                                </Button>
-                            ))}
-                        </div>
+            {syncMessage && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/70 dark:bg-blue-950/20 px-3 py-2 text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+                    <span>{syncMessage}</span>
+                    <button onClick={() => setSyncMessage(null)}><X className="h-3.5 w-3.5" /></button>
+                </div>
+            )}
 
-                        {/* Ad Account Pills */}
-                        {data && data.ad_accounts.length > 0 && (
-                            <div className="flex items-center gap-1 flex-wrap">
-                                <span className="text-[11px] text-muted-foreground ml-1">Account:</span>
-                                <Button
-                                    size="sm"
-                                    variant={selectedAccount === "all" ? "default" : "outline"}
-                                    onClick={() => setSelectedAccount("all")}
-                                    className="h-7 px-2.5 text-xs"
-                                >
-                                    All ({data.ad_accounts.length})
-                                </Button>
-                                {data.ad_accounts.map((acc) => (
-                                    <Button
-                                        key={acc.ad_account_id}
-                                        size="sm"
-                                        variant={selectedAccount === acc.ad_account_id ? "default" : "outline"}
-                                        onClick={() => setSelectedAccount(acc.ad_account_id)}
-                                        className="h-7 px-2.5 text-xs gap-1"
-                                    >
-                                        <span>{acc.name}</span>
-                                        <span className="opacity-70 text-[10px]">{fmtUsd(acc.spend_usd, 0)}</span>
-                                    </Button>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* Brand / Category Pills */}
-                        {data && data.available_brands.length > 0 && (
-                            <div className="flex items-center gap-1 flex-wrap">
-                                <span className="text-[11px] text-muted-foreground ml-1">Brand:</span>
-                                <Button
-                                    size="sm"
-                                    variant={selectedBrand === "all" ? "default" : "outline"}
-                                    onClick={() => setSelectedBrand("all")}
-                                    className="h-7 px-2 text-xs"
-                                >
-                                    All
-                                </Button>
-                                {data.available_brands.map((brand) => (
-                                    <Button
-                                        key={brand}
-                                        size="sm"
-                                        variant={selectedBrand === brand ? "default" : "outline"}
-                                        onClick={() => setSelectedBrand(brand)}
-                                        className="h-7 px-2 text-xs"
-                                    >
-                                        {brand}
-                                    </Button>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* Returning Leads Toggle */}
-                        <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
-                            <input
-                                type="checkbox"
-                                checked={includeReturning}
-                                onChange={(e) => setIncludeReturning(e.target.checked)}
-                                className="rounded border-input"
-                            />
-                            Include returning leads
-                        </label>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* 6 Unified KPI Cards (Meta + CRM) */}
+            {/* 6 Analyst KPI Cards (Clear Meta vs CRM Separation) */}
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
                 <Card>
-                    <CardContent className="pt-4 pb-3.5">
+                    <CardContent className="pt-3.5 pb-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
                             <span>Total Spend</span>
                             <DollarSign className="h-3.5 w-3.5 text-emerald-600" />
@@ -637,61 +768,59 @@ export function CampaignsAnalysisTab({
                             {fmtUsd(kpis.spend)}
                         </div>
                         <div className="text-[11px] text-muted-foreground mt-0.5">
-                            {kpis.estAny ? "Includes est. budget" : "Exact Meta USD"}
+                            {kpis.estAny ? "Includes est. budget" : `Exact Meta (${displayCurrency})`}
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card>
-                    <CardContent className="pt-4 pb-3.5">
+                    <CardContent className="pt-3.5 pb-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
-                            <span>Impr · CTR</span>
-                            <Eye className="h-3.5 w-3.5 text-blue-600" />
+                            <span>Meta Leads</span>
+                            <TrendingUp className="h-3.5 w-3.5 text-blue-600" />
                         </div>
-                        <div className="mt-1 text-xl font-bold tabular-nums">
-                            {fmtInt(kpis.impr)}
+                        <div className="mt-1 text-xl font-bold tabular-nums text-blue-700 dark:text-blue-400">
+                            {fmtInt(kpis.metaLeads)}
                         </div>
                         <div className="text-[11px] text-muted-foreground mt-0.5">
-                            CTR {kpis.ctr !== null ? `${kpis.ctr.toFixed(2)}%` : "—"} · CPM {fmtUsd(kpis.cpm)}
+                            Meta CPL {fmtUsd(kpis.metaCpl)}
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card>
-                    <CardContent className="pt-4 pb-3.5">
+                    <CardContent className="pt-3.5 pb-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
-                            <span>CRM / Meta Leads</span>
+                            <span>CRM Leads</span>
                             <Users className="h-3.5 w-3.5 text-indigo-600" />
                         </div>
                         <div className="mt-1 text-xl font-bold tabular-nums">
                             {fmtInt(kpis.crmLeads)}
-                            <span className="text-xs font-normal text-muted-foreground ml-1.5">
-                                / {fmtInt(kpis.metaLeads)} Meta
-                            </span>
                         </div>
                         <div className="text-[11px] text-muted-foreground mt-0.5">
-                            {fmtInt(kpis.interested)} interested ({kpis.crmLeads > 0 ? `${((kpis.interested / kpis.crmLeads) * 100).toFixed(0)}%` : "0%"})
+                            CRM CPL {fmtUsd(kpis.blendedCpl)} · {kpis.crmLeads > 0 ? `${((kpis.interested / kpis.crmLeads) * 100).toFixed(0)}%` : "0%"} int.
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card>
-                    <CardContent className="pt-4 pb-3.5">
+                    <CardContent className="pt-3.5 pb-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
-                            <span>Blended CPL</span>
-                            <TrendingUp className="h-3.5 w-3.5 text-violet-600" />
+                            <span>Delivery</span>
+                            <Eye className="h-3.5 w-3.5 text-violet-600" />
                         </div>
                         <div className="mt-1 text-xl font-bold tabular-nums">
-                            {fmtUsd(kpis.blendedCpl)}
+                            {kpis.ctr !== null ? `${kpis.ctr.toFixed(2)}%` : "—"}
+                            <span className="text-xs font-normal text-muted-foreground ml-1">CTR</span>
                         </div>
                         <div className="text-[11px] text-muted-foreground mt-0.5">
-                            CPC {fmtUsd(kpis.cpc)} · {fmtInt(kpis.clicks)} clicks
+                            {fmtInt(kpis.impr)} impr · CPC {fmtUsd(kpis.cpc)}
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card>
-                    <CardContent className="pt-4 pb-3.5">
+                    <CardContent className="pt-3.5 pb-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
                             <span>Appts / Shows</span>
                             <Calendar className="h-3.5 w-3.5 text-amber-600" />
@@ -706,7 +835,7 @@ export function CampaignsAnalysisTab({
                 </Card>
 
                 <Card>
-                    <CardContent className="pt-4 pb-3.5">
+                    <CardContent className="pt-3.5 pb-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
                             <span>Sold Cars</span>
                             <Target className="h-3.5 w-3.5 text-emerald-600" />
@@ -1050,6 +1179,26 @@ export function CampaignsAnalysisTab({
                                                                                 </Link>
                                                                             </Button>
                                                                         )}
+                                                                    </div>
+
+                                                                    {/* End-to-End Funnel Conversion Strip (Meta → CRM → Sale) */}
+                                                                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                                                                        {[
+                                                                            { label: "Meta Leads", val: fmtInt(row.meta_leads), sub: row.meta_cpl ? `${fmtUsd(row.meta_cpl)} CPL` : "—", accent: "text-blue-700 dark:text-blue-400" },
+                                                                            { label: "CRM Leads", val: fmtInt(row.leads), sub: row.cpl ? `${fmtUsd(row.cpl)} CPL` : "—", accent: "text-foreground" },
+                                                                            { label: "Worked", val: fmtInt(row.worked), sub: fmtPct(row.worked_pct), accent: "text-foreground" },
+                                                                            { label: "Interested", val: fmtInt(row.interested), sub: fmtPct(row.interested_pct), accent: "text-indigo-600 dark:text-indigo-400" },
+                                                                            { label: "Stips", val: fmtInt(row.stips), sub: fmtPct(row.stips_pct), accent: "text-foreground" },
+                                                                            { label: "Appts Set", val: fmtInt(row.appt_set), sub: fmtPct(row.appt_set_pct), accent: "text-amber-600 dark:text-amber-400" },
+                                                                            { label: "Shows", val: fmtInt(row.showed_up), sub: `${fmtPct(row.show_rate_pct)} show`, accent: "text-amber-700 dark:text-amber-300" },
+                                                                            { label: "Sold", val: fmtInt(row.converted), sub: row.cost_per_sale ? `${fmtUsd(row.cost_per_sale)}/sale` : fmtPct(row.converted_pct), accent: "text-emerald-600 dark:text-emerald-400" },
+                                                                        ].map((step) => (
+                                                                            <div key={step.label} className="rounded-lg border bg-background px-2.5 py-2">
+                                                                                <div className="text-[10px] text-muted-foreground truncate">{step.label}</div>
+                                                                                <div className={`text-sm font-bold tabular-nums mt-0.5 ${step.accent}`}>{step.val}</div>
+                                                                                <div className="text-[10px] text-muted-foreground tabular-nums truncate">{step.sub}</div>
+                                                                            </div>
+                                                                        ))}
                                                                     </div>
 
                                                                     {/* Mini Daily Spend Trend Strip */}
