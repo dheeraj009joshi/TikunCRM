@@ -22,6 +22,7 @@ import {
     Landmark,
     Gauge,
     MessageSquareText,
+    ChevronDown,
 } from "lucide-react"
 import {
     Dialog,
@@ -36,6 +37,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
 import { EligibilityPanel } from "@/components/eligibility/eligibility-panel"
 import { useRole } from "@/hooks/use-role"
 import { useDealershipTimezone } from "@/hooks/use-dealership-timezone"
@@ -173,6 +175,7 @@ export function GuestFormModal({
     const [copiedMessage, setCopiedMessage] = React.useState(false)
     const [copyingMessage, setCopyingMessage] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
+    const [openSections, setOpenSections] = React.useState<Record<string, boolean>>({})
     const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
     const guestRef = React.useRef<Guest | null>(null)
     const qrContainerRef = React.useRef<HTMLButtonElement>(null)
@@ -222,6 +225,7 @@ export function GuestFormModal({
             setDealershipTimezone(null)
             setError(null)
             setSaveStatus("idle")
+            setOpenSections({})
             return
         }
 
@@ -606,63 +610,89 @@ export function GuestFormModal({
                         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                     </div>
                 ) : (
-                    <div className="space-y-5 px-6 py-5">
-                        {SECTIONS.map((section) => (
-                            <div key={section.title} className="space-y-3">
-                                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                    {section.title}
-                                </h3>
-                                <div className="grid grid-cols-2 gap-3">
-                                    {section.fields.map((f) => renderIconField(f, guest))}
-                                    {section.title === "Deal details" && (
-                                        <>
-                                            {renderIconField(
-                                                { key: "trade_in", label: "Trade-in", icon: Repeat },
-                                                guest
+                    <div className="space-y-3 px-6 py-5">
+                        {SECTIONS.map((section) => {
+                            const open = Boolean(openSections[section.title])
+                            return (
+                                <div key={section.title} className="overflow-hidden rounded-lg border">
+                                    <button
+                                        type="button"
+                                        className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-muted/40"
+                                        aria-expanded={open}
+                                        onClick={() =>
+                                            setOpenSections((prev) => ({
+                                                ...prev,
+                                                [section.title]: !prev[section.title],
+                                            }))
+                                        }
+                                    >
+                                        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                            {section.title}
+                                        </span>
+                                        <ChevronDown
+                                            className={cn(
+                                                "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                                                open && "rotate-180"
                                             )}
-                                            {renderIconField(
-                                                {
-                                                    key: "payoff",
-                                                    label: "Payoff",
-                                                    type: "number",
-                                                    icon: DollarSign,
-                                                },
-                                                guest
-                                            )}
-                                            {hasPayoffValue(guest) &&
-                                                renderIconField(
-                                                    {
-                                                        key: "payoff_bank",
-                                                        label: "Bank",
-                                                        icon: Landmark,
-                                                    },
-                                                    guest,
-                                                    "col-span-2"
+                                        />
+                                    </button>
+                                    {open && (
+                                        <div className="space-y-3 border-t px-3 py-3">
+                                            <div className="grid grid-cols-2 gap-3">
+                                                {section.fields.map((f) => renderIconField(f, guest))}
+                                                {section.title === "Deal details" && (
+                                                    <>
+                                                        {renderIconField(
+                                                            { key: "trade_in", label: "Trade-in", icon: Repeat },
+                                                            guest
+                                                        )}
+                                                        {renderIconField(
+                                                            {
+                                                                key: "payoff",
+                                                                label: "Payoff",
+                                                                type: "number",
+                                                                icon: DollarSign,
+                                                            },
+                                                            guest
+                                                        )}
+                                                        {hasPayoffValue(guest) &&
+                                                            renderIconField(
+                                                                {
+                                                                    key: "payoff_bank",
+                                                                    label: "Bank",
+                                                                    icon: Landmark,
+                                                                },
+                                                                guest,
+                                                                "col-span-2"
+                                                            )}
+                                                        {renderIconField(
+                                                            {
+                                                                key: "miles",
+                                                                label: "Miles",
+                                                                type: "number",
+                                                                icon: Gauge,
+                                                            },
+                                                            guest
+                                                        )}
+                                                    </>
                                                 )}
-                                            {renderIconField(
-                                                {
-                                                    key: "miles",
-                                                    label: "Miles",
-                                                    type: "number",
-                                                    icon: Gauge,
-                                                },
-                                                guest
+                                            </div>
+                                            {section.title === "Deal details" && (
+                                                <div className="space-y-1.5">
+                                                    <Label className="text-xs text-muted-foreground">Notes</Label>
+                                                    <Textarea
+                                                        rows={2}
+                                                        value={guest.notes ?? ""}
+                                                        onChange={(e) => setField("notes", e.target.value)}
+                                                        placeholder="Anything the showroom team should know…"
+                                                    />
+                                                </div>
                                             )}
-                                        </>
+                                        </div>
                                     )}
                                 </div>
-                            </div>
-                        ))}
-
-                        <div className="space-y-1.5">
-                            <Label className="text-xs text-muted-foreground">Notes</Label>
-                            <Textarea
-                                rows={2}
-                                value={guest.notes ?? ""}
-                                onChange={(e) => setField("notes", e.target.value)}
-                                placeholder="Anything the showroom team should know…"
-                            />
-                        </div>
+                            )
+                        })}
 
                         <div className="space-y-2">
                             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
