@@ -56,6 +56,11 @@ interface FormState {
     direction: "higher_better" | "lower_better"
     // select config
     options: SelectOption[]
+    // nested follow-up detail field
+    detail_enabled: boolean
+    detail_label: string
+    detail_placeholder: string
+    detail_show_when: "when_met" | "always"
     is_active: boolean
 }
 
@@ -74,29 +79,43 @@ const emptyForm: FormState = {
     max: "10000",
     direction: "higher_better",
     options: [],
+    detail_enabled: false,
+    detail_label: "",
+    detail_placeholder: "",
+    detail_show_when: "when_met",
     is_active: true,
 }
 
 function buildConfig(form: FormState): CriterionConfig {
+    let base: CriterionConfig = {}
     if (form.input_type === "number") {
         if (form.method === "scaled") {
-            return {
+            base = {
                 method: "scaled",
                 min: Number(form.min) || 0,
                 max: Number(form.max) || 0,
                 direction: form.direction,
             }
+        } else {
+            base = {
+                method: "threshold",
+                operator: form.operator,
+                threshold: Number(form.threshold) || 0,
+            }
         }
-        return {
-            method: "threshold",
-            operator: form.operator,
-            threshold: Number(form.threshold) || 0,
+    } else if (form.input_type === "select") {
+        base = { options: form.options }
+    }
+
+    if (form.detail_enabled) {
+        base.detail_field = {
+            enabled: true,
+            label: form.detail_label.trim() || undefined,
+            placeholder: form.detail_placeholder.trim() || undefined,
+            show_when: form.detail_show_when,
         }
     }
-    if (form.input_type === "select") {
-        return { options: form.options }
-    }
-    return {}
+    return base
 }
 
 function EligibilitySettingsInner() {
@@ -161,6 +180,10 @@ function EligibilitySettingsInner() {
             max: cfg.max != null ? String(cfg.max) : "10000",
             direction: cfg.direction === "lower_better" ? "lower_better" : "higher_better",
             options: cfg.options || [],
+            detail_enabled: Boolean(cfg.detail_field?.enabled),
+            detail_label: cfg.detail_field?.label || "",
+            detail_placeholder: cfg.detail_field?.placeholder || "",
+            detail_show_when: cfg.detail_field?.show_when === "always" ? "always" : "when_met",
             is_active: c.is_active,
         })
         setShowDialog(true)
@@ -269,6 +292,11 @@ function EligibilitySettingsInner() {
                                             {c.value_source === "auto" && (
                                                 <Badge variant="outline" className="text-[10px]">
                                                     <Sparkles className="h-3 w-3 mr-1" />auto: {c.auto_field}
+                                                </Badge>
+                                            )}
+                                            {c.config?.detail_field?.enabled && (
+                                                <Badge variant="outline" className="text-[10px] border-blue-200 bg-blue-50/70 text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+                                                    + detail{c.config.detail_field.label ? `: ${c.config.detail_field.label}` : ""}
                                                 </Badge>
                                             )}
                                             {!c.is_active && <Badge variant="destructive" className="text-[10px]">Inactive</Badge>}
@@ -484,6 +512,56 @@ function EligibilitySettingsInner() {
                                 )}
                             </div>
                         )}
+
+                        <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <Label className="text-sm">Nested follow-up detail field</Label>
+                                    <p className="text-xs text-muted-foreground">
+                                        Ask reps for extra context right under this question (e.g. &ldquo;Where is the license from?&rdquo; or &ldquo;What trade-in vehicle?&rdquo;).
+                                    </p>
+                                </div>
+                                <Switch
+                                    checked={form.detail_enabled}
+                                    onCheckedChange={(v) => setField("detail_enabled", v)}
+                                />
+                            </div>
+                            {form.detail_enabled && (
+                                <div className="space-y-3 border-t pt-3">
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs">Follow-up question / label</Label>
+                                        <Input
+                                            value={form.detail_label}
+                                            onChange={(e) => setField("detail_label", e.target.value)}
+                                            placeholder="e.g. Where is the license from? / What vehicle is the trade-in?"
+                                        />
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs">Placeholder example</Label>
+                                            <Input
+                                                value={form.detail_placeholder}
+                                                onChange={(e) => setField("detail_placeholder", e.target.value)}
+                                                placeholder="e.g. Georgia, Mexico, 2019 Civic..."
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label className="text-xs">When to show</Label>
+                                            <Select
+                                                value={form.detail_show_when}
+                                                onValueChange={(v) => setField("detail_show_when", v as "when_met" | "always")}
+                                            >
+                                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="when_met">When answered / Yes</SelectItem>
+                                                    <SelectItem value="always">Always visible</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
 
                         <div className="flex items-center justify-between">
                             <Label>Active</Label>

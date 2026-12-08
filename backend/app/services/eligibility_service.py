@@ -730,7 +730,13 @@ class EligibilityService:
         if is_met is not None:
             item.is_met = is_met
         if value is not None:
-            item.value = value
+            merged = dict(item.value or {})
+            for k, v in value.items():
+                if v is None or (k == "detail" and isinstance(v, str) and not v.strip()):
+                    merged.pop(k, None)
+                else:
+                    merged[k] = v.strip() if (k == "detail" and isinstance(v, str)) else v
+            item.value = merged or None
         item.is_override = is_override
         item.checked_by = user_id
         item.checked_at = utc_now()
@@ -770,6 +776,60 @@ class EligibilityService:
                 )
 
         return payload
+
+    @staticmethod
+    def format_assessment_summary(payload: dict, extra_note: Optional[str] = None) -> str:
+        """Build a clean, scannable qualification summary note from an assessment payload."""
+        score = int(round(float(payload.get("total_score") or 0)))
+        lines: List[str] = [f"Qualification Summary (Trust Score: {score}/100)"]
+
+        for item in payload.get("items") or []:
+            input_type = item.get("input_type")
+            val = item.get("value") or {}
+            detail = str(val.get("detail") or "").strip()
+            answer: Optional[str] = None
+
+            if input_type == EligibilityInputType.BOOLEAN.value:
+                if item.get("is_met"):
+                    answer = "Yes"
+                elif detail:
+                    answer = "No"
+            elif input_type == EligibilityInputType.SELECT.value:
+                opt_val = val.get("option")
+                if opt_val is not None and str(opt_val).strip() != "":
+                    options = (item.get("config") or {}).get("options") or []
+                    match = next((o for o in options if str(o.get("value")) == str(opt_val)), None)
+                    answer = str(match.get("label")) if match and match.get("label") else str(opt_val)
+            elif input_type == EligibilityInputType.NUMBER.value:
+                num = val.get("number")
+                if num is None and not item.get("is_override"):
+                    num = item.get("auto_value")
+                if num is not None:
+                    num_f = _to_float(num)
+                    if num_f is not None:
+                        if item.get("auto_field") == "down_payment" or "down" in (item.get("label") or "").lower():
+                            answer = f"${num_f:,.0f}" if num_f.is_integer() else f"${num_f:,.2f}"
+                        else:
+                            answer = f"{num_f:,.0f}" if num_f.is_integer() else f"{num_f:,.2f}"
+
+            if answer is None and not detail:
+                continue
+
+            if answer and detail:
+                lines.append(f"• {item['label']}: {answer} — {detail}")
+            elif answer:
+                lines.append(f"• {item['label']}: {answer}")
+            else:
+                lines.append(f"• {item['label']}: {detail}")
+
+        if len(lines) == 1:
+            lines.append("• No qualification items answered yet.")
+
+        if extra_note and extra_note.strip():
+            lines.append("")
+            lines.append(f"Notes: {extra_note.strip()}")
+
+        return "\n".join(lines)
 
     @staticmethod
     async def batch_guest_trust_by_lead_ids(

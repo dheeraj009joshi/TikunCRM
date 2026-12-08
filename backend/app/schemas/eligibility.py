@@ -111,3 +111,9 @@ class AssessmentItemUpdate(BaseModel):
     value: Optional[dict[str, Any]] = None
     # When omitted, the toggle is treated as a manual override.
     is_override: bool = True
+
+
+class LogSummaryRequest(BaseModel):
+    """Optional extra call note to append when logging a qualification summary."""
+    extra_note: Optional[str] = None
+

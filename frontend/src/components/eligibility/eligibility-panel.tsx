@@ -1,10 +1,21 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, Gauge } from "lucide-react"
+import {
+    Loader2,
+    Gauge,
+    CheckCircle2,
+    CornerDownRight,
+    Plus,
+    Send,
+    ClipboardCheck,
+    Pencil,
+} from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
     Select,
@@ -25,8 +36,16 @@ interface EligibilityPanelProps {
     entityId: string
     readOnly?: boolean
     title?: string
+    /** Compact / frameless mode for embedding inside the slide-over Call Sheet. */
+    variant?: "card" | "sheet"
+    /** Show the one-click "Log Summary to Timeline" footer (for leads/guests). */
+    showLogSummary?: boolean
     /** When provided, called with the latest total score after every change. */
     onScoreChange?: (score: number) => void
+    /** Called whenever the full assessment changes (so parent summary strip stays in sync). */
+    onAssessmentChange?: (assessment: EligibilityAssessment) => void
+    /** Called after a qualification summary note is logged to the timeline. */
+    onSummaryLogged?: () => void
     className?: string
 }
 
@@ -42,21 +61,21 @@ function scoreBand(score: number): string {
     return "Low"
 }
 
-function ScoreGauge({ score }: { score: number }) {
+function ScoreGauge({ score, compact = false }: { score: number; compact?: boolean }) {
     const pct = Math.max(0, Math.min(100, score))
     const radius = 42
     const circumference = 2 * Math.PI * radius
     const offset = circumference - (pct / 100) * circumference
     return (
-        <div className="relative h-28 w-28">
+        <div className={compact ? "relative h-16 w-16 shrink-0" : "relative h-24 w-24 shrink-0"}>
             <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-                <circle cx="50" cy="50" r={radius} fill="none" strokeWidth="8" className="stroke-muted" />
+                <circle cx="50" cy="50" r={radius} fill="none" strokeWidth="9" className="stroke-muted" />
                 <circle
                     cx="50"
                     cy="50"
                     r={radius}
                     fill="none"
-                    strokeWidth="8"
+                    strokeWidth="9"
                     strokeLinecap="round"
                     className={`${scoreColor(score)} transition-all duration-500`}
                     stroke="currentColor"
@@ -65,11 +84,106 @@ function ScoreGauge({ score }: { score: number }) {
                 />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className={`text-2xl font-bold ${scoreColor(score)}`}>{Math.round(score)}</span>
-                <span className="text-[10px] uppercase text-muted-foreground">{scoreBand(score)}</span>
+                <span className={`${compact ? "text-lg" : "text-2xl"} font-bold leading-none ${scoreColor(score)}`}>
+                    {Math.round(score)}
+                </span>
+                <span className="text-[9px] uppercase text-muted-foreground mt-0.5">{scoreBand(score)}</span>
             </div>
         </div>
     )
+}
+
+/** Resolve human-readable answer text for a single criterion (for summary chips & progress). */
+export function formatItemAnswer(item: AssessmentItemState): { answer: string | null; detail: string } {
+    const val = (item.value ?? {}) as Record<string, unknown>
+    const detail = typeof val.detail === "string" ? val.detail.trim() : ""
+    let answer: string | null = null
+
+    if (item.input_type === "boolean") {
+        if (item.is_met) answer = "Yes"
+        else if (detail) answer = "No"
+    } else if (item.input_type === "select") {
+        const optVal = val.option
+        if (optVal != null && String(optVal).trim() !== "") {
+            const match = (item.config.options ?? []).find((o) => String(o.value) === String(optVal))
+            answer = match?.label || String(optVal)
+        }
+    } else if (item.input_type === "number") {
+        const raw =
+            val.number != null
+                ? Number(val.number)
+                : !item.is_override && typeof item.auto_value === "number"
+                  ? item.auto_value
+                  : null
+        if (raw != null && !Number.isNaN(raw)) {
+            const isMoney =
+                item.auto_field === "down_payment" || item.label.toLowerCase().includes("down")
+            answer = isMoney ? `$${raw.toLocaleString()}` : raw.toLocaleString()
+        }
+    }
+    return { answer, detail }
+}
+
+/** Smart default detail prompt for common dealership fields even before admin configures Settings. */
+function resolveDetailFieldMeta(item: AssessmentItemState): {
+    configured: boolean
+    autoSuggest: boolean
+    label: string
+    placeholder: string
+    showWhen: "when_met" | "always"
+} {
+    const cfg = item.config?.detail_field
+    if (cfg?.enabled) {
+        return {
+            configured: true,
+            autoSuggest: false,
+            label: cfg.label || "Details",
+            placeholder: cfg.placeholder || "Add details...",
+            showWhen: cfg.show_when === "always" ? "always" : "when_met",
+        }
+    }
+    const lower = item.label.toLowerCase()
+    if (lower.includes("license")) {
+        return {
+            configured: false,
+            autoSuggest: true,
+            label: "Where is the license from?",
+            placeholder: "e.g. Georgia, Mexico, Passport...",
+            showWhen: "when_met",
+        }
+    }
+    if (lower.includes("trade")) {
+        return {
+            configured: false,
+            autoSuggest: true,
+            label: "What vehicle are they trading in?",
+            placeholder: "e.g. 2019 Honda Civic, 68k mi, runs well",
+            showWhen: "when_met",
+        }
+    }
+    return {
+        configured: false,
+        autoSuggest: false,
+        label: "Details",
+        placeholder: "Add follow-up detail...",
+        showWhen: "when_met",
+    }
+}
+
+function isItemAnsweredPositive(item: AssessmentItemState): boolean {
+    if (item.input_type === "boolean") return item.is_met
+    if (item.input_type === "select") {
+        const opt = (item.value?.option as string | undefined) ?? ""
+        if (!opt) return false
+        if (item.is_met) return true
+        // Even if weight is 0, treat positive selections (not "no"/"none") as answered
+        return !["no", "n", "none", "false", "0"].includes(opt.trim().toLowerCase())
+    }
+    if (item.input_type === "number") {
+        const num = item.value?.number ?? (!item.is_override ? item.auto_value : null)
+        return num != null && String(num).trim() !== ""
+    }
+    return false
 }
 
 function NumberCriterionInput({
@@ -113,7 +227,7 @@ function NumberCriterionInput({
             type="number"
             disabled={readOnly || isSaving}
             value={localValue}
-            className="mt-2 h-8 w-40"
+            className="mt-2 h-8 w-44"
             placeholder="Enter value"
             onChange={(e) => {
                 setLocalValue(e.target.value)
@@ -130,19 +244,101 @@ function NumberCriterionInput({
     )
 }
 
+function NestedDetailInput({
+    criterionId,
+    initialValue,
+    label,
+    placeholder,
+    readOnly,
+    isSaving,
+    onCommit,
+}: {
+    criterionId: string
+    initialValue: string
+    label: string
+    placeholder: string
+    readOnly: boolean
+    isSaving: boolean
+    onCommit: (detail: string) => void
+}) {
+    const [localDetail, setLocalDetail] = React.useState(initialValue)
+    const lastCommittedRef = React.useRef(initialValue)
+    const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    React.useEffect(() => {
+        setLocalDetail(initialValue)
+        lastCommittedRef.current = initialValue
+    }, [criterionId, initialValue])
+
+    React.useEffect(() => () => {
+        if (timerRef.current) clearTimeout(timerRef.current)
+    }, [])
+
+    const flushCommit = (val: string) => {
+        if (timerRef.current) clearTimeout(timerRef.current)
+        const trimmed = val.trim()
+        if (trimmed === lastCommittedRef.current.trim()) return
+        lastCommittedRef.current = trimmed
+        onCommit(trimmed)
+    }
+
+    const scheduleCommit = (val: string) => {
+        if (timerRef.current) clearTimeout(timerRef.current)
+        timerRef.current = setTimeout(() => flushCommit(val), 600)
+    }
+
+    return (
+        <div className="mt-2.5 ml-1 border-l-2 border-primary/35 pl-3">
+            <label className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground mb-1">
+                <CornerDownRight className="h-3 w-3 text-primary/70 shrink-0" />
+                <span>{label}</span>
+                {isSaving && <Loader2 className="h-2.5 w-2.5 animate-spin ml-1" />}
+            </label>
+            <Input
+                type="text"
+                disabled={readOnly}
+                value={localDetail}
+                placeholder={placeholder}
+                className="h-8 text-xs bg-background"
+                onChange={(e) => {
+                    setLocalDetail(e.target.value)
+                    scheduleCommit(e.target.value)
+                }}
+                onBlur={(e) => flushCommit(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                        e.currentTarget.blur()
+                    }
+                }}
+            />
+        </div>
+    )
+}
+
 export function EligibilityPanel({
     entityType,
     entityId,
     readOnly = false,
-    title = "Trust Score",
+    title = "Trust Score & Qualification",
+    variant = "card",
+    showLogSummary = false,
     onScoreChange,
+    onAssessmentChange,
+    onSummaryLogged,
     className,
 }: EligibilityPanelProps) {
     const [assessment, setAssessment] = React.useState<EligibilityAssessment | null>(null)
     const [isLoading, setIsLoading] = React.useState(true)
     const [savingId, setSavingId] = React.useState<string | null>(null)
+    const [openDetailIds, setOpenDetailIds] = React.useState<Set<string>>(new Set())
+    const [extraNote, setExtraNote] = React.useState("")
+    const [isLoggingSummary, setIsLoggingSummary] = React.useState(false)
+    const [loggedSuccess, setLoggedSuccess] = React.useState(false)
+
     const onScoreChangeRef = React.useRef(onScoreChange)
     onScoreChangeRef.current = onScoreChange
+    const onAssessmentChangeRef = React.useRef(onAssessmentChange)
+    onAssessmentChangeRef.current = onAssessmentChange
 
     const load = React.useCallback(async () => {
         setIsLoading(true)
@@ -150,6 +346,7 @@ export function EligibilityPanel({
             const data = await EligibilityService.getAssessment(entityType, entityId)
             setAssessment(data)
             onScoreChangeRef.current?.(data.total_score)
+            onAssessmentChangeRef.current?.(data)
         } catch (e) {
             console.error("Failed to load eligibility assessment", e)
         } finally {
@@ -161,7 +358,10 @@ export function EligibilityPanel({
         void load()
     }, [load])
 
-    const commit = async (criterionId: string, payload: { is_met?: boolean; value?: Record<string, unknown> | null }) => {
+    const commit = async (
+        criterionId: string,
+        payload: { is_met?: boolean; value?: Record<string, unknown> | null }
+    ) => {
         if (readOnly) return
         setSavingId(criterionId)
         try {
@@ -171,10 +371,28 @@ export function EligibilityPanel({
             })
             setAssessment(updated)
             onScoreChangeRef.current?.(updated.total_score)
+            onAssessmentChangeRef.current?.(updated)
         } catch (e) {
             console.error("Failed to update criterion", e)
         } finally {
             setSavingId(null)
+        }
+    }
+
+    const handleLogSummary = async () => {
+        if (readOnly || isLoggingSummary) return
+        setIsLoggingSummary(true)
+        setLoggedSuccess(false)
+        try {
+            await EligibilityService.logSummary(entityType, entityId, extraNote)
+            setExtraNote("")
+            setLoggedSuccess(true)
+            onSummaryLogged?.()
+            setTimeout(() => setLoggedSuccess(false), 3000)
+        } catch (e) {
+            console.error("Failed to log qualification summary", e)
+        } finally {
+            setIsLoggingSummary(false)
         }
     }
 
@@ -188,122 +406,411 @@ export function EligibilityPanel({
         return Array.from(map.entries())
     }, [assessment])
 
+    const summaryItems = React.useMemo(() => {
+        const out: { id: string; label: string; answer: string | null; detail: string }[] = []
+        for (const item of assessment?.items ?? []) {
+            const { answer, detail } = formatItemAnswer(item)
+            if (answer || detail) {
+                out.push({ id: item.criterion_id, label: item.label, answer, detail })
+            }
+        }
+        return out
+    }, [assessment])
+
+    const totalCount = assessment?.items.length ?? 0
+    const answeredCount = summaryItems.length
+
+    const body = isLoading ? (
+        <div className="flex h-32 items-center justify-center">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </div>
+    ) : !assessment || assessment.items.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+            No eligibility criteria configured. An admin or BDC agent can add them in Settings → Eligibility Criteria.
+        </p>
+    ) : (
+        <div className="space-y-4">
+            {/* Compact score + progress header */}
+            <div className="flex items-center gap-4 rounded-lg border bg-muted/20 p-3">
+                <ScoreGauge score={assessment.total_score} compact={variant === "sheet"} />
+                <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                            {answeredCount} of {totalCount} answered
+                        </span>
+                        <Badge variant="outline" className="text-[10px] tabular-nums">
+                            {Number(assessment.raw_points).toFixed(0)} / {Number(assessment.max_points).toFixed(0)} pts
+                        </Badge>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                            className="h-full rounded-full bg-primary transition-all duration-300"
+                            style={{ width: `${totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0}%` }}
+                        />
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                        Ask these while on the phone. Changes save automatically — no need to rewrite in Notes.
+                    </p>
+                </div>
+            </div>
+
+            {/* At-a-glance structured summary for managers */}
+            {summaryItems.length > 0 && (
+                <div className="rounded-lg border bg-background p-3 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        <ClipboardCheck className="h-3.5 w-3.5 text-primary" />
+                        <span>At a Glance</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                        {summaryItems.map((s) => (
+                            <span
+                                key={s.id}
+                                className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-xs"
+                            >
+                                <span className="font-medium text-foreground">{s.label}:</span>
+                                {s.answer && <span className="text-foreground/90">{s.answer}</span>}
+                                {s.detail && (
+                                    <span className="text-primary font-medium">
+                                        {s.answer ? `— ${s.detail}` : s.detail}
+                                    </span>
+                                )}
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* Criteria checklist */}
+            <div className="space-y-4">
+                {grouped.map(([category, items]) => (
+                    <div key={category} className="space-y-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                            {category}
+                        </p>
+                        <div className="space-y-2">
+                            {items.map((item) => {
+                                const detailMeta = resolveDetailFieldMeta(item)
+                                const existingDetail =
+                                    typeof item.value?.detail === "string" ? item.value.detail : ""
+                                const isPositive = isItemAnsweredPositive(item)
+                                const showDetailInput =
+                                    Boolean(existingDetail) ||
+                                    openDetailIds.has(item.criterion_id) ||
+                                    (detailMeta.configured &&
+                                        (detailMeta.showWhen === "always" || isPositive)) ||
+                                    (detailMeta.autoSuggest && isPositive)
+
+                                return (
+                                    <div
+                                        key={item.criterion_id}
+                                        className="rounded-lg border bg-background p-3 transition-colors hover:border-border/80"
+                                    >
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className="text-sm font-medium text-foreground">
+                                                        {item.label}
+                                                    </span>
+                                                    {Number(item.weight) > 0 && (
+                                                        <Badge variant="outline" className="text-[10px] font-normal">
+                                                            wt {Number(item.weight)}
+                                                        </Badge>
+                                                    )}
+                                                    {item.value_source === "auto" && item.auto_value != null && (
+                                                        <span className="text-[10px] text-muted-foreground">
+                                                            from data:{" "}
+                                                            {item.auto_field === "down_payment" &&
+                                                            typeof item.auto_value === "number"
+                                                                ? `$${Number(item.auto_value).toLocaleString()}`
+                                                                : String(item.auto_value)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {item.description && (
+                                                    <p className="text-xs text-muted-foreground mt-0.5">
+                                                        {item.description}
+                                                    </p>
+                                                )}
+
+                                                {/* Number input */}
+                                                {item.input_type === "number" && (
+                                                    <NumberCriterionInput
+                                                        item={item}
+                                                        readOnly={readOnly}
+                                                        isSaving={savingId === item.criterion_id}
+                                                        onCommit={(n) =>
+                                                            commit(item.criterion_id, { value: { number: n } })
+                                                        }
+                                                    />
+                                                )}
+
+                                                {/* Select dropdown */}
+                                                {item.input_type === "select" && (
+                                                    <Select
+                                                        disabled={readOnly || savingId === item.criterion_id}
+                                                        value={(item.value?.option as string | undefined) ?? ""}
+                                                        onValueChange={(v) =>
+                                                            commit(item.criterion_id, { value: { option: v } })
+                                                        }
+                                                    >
+                                                        <SelectTrigger className="mt-2 h-8 w-52">
+                                                            <SelectValue placeholder="Select answer..." />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            {(item.config.options ?? []).map((o) => (
+                                                                <SelectItem key={o.value} value={o.value}>
+                                                                    {o.label}
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectContent>
+                                                    </Select>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center gap-2 shrink-0 pt-0.5">
+                                                {Number(item.weight) > 0 && (
+                                                    <span className="text-xs tabular-nums text-muted-foreground">
+                                                        +{Number(item.points).toFixed(0)}
+                                                    </span>
+                                                )}
+                                                {item.input_type === "boolean" ? (
+                                                    savingId === item.criterion_id ? (
+                                                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                                                    ) : (
+                                                        <Checkbox
+                                                            checked={item.is_met}
+                                                            disabled={readOnly}
+                                                            onCheckedChange={(checked) =>
+                                                                commit(item.criterion_id, {
+                                                                    is_met: checked === true,
+                                                                })
+                                                            }
+                                                        />
+                                                    )
+                                                ) : (
+                                                    item.is_met && (
+                                                        <Badge variant="secondary" className="text-[10px]">
+                                                            met
+                                                        </Badge>
+                                                    )
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Nested follow-up detail input OR "+ Add detail" button */}
+                                        {showDetailInput ? (
+                                            <NestedDetailInput
+                                                criterionId={item.criterion_id}
+                                                initialValue={existingDetail}
+                                                label={detailMeta.label}
+                                                placeholder={detailMeta.placeholder}
+                                                readOnly={readOnly}
+                                                isSaving={savingId === item.criterion_id}
+                                                onCommit={(detail) =>
+                                                    commit(item.criterion_id, { value: { detail } })
+                                                }
+                                            />
+                                        ) : (
+                                            !readOnly && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setOpenDetailIds((prev) => {
+                                                            const next = new Set(prev)
+                                                            next.add(item.criterion_id)
+                                                            return next
+                                                        })
+                                                    }
+                                                    className="mt-2 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary transition-colors"
+                                                >
+                                                    <Plus className="h-3 w-3" />
+                                                    Add detail
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            {/* One-click Log Summary to Activity Timeline */}
+            {showLogSummary && !readOnly && (
+                <div className="rounded-lg border bg-muted/20 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                            Post Summary to Activity Timeline
+                        </span>
+                        {loggedSuccess && (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Logged to timeline
+                            </span>
+                        )}
+                    </div>
+                    <Textarea
+                        rows={2}
+                        value={extraNote}
+                        onChange={(e) => setExtraNote(e.target.value)}
+                        placeholder="Optional extra call note (appended below the qualification answers)..."
+                        className="text-xs bg-background resize-none"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                            Posts all answered fields &amp; details as one clean timeline note.
+                        </span>
+                        <Button
+                            size="sm"
+                            onClick={handleLogSummary}
+                            disabled={isLoggingSummary}
+                            className="shrink-0 h-8 text-xs"
+                        >
+                            {isLoggingSummary ? (
+                                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                            ) : (
+                                <Send className="h-3.5 w-3.5 mr-1.5" />
+                            )}
+                            Log to Timeline
+                        </Button>
+                    </div>
+                </div>
+            )}
+        </div>
+    )
+
+    if (variant === "sheet") {
+        return <div className={className}>{body}</div>
+    }
+
     return (
         <Card className={className}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
                 <CardTitle className="text-base flex items-center gap-2">
                     <Gauge className="h-4 w-4" />
                     {title}
                 </CardTitle>
                 {assessment && (
-                    <Badge variant="outline" className="text-xs">
-                        {Number(assessment.raw_points).toFixed(0)} / {Number(assessment.max_points).toFixed(0)} pts
+                    <Badge variant="outline" className="text-xs tabular-nums">
+                        {Math.round(Number(assessment.total_score))}/100 · {answeredCount}/{totalCount}
                     </Badge>
                 )}
             </CardHeader>
-            <CardContent>
-                {isLoading ? (
-                    <div className="flex h-32 items-center justify-center">
-                        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                    </div>
-                ) : !assessment || assessment.items.length === 0 ? (
-                    <p className="py-6 text-center text-sm text-muted-foreground">
-                        No eligibility criteria configured. An admin or BDC agent can add them in Settings → Eligibility Criteria.
-                    </p>
-                ) : (
-                    <div className="space-y-4">
-                        <div className="flex items-center gap-4">
-                            <ScoreGauge score={assessment.total_score} />
-                            <div className="text-sm text-muted-foreground">
-                                Score reflects the weighted criteria below. Update them as you learn more about the customer.
-                            </div>
-                        </div>
-
-                        <div className="space-y-4">
-                            {grouped.map(([category, items]) => (
-                                <div key={category} className="space-y-2">
-                                    <p className="text-xs font-semibold uppercase text-muted-foreground">{category}</p>
-                                    <div className="space-y-2">
-                                        {items.map((item) => (
-                                            <div key={item.criterion_id} className="flex items-start gap-3 rounded-md border p-2.5">
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="text-sm font-medium">{item.label}</span>
-                                                        <Badge variant="outline" className="text-[10px]">wt {Number(item.weight)}</Badge>
-                                                        {item.value_source === "auto" && item.auto_value != null && (
-                                                            <span className="text-[10px] text-muted-foreground">
-                                                                from data:{" "}
-                                                                {item.auto_field === "down_payment" &&
-                                                                typeof item.auto_value === "number"
-                                                                    ? `$${Number(item.auto_value).toLocaleString()}`
-                                                                    : String(item.auto_value)}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {item.description && (
-                                                        <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
-                                                    )}
-
-                                                    {/* Number input */}
-                                                    {item.input_type === "number" && (
-                                                        <NumberCriterionInput
-                                                            item={item}
-                                                            readOnly={readOnly}
-                                                            isSaving={savingId === item.criterion_id}
-                                                            onCommit={(n) =>
-                                                                commit(item.criterion_id, { value: { number: n } })
-                                                            }
-                                                        />
-                                                    )}
-
-                                                    {/* Select dropdown */}
-                                                    {item.input_type === "select" && (
-                                                        <Select
-                                                            disabled={readOnly || savingId === item.criterion_id}
-                                                            value={(item.value?.option as string | undefined) ?? ""}
-                                                            onValueChange={(v) => commit(item.criterion_id, { value: { option: v } })}
-                                                        >
-                                                            <SelectTrigger className="mt-2 h-8 w-48">
-                                                                <SelectValue placeholder="Select" />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                {(item.config.options ?? []).map((o) => (
-                                                                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                                                                ))}
-                                                            </SelectContent>
-                                                        </Select>
-                                                    )}
-                                                </div>
-
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                    <span className="text-xs tabular-nums text-muted-foreground">
-                                                        +{Number(item.points).toFixed(0)}
-                                                    </span>
-                                                    {item.input_type === "boolean" ? (
-                                                        savingId === item.criterion_id ? (
-                                                            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                                                        ) : (
-                                                            <Checkbox
-                                                                checked={item.is_met}
-                                                                disabled={readOnly}
-                                                                onCheckedChange={(checked) =>
-                                                                    commit(item.criterion_id, { is_met: checked === true })
-                                                                }
-                                                            />
-                                                        )
-                                                    ) : (
-                                                        item.is_met && <Badge variant="secondary" className="text-[10px]">met</Badge>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </CardContent>
+            <CardContent>{body}</CardContent>
         </Card>
+    )
+}
+
+/**
+ * Compact at-a-glance card for the Lead Detail page so managers can read every
+ * structured qualification answer + nested detail without digging through notes.
+ */
+export function QualificationSummaryCard({
+    entityType,
+    entityId,
+    refreshKey = 0,
+    onOpenSheet,
+    readOnly = false,
+}: {
+    entityType: EligibilityEntityType
+    entityId: string
+    refreshKey?: number
+    onOpenSheet?: () => void
+    readOnly?: boolean
+}) {
+    const [assessment, setAssessment] = React.useState<EligibilityAssessment | null>(null)
+    const [isLoading, setIsLoading] = React.useState(true)
+
+    React.useEffect(() => {
+        let cancelled = false
+        setIsLoading(true)
+        EligibilityService.getAssessment(entityType, entityId)
+            .then((data) => {
+                if (!cancelled) setAssessment(data)
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setIsLoading(false)
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [entityType, entityId, refreshKey])
+
+    const answered = React.useMemo(() => {
+        const out: { id: string; label: string; answer: string | null; detail: string }[] = []
+        for (const item of assessment?.items ?? []) {
+            const { answer, detail } = formatItemAnswer(item)
+            if (answer || detail) {
+                out.push({ id: item.criterion_id, label: item.label, answer, detail })
+            }
+        }
+        return out
+    }, [assessment])
+
+    if (isLoading || !assessment || assessment.items.length === 0) {
+        return null
+    }
+
+    return (
+        <div className="rounded-lg border bg-card/80 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-2 min-w-0">
+                    <ClipboardCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+                    <span className="text-xs font-semibold text-foreground truncate">
+                        Qualification
+                    </span>
+                    <Badge variant="outline" className={`text-[10px] px-1.5 py-0 tabular-nums ${scoreColor(Number(assessment.total_score))}`}>
+                        {Math.round(Number(assessment.total_score))}/100
+                    </Badge>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {answered.length}/{assessment.items.length}
+                    </span>
+                </div>
+                {onOpenSheet && !readOnly && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2 text-[11px] text-primary hover:text-primary"
+                        onClick={onOpenSheet}
+                    >
+                        <Pencil className="h-3 w-3 mr-1" />
+                        {answered.length > 0 ? "Edit" : "Qualify"}
+                    </Button>
+                )}
+            </div>
+            {answered.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                    No qualification details recorded yet. Click{" "}
+                    <button
+                        type="button"
+                        onClick={onOpenSheet}
+                        className="font-medium text-primary hover:underline"
+                    >
+                        Qualify
+                    </button>{" "}
+                    while on the phone.
+                </p>
+            ) : (
+                <div className="flex flex-wrap gap-1.5">
+                    {answered.map((s) => (
+                        <span
+                            key={s.id}
+                            className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[11px] leading-snug"
+                        >
+                            <span className="font-medium text-muted-foreground">{s.label}:</span>
+                            {s.answer && <span className="font-medium text-foreground">{s.answer}</span>}
+                            {s.detail && (
+                                <span className="text-primary font-medium">
+                                    {s.answer ? `(${s.detail})` : s.detail}
+                                </span>
+                            )}
+                        </span>
+                    ))}
+                </div>
+            )}
+        </div>
     )
 }

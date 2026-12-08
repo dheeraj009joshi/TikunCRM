@@ -16,6 +16,13 @@ export interface SelectOption {
     fraction: number
 }
 
+export interface DetailFieldConfig {
+    enabled: boolean
+    label?: string
+    placeholder?: string
+    show_when?: "when_met" | "always"
+}
+
 export interface CriterionConfig {
     method?: "threshold" | "scaled"
     operator?: "gte" | "lte" | "gt" | "lt" | "eq"
@@ -24,6 +31,7 @@ export interface CriterionConfig {
     max?: number
     direction?: "higher_better" | "lower_better"
     options?: SelectOption[]
+    detail_field?: DetailFieldConfig
 }
 
 export interface EligibilityCriterion {
@@ -134,6 +142,18 @@ export const EligibilityService = {
         const res = await apiClient.put(
             `${PREFIX}/assessment/${entityType}/${entityId}/items/${criterionId}`,
             payload
+        )
+        return res.data
+    },
+
+    async logSummary(
+        entityType: EligibilityEntityType,
+        entityId: string,
+        extraNote?: string
+    ): Promise<{ message: string; content: string; activity_id: string }> {
+        const res = await apiClient.post(
+            `${PREFIX}/assessment/${entityType}/${entityId}/log-summary`,
+            { extra_note: extraNote?.trim() || null }
         )
         return res.data
     },

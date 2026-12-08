@@ -22,6 +22,7 @@ from app.schemas.eligibility import (
     CriterionReorder,
     CriterionResponse,
     CriterionUpdate,
+    LogSummaryRequest,
 )
 from app.services.eligibility_service import EligibilityService
 
@@ -193,3 +194,68 @@ async def set_assessment_item(
             logger.warning(f"Failed to emit eligibility update event: {e}")
 
     return payload
+
+
+@router.post("/assessment/{entity_type}/{entity_id}/log-summary")
+async def log_assessment_summary(
+    entity_type: str,
+    entity_id: UUID,
+    body: LogSummaryRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+) -> Any:
+    """Post a structured Qualification Summary note to the lead's Activity Timeline."""
+    if entity_type not in _VALID_ENTITY_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid entity type")
+
+    payload = await EligibilityService.build_assessment_payload(db, entity_type, entity_id)
+    summary_text = EligibilityService.format_assessment_summary(
+        payload, extra_note=body.extra_note
+    )
+
+    from sqlalchemy import select as sa_select
+    from app.models.lead import Lead
+
+    lead_id: Optional[UUID] = None
+    if entity_type == "lead":
+        lead_id = entity_id
+    elif entity_type == "guest":
+        from app.models.guest import Guest
+        gres = await db.execute(sa_select(Guest.lead_id).where(Guest.id == entity_id).limit(1))
+        lead_id = gres.scalar_one_or_none()
+
+    if not lead_id:
+        raise HTTPException(status_code=404, detail="No linked lead found for timeline summary")
+
+    lres = await db.execute(sa_select(Lead).where(Lead.id == lead_id))
+    lead = lres.scalar_one_or_none()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    from app.core.timezone import utc_now
+    from app.models.activity import Activity, ActivityType
+
+    performer_name = f"{current_user.first_name or ''} {current_user.last_name or ''}".strip() or current_user.email
+    note_activity = Activity(
+        type=ActivityType.NOTE_ADDED,
+        description=f"Qualification summary logged by {performer_name}",
+        user_id=current_user.id,
+        lead_id=lead.id,
+        dealership_id=lead.dealership_id or current_user.dealership_id,
+        meta_data={
+            "content": summary_text,
+            "performer_name": performer_name,
+            "is_reply": False,
+            "source": "qualification_summary",
+            "total_score": float(payload["total_score"]),
+        },
+    )
+    db.add(note_activity)
+    lead.last_activity_at = utc_now()
+    await db.commit()
+
+    return {
+        "message": "Qualification summary logged to timeline",
+        "content": summary_text,
+        "activity_id": str(note_activity.id),
+    }

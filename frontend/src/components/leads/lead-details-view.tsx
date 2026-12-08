@@ -37,6 +37,7 @@ import {
     Download,
     FileStack,
     Gauge,
+    ClipboardCheck,
     Upload,
     ExternalLink,
     FileText,
@@ -115,7 +116,7 @@ import { EmailComposerModal } from "@/components/emails/email-composer-modal"
 import { ScheduleFollowUpModal } from "@/components/follow-ups/schedule-follow-up-modal"
 import { EditFollowUpModal } from "@/components/follow-ups/edit-follow-up-modal"
 import { BookAppointmentModal } from "@/components/appointments/book-appointment-modal"
-import { EligibilityPanel } from "@/components/eligibility/eligibility-panel"
+import { EligibilityPanel, QualificationSummaryCard } from "@/components/eligibility/eligibility-panel"
 import { TrustScoreBadge } from "@/components/eligibility/trust-score-badge"
 import { GuestFormModal } from "@/components/guests/guest-form-modal"
 import { LeadCreditAppForm } from "@/components/credit-app/lead-credit-app-form"
@@ -537,6 +538,8 @@ export function LeadDetailsView({
     // Follow-up scheduling
     const [showScheduleFollowUp, setShowScheduleFollowUp] = React.useState(false)
     const [showLogContactModal, setShowLogContactModal] = React.useState(false)
+    const [showQualifySheet, setShowQualifySheet] = React.useState(false)
+    const [qualifyRefreshKey, setQualifyRefreshKey] = React.useState(0)
     
     // Appointment booking
     const [showBookAppointment, setShowBookAppointment] = React.useState(false)
@@ -2523,11 +2526,18 @@ export function LeadDetailsView({
                                         </span>
                                     )}
                                     {lead.guest_id && (
-                                        <TrustScoreBadge
-                                            score={lead.guest_trust_score}
-                                            label="Guest Trust"
-                                            className="text-xs px-2 py-0.5"
-                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowQualifySheet(true)}
+                                            className="inline-flex cursor-pointer"
+                                            title="Open Phone Qualification Sheet"
+                                        >
+                                            <TrustScoreBadge
+                                                score={lead.guest_trust_score}
+                                                label="Guest Trust"
+                                                className="text-xs px-2 py-0.5 hover:opacity-80 transition-opacity"
+                                            />
+                                        </button>
                                     )}
                                 </h1>
                                 </div>
@@ -2627,6 +2637,15 @@ export function LeadDetailsView({
                                     >
                                         <PhoneCall className="h-4 w-4 mr-2 shrink-0" />
                                         <span className="whitespace-nowrap">Log contact</span>
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        className="w-full h-10 rounded-lg border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary transition-all duration-200 hover:shadow-sm active:scale-[0.99]"
+                                        onClick={() => setShowQualifySheet(true)}
+                                        title="Open Phone Qualification & Trust Score sheet"
+                                    >
+                                        <ClipboardCheck className="h-4 w-4 mr-2 shrink-0" />
+                                        <span className="whitespace-nowrap">Qualify on Call</span>
                                     </Button>
                                     {getLeadPhone(lead) && (
                                         <div className="grid grid-cols-2 gap-2 w-full">
@@ -3887,6 +3906,15 @@ export function LeadDetailsView({
                                             {lens.label}
                                         </button>
                                     ))}
+                                </div>
+                                <div className="mb-3">
+                                    <QualificationSummaryCard
+                                        entityType={lead.guest_id ? "guest" : "lead"}
+                                        entityId={lead.guest_id || leadId}
+                                        refreshKey={qualifyRefreshKey}
+                                        readOnly={isMentionOnly}
+                                        onOpenSheet={() => setShowQualifySheet(true)}
+                                    />
                                 </div>
                                 {isLoadingActivities ? (
                                     <div className="flex items-center justify-center py-12">
@@ -5369,7 +5397,9 @@ export function LeadDetailsView({
                                 <EligibilityPanel
                                     entityType={lead.guest_id ? "guest" : "lead"}
                                     entityId={lead.guest_id || leadId}
-                                    title={lead.guest_id ? "Guest Trust Score" : undefined}
+                                    title={lead.guest_id ? "Guest Trust Score & Qualification" : undefined}
+                                    readOnly={isMentionOnly}
+                                    showLogSummary={!isMentionOnly}
                                     onScoreChange={(score) => {
                                         setLead((prev) =>
                                             prev
@@ -5377,9 +5407,52 @@ export function LeadDetailsView({
                                                 : prev
                                         )
                                     }}
+                                    onAssessmentChange={() => setQualifyRefreshKey((k) => k + 1)}
+                                    onSummaryLogged={() => {
+                                        fetchActivities()
+                                        setQualifyRefreshKey((k) => k + 1)
+                                    }}
                                 />
                             </TabsContent>
                         </Tabs>
+
+                        {/* Phone Qualification Slide-Over Sheet — one place to ask questions while on a call */}
+                        <Dialog open={showQualifySheet} onOpenChange={setShowQualifySheet}>
+                            <DialogContent className="fixed right-0 top-0 bottom-0 left-auto translate-x-0 translate-y-0 h-screen max-h-screen w-full sm:max-w-xl rounded-none sm:rounded-l-xl flex flex-col p-0 gap-0 overflow-hidden">
+                                <DialogHeader className="px-5 py-4 border-b shrink-0 bg-muted/20">
+                                    <DialogTitle className="text-base flex items-center gap-2 pr-8">
+                                        <ClipboardCheck className="h-4 w-4 text-primary shrink-0" />
+                                        <span className="truncate">
+                                            Phone Qualification — {getLeadFullName(lead)}
+                                        </span>
+                                    </DialogTitle>
+                                    <DialogDescription className="text-xs">
+                                        Walk down the checklist while on the phone. Every answer &amp; nested detail saves automatically.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <div className="flex-1 overflow-y-auto px-5 py-4">
+                                    <EligibilityPanel
+                                        entityType={lead.guest_id ? "guest" : "lead"}
+                                        entityId={lead.guest_id || leadId}
+                                        variant="sheet"
+                                        readOnly={isMentionOnly}
+                                        showLogSummary={!isMentionOnly}
+                                        onScoreChange={(score) => {
+                                            setLead((prev) =>
+                                                prev
+                                                    ? { ...prev, guest_trust_score: score }
+                                                    : prev
+                                            )
+                                        }}
+                                        onAssessmentChange={() => setQualifyRefreshKey((k) => k + 1)}
+                                        onSummaryLogged={() => {
+                                            fetchActivities()
+                                            setQualifyRefreshKey((k) => k + 1)
+                                        }}
+                                    />
+                                </div>
+                            </DialogContent>
+                        </Dialog>
 
                         {/* Stips document viewer modal */}
                         <Dialog open={!!stipsViewDoc} onOpenChange={(open) => !open && setStipsViewDoc(null)}>
