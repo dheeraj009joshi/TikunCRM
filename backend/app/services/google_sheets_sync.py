@@ -283,12 +283,18 @@ async def auto_discover_campaign_mappings(
     """
     from app.core.access_scope import get_carvaminos_dealership_id
 
-    # Collect unique campaign names and their earliest created_time from the sheet
+    # Collect unique campaign names, their Meta campaign IDs (if present), and earliest created_time
     campaign_earliest: Dict[str, Optional[datetime]] = {}
+    campaign_meta_ids: Dict[str, str] = {}
     for row in rows:
         cname = _extract_campaign_name(row)
         if not cname:
             continue
+        raw_cid = str(row.get("campaign_id") or "").strip()
+        if raw_cid.lower().startswith("c:"):
+            raw_cid = raw_cid[2:].strip()
+        if raw_cid and cname not in campaign_meta_ids:
+            campaign_meta_ids[cname] = raw_cid
         created_dt = _parse_created_time(row.get("created_time", ""))
         if cname not in campaign_earliest:
             campaign_earliest[cname] = created_dt
@@ -304,22 +310,44 @@ async def auto_discover_campaign_mappings(
     if default_dealership_id is None:
         default_dealership_id = await get_carvaminos_dealership_id(session)
 
+    def _norm_camp(val: Optional[str]) -> str:
+        return (val or "").strip().strip("-_ ").lower()
+
     existing_patterns_lower = {
         (m.match_pattern or "").strip().lower() for m in existing_mappings
     }
+    existing_norm_names = set()
+    existing_meta_cids: Dict[str, CampaignMapping] = {}
+    for m in existing_mappings:
+        if m.match_pattern:
+            existing_norm_names.add(_norm_camp(m.match_pattern))
+        if m.display_name:
+            existing_norm_names.add(_norm_camp(m.display_name))
+        if getattr(m, "meta_campaign_id", None):
+            existing_meta_cids[str(m.meta_campaign_id).strip()] = m
+
     all_mappings = list(existing_mappings)
     auto_created = 0
 
     for cname, earliest_dt in campaign_earliest.items():
         if _is_invalid_campaign_name(cname):
             continue
+        # 1. Match by Meta campaign_id first (handles renamed Meta campaigns without duplicating)
+        row_meta_cid = campaign_meta_ids.get(cname)
+        if row_meta_cid and row_meta_cid in existing_meta_cids:
+            matched_meta = existing_meta_cids[row_meta_cid]
+            if matched_meta.started_at is None and earliest_dt is not None:
+                matched_meta.started_at = earliest_dt
+            continue
+
+        # 2. Match by existing pattern / display name (including trailing hyphen/space normalization)
         matched = find_matching_campaign(cname, all_mappings, include_inactive=True)
         if matched is not None:
             if matched.started_at is None and earliest_dt is not None:
                 matched.started_at = earliest_dt
             continue
 
-        if cname.lower() in existing_patterns_lower:
+        if cname.lower() in existing_patterns_lower or _norm_camp(cname) in existing_norm_names:
             continue
 
         new_mapping = CampaignMapping(
@@ -339,6 +367,7 @@ async def auto_discover_campaign_mappings(
         await ensure_current_version(session, new_mapping)
         all_mappings.append(new_mapping)
         existing_patterns_lower.add(cname.lower())
+        existing_norm_names.add(_norm_camp(cname))
         auto_created += 1
 
     if auto_created:
