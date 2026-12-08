@@ -19,7 +19,7 @@ import {
     Gauge,
 } from "lucide-react"
 import { GuestService, type GuestPublicProfile } from "@/services/guest-service"
-import type { AssessmentItemState } from "@/services/eligibility-service"
+import { extractItemDetails, type AssessmentItemState } from "@/services/eligibility-service"
 import { formatDateInDealershipTimezone, resolveDealershipTimezone } from "@/utils/timezone"
 
 function scoreColor(score: number): string {
@@ -197,36 +197,55 @@ export function GuestPublicClient({ token }: { token: string }) {
                                 </p>
                             </div>
                         </div>
-                        <div className="mt-3 space-y-1.5 border-t pt-3">
-                            {profile.eligibility.items.map((item) => (
-                                <div key={item.criterion_id} className="flex items-center justify-between text-sm">
-                                    <span className="text-gray-600">{item.label}</span>
-                                    {item.input_type === "boolean" ? (
-                                        item.is_met ? (
-                                            <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                                        ) : (
-                                            <XCircle className="h-5 w-5 text-rose-500" />
-                                        )
-                                    ) : (
-                                        (() => {
-                                            const v = itemValueLabel(item)
-                                            return (
-                                                <span
-                                                    className={
-                                                        !v.known
-                                                            ? "text-gray-400"
-                                                            : item.is_met
-                                                              ? "font-semibold text-emerald-600"
-                                                              : "font-medium text-gray-700"
-                                                    }
-                                                >
-                                                    {v.text}
-                                                </span>
-                                            )
-                                        })()
-                                    )}
-                                </div>
-                            ))}
+                        <div className="mt-3 space-y-2 border-t pt-3">
+                            {profile.eligibility.items.map((item) => {
+                                const details = extractItemDetails(item.config, item.value)
+                                return (
+                                    <div key={item.criterion_id} className="space-y-1">
+                                        <div className="flex items-center justify-between text-sm">
+                                            <span className="text-gray-600">{item.label}</span>
+                                            {item.input_type === "boolean" ? (
+                                                item.is_met ? (
+                                                    <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                                                ) : (
+                                                    <XCircle className="h-5 w-5 text-rose-500" />
+                                                )
+                                            ) : (
+                                                (() => {
+                                                    const v = itemValueLabel(item)
+                                                    return (
+                                                        <span
+                                                            className={
+                                                                !v.known
+                                                                    ? "text-gray-400"
+                                                                    : item.is_met
+                                                                      ? "font-semibold text-emerald-600"
+                                                                      : "font-medium text-gray-700"
+                                                            }
+                                                        >
+                                                            {v.text}
+                                                        </span>
+                                                    )
+                                                })()
+                                            )}
+                                        </div>
+                                        {details.length > 0 && (
+                                            <div className="ml-2 border-l-2 border-blue-200 pl-2.5 space-y-0.5">
+                                                {details.map((d) => (
+                                                    <div key={d.id} className="flex items-baseline justify-between gap-2 text-xs">
+                                                        {d.label ? (
+                                                            <span className="text-gray-500">{d.label}</span>
+                                                        ) : (
+                                                            <span className="text-gray-400">Detail</span>
+                                                        )}
+                                                        <span className="font-medium text-gray-800 text-right">{d.value}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                )
+                            })}
                         </div>
                     </div>
                 )}

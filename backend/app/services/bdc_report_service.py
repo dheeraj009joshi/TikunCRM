@@ -111,6 +111,7 @@ EXPORT_HEADERS = [
     "Appt Count",
     "Showroom Check-in",
     "Guest Trust Score",
+    "Qualification Details",
     "Guest QR URL",
     "Guest Auto-Generated",
     "Guest QR",
@@ -170,6 +171,7 @@ class BdcReportRow:
     showroom_check_in: str
     lead_trust_score: Optional[float]
     guest_trust_score: Optional[float]
+    qualification_details: str
     guest_qr_url: str
     guest_auto_generated: bool
     share_token: Optional[str] = None
@@ -397,8 +399,57 @@ class BdcReportService:
             if g.lead_id and g.lead_id not in guests_by_lead:
                 guests_by_lead[g.lead_id] = g
 
+        from app.services.eligibility_service import EligibilityService
+
+        def _format_assessment_line(assessment: Optional[EligibilityAssessment]) -> str:
+            if not assessment or not assessment.items:
+                return ""
+            parts: List[str] = []
+            sorted_items = sorted(
+                [it for it in assessment.items if it.criterion is not None],
+                key=lambda it: (it.criterion.display_order, it.criterion.label),
+            )
+            for it in sorted_items:
+                crit = it.criterion
+                val = it.value or {}
+                detail_text = EligibilityService.format_item_details_text(crit.config, val)
+                ans: Optional[str] = None
+                if crit.input_type == "boolean":
+                    if it.is_met:
+                        ans = "Yes"
+                    elif detail_text:
+                        ans = "No"
+                elif crit.input_type == "select":
+                    opt_val = val.get("option")
+                    if opt_val is not None and str(opt_val).strip() != "":
+                        opts = (crit.config or {}).get("options") or []
+                        m = next((o for o in opts if str(o.get("value")) == str(opt_val)), None)
+                        ans = str(m.get("label")) if m and m.get("label") else str(opt_val)
+                elif crit.input_type == "number":
+                    num = val.get("number")
+                    if num is not None:
+                        try:
+                            nf = float(num)
+                            if crit.auto_field == "down_payment" or "down" in (crit.label or "").lower():
+                                ans = f"${nf:,.0f}" if nf.is_integer() else f"${nf:,.2f}"
+                            else:
+                                ans = f"{nf:,.0f}" if nf.is_integer() else f"{nf:,.2f}"
+                        except (TypeError, ValueError):
+                            ans = str(num)
+                if ans is None and not detail_text:
+                    continue
+                if ans and detail_text:
+                    parts.append(f"{crit.label}: {ans} ({detail_text})")
+                elif ans:
+                    parts.append(f"{crit.label}: {ans}")
+                else:
+                    parts.append(f"{crit.label}: {detail_text}")
+            return " | ".join(parts)
+
         lead_scores: Dict[UUID, float] = {}
+        lead_qual_details: Dict[UUID, str] = {}
         guest_scores: Dict[UUID, float] = {}
+        guest_qual_details: Dict[UUID, str] = {}
         guest_ids = [g.id for g in guests_by_lead.values()]
         if lead_ids:
             lr = await db.execute(
@@ -409,6 +460,7 @@ class BdcReportService:
             )
             for a in lr.scalars().all():
                 lead_scores[a.entity_id] = float(a.total_score)
+                lead_qual_details[a.entity_id] = _format_assessment_line(a)
         if guest_ids:
             gr = await db.execute(
                 select(EligibilityAssessment).where(
@@ -418,6 +470,7 @@ class BdcReportService:
             )
             for a in gr.scalars().all():
                 guest_scores[a.entity_id] = float(a.total_score)
+                guest_qual_details[a.entity_id] = _format_assessment_line(a)
 
         frontend = settings.frontend_url.rstrip("/")
         rows: List[BdcReportRow] = []
@@ -493,6 +546,10 @@ class BdcReportService:
                     showroom_check_in="Yes" if lead.id in checked_in_leads else "No",
                     lead_trust_score=lead_scores.get(lead.id),
                     guest_trust_score=guest_trust,
+                    qualification_details=(
+                        (guest_qual_details.get(guest.id) if guest else "")
+                        or lead_qual_details.get(lead.id, "")
+                    ),
                     guest_qr_url=share_url,
                     guest_auto_generated=auto_generated,
                     share_token=share_token,
@@ -827,6 +884,7 @@ class BdcReportService:
                 row.appt_count,
                 row.showroom_check_in,
                 row.guest_trust_score if row.guest_trust_score is not None else "",
+                row.qualification_details,
                 row.guest_qr_url,
                 "Yes" if row.guest_auto_generated else "No",
                 "",
@@ -890,16 +948,18 @@ class BdcReportService:
 
     @staticmethod
     def _format_trust_score_pdf(row: BdcReportRow) -> str:
-        if row.guest_trust_score is not None:
-            return f"{int(round(row.guest_trust_score))}"
-        return "—"
+        score_str = f"<b>{int(round(row.guest_trust_score))}</b>" if row.guest_trust_score is not None else "—"
+        if row.qualification_details:
+            escaped = BdcReportService._pdf_escape(row.qualification_details)
+            return f"{score_str}<br/><font size='6' color='#475569'>{escaped}</font>"
+        return score_str
 
     @staticmethod
     def _pdf_column_widths() -> List[float]:
         from reportlab.lib.units import mm
 
-        # Must sum to PDF_CONTENT_WIDTH_MM
-        ratios = [14, 10, 9, 12, 9, 9, 8, 13, 7, 6, 5]
+        # Must sum to PDF_CONTENT_WIDTH_MM (extra room for Guest Trust + Qualification Details)
+        ratios = [12, 9, 8, 10, 8, 8, 7, 11, 16, 6, 5]
         total = sum(ratios)
         return [(PDF_CONTENT_WIDTH_MM * r / total) * mm for r in ratios]
 
@@ -1275,6 +1335,7 @@ class BdcReportService:
             "showroom_check_in": row.showroom_check_in,
             "lead_trust_score": row.lead_trust_score,
             "guest_trust_score": row.guest_trust_score,
+            "qualification_details": row.qualification_details,
             "guest_qr_url": row.guest_qr_url,
             "guest_auto_generated": row.guest_auto_generated,
         }

@@ -16,11 +16,22 @@ export interface SelectOption {
     fraction: number
 }
 
+export type DetailShowWhen = "when_met" | "when_answered" | "when_options" | "always"
+
 export interface DetailFieldConfig {
     enabled: boolean
     label?: string
     placeholder?: string
     show_when?: "when_met" | "always"
+}
+
+export interface DetailFieldItem {
+    id: string
+    label: string
+    placeholder?: string
+    show_when?: DetailShowWhen
+    /** For select criteria when show_when === "when_options", only show for these option values. */
+    show_for_options?: string[]
 }
 
 export interface CriterionConfig {
@@ -31,7 +42,85 @@ export interface CriterionConfig {
     max?: number
     direction?: "higher_better" | "lower_better"
     options?: SelectOption[]
+    /** Legacy single follow-up field (still supported). */
     detail_field?: DetailFieldConfig
+    /** Multiple nested follow-up fields per criterion. */
+    detail_fields?: DetailFieldItem[]
+}
+
+/** Normalize both multi `detail_fields` and legacy single `detail_field` into one list. */
+export function getConfiguredDetailFields(config?: CriterionConfig | null): DetailFieldItem[] {
+    if (!config) return []
+    if (Array.isArray(config.detail_fields) && config.detail_fields.length > 0) {
+        return config.detail_fields.filter((f) => f && f.id)
+    }
+    if (config.detail_field?.enabled) {
+        return [
+            {
+                id: "default",
+                label: config.detail_field.label || "Details",
+                placeholder: config.detail_field.placeholder || "",
+                show_when: config.detail_field.show_when === "always" ? "always" : "when_met",
+            },
+        ]
+    }
+    return []
+}
+
+/** Extract ordered (label, text) pairs for all filled nested follow-up details on an item. */
+export function extractItemDetails(
+    config?: CriterionConfig | null,
+    value?: Record<string, unknown> | null
+): { id: string; label: string; value: string }[] {
+    if (!value || typeof value !== "object") return []
+    const pairs: { id: string; label: string; value: string }[] = []
+    const seen = new Set<string>()
+    const configured = getConfiguredDetailFields(config)
+
+    const detailsMap =
+        value.details && typeof value.details === "object"
+            ? (value.details as Record<string, unknown>)
+            : null
+
+    if (detailsMap) {
+        for (const df of configured) {
+            const raw = detailsMap[df.id]
+            if (typeof raw === "string" && raw.trim()) {
+                pairs.push({ id: df.id, label: df.label || df.id, value: raw.trim() })
+                seen.add(df.id)
+            }
+        }
+        for (const [k, raw] of Object.entries(detailsMap)) {
+            if (!seen.has(k) && typeof raw === "string" && raw.trim()) {
+                pairs.push({ id: k, label: k === "default" ? "" : k, value: raw.trim() })
+                seen.add(k)
+            }
+        }
+    }
+
+    const legacy = typeof value.detail === "string" ? value.detail.trim() : ""
+    if (legacy && !pairs.some((p) => p.value === legacy)) {
+        const legacyLabel =
+            configured.length === 1
+                ? configured[0].label
+                : config?.detail_field?.label || ""
+        pairs.push({ id: "legacy", label: legacyLabel, value: legacy })
+    }
+
+    return pairs
+}
+
+/** Format all filled nested details into one clean human-readable string. */
+export function formatItemDetailsText(
+    config?: CriterionConfig | null,
+    value?: Record<string, unknown> | null
+): string {
+    const pairs = extractItemDetails(config, value)
+    if (pairs.length === 0) return ""
+    if (pairs.length === 1) {
+        return pairs[0].value
+    }
+    return pairs.map((p) => (p.label ? `${p.label}: ${p.value}` : p.value)).join(" · ")
 }
 
 export interface EligibilityCriterion {

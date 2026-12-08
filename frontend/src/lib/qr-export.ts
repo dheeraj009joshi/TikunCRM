@@ -399,10 +399,53 @@ type EligibilityItemForWhatsApp = {
     auto_value?: unknown
     config?: {
         options?: Array<{ label?: string; value?: string; fraction?: number }>
+        detail_field?: { enabled?: boolean; label?: string }
+        detail_fields?: Array<{ id?: string; label?: string }>
     } | null
 }
 
-/** Map trust-score / eligibility into clear WhatsApp Info lines. */
+function extractWhatsAppDetailText(item: EligibilityItemForWhatsApp): string {
+    const val = item.value
+    if (!val || typeof val !== "object") return ""
+    const parts: string[] = []
+    const seen = new Set<string>()
+    const configured = Array.isArray(item.config?.detail_fields) ? item.config!.detail_fields! : []
+
+    const detailsMap =
+        val.details && typeof val.details === "object"
+            ? (val.details as Record<string, unknown>)
+            : null
+
+    if (detailsMap) {
+        for (const df of configured) {
+            if (!df?.id) continue
+            const raw = detailsMap[df.id]
+            if (typeof raw === "string" && raw.trim()) {
+                parts.push(
+                    configured.length > 1 && df.label
+                        ? `${df.label}: ${raw.trim()}`
+                        : raw.trim()
+                )
+                seen.add(df.id)
+            }
+        }
+        for (const [k, raw] of Object.entries(detailsMap)) {
+            if (!seen.has(k) && typeof raw === "string" && raw.trim()) {
+                parts.push(k === "default" ? raw.trim() : `${k}: ${raw.trim()}`)
+                seen.add(k)
+            }
+        }
+    }
+
+    const legacy = typeof val.detail === "string" ? val.detail.trim() : ""
+    if (legacy && !parts.some((p) => p.includes(legacy))) {
+        parts.push(legacy)
+    }
+
+    return parts.join(" · ")
+}
+
+/** Map trust-score / eligibility into clear WhatsApp Info lines (including nested follow-up details). */
 export function eligibilityToWhatsAppInfoItems(
     assessment: { items?: EligibilityItemForWhatsApp[] } | null | undefined
 ): GuestWhatsAppInfoItem[] {
@@ -410,9 +453,13 @@ export function eligibilityToWhatsAppInfoItems(
 
     const items: GuestWhatsAppInfoItem[] = []
     for (const item of assessment.items) {
-        if (!item.is_met) continue
         const label = (item.label || "").trim()
         if (!label) continue
+        const detailText = extractWhatsAppDetailText(item)
+        const withDetail = (base: string) => (detailText ? `${base} (${detailText})` : base)
+
+        // Include items that are met OR have nested details filled (e.g. weight-0 Trade-In or Select with follow-ups)
+        if (!item.is_met && !detailText) continue
 
         const autoField = item.auto_field || ""
         const numFromValue =
@@ -428,18 +475,24 @@ export function eligibilityToWhatsAppInfoItems(
         const optionLabel = resolveSelectOptionLabel(optionValue, item.config?.options)
 
         if (autoField === "down_payment" || isDownPaymentLike(label)) {
-            // Skip here — caller resolves via resolveDownPaymentDisplay()
+            // Skip main amount (resolved via resolveDownPaymentDisplay), but keep extra detail if present
+            if (detailText) {
+                items.push({ emoji: "💵", text: `${label}: ${detailText}`, key: `${label} detail` })
+            }
             continue
         }
 
         if (autoField === "has_license" || isLicenseLike(label)) {
-            // Boolean / auto license flags → clear yes language
             const hasLicense =
                 item.auto_value === true ||
                 item.auto_value === "true" ||
                 item.is_met
-            if (hasLicense) {
-                items.push({ emoji: "🪪", text: "Has license", key: "has license" })
+            if (hasLicense || detailText) {
+                items.push({
+                    emoji: "🪪",
+                    text: withDetail(hasLicense ? "Has license" : label),
+                    key: "has license",
+                })
             }
             continue
         }
@@ -448,9 +501,11 @@ export function eligibilityToWhatsAppInfoItems(
             if (numFromValue != null) {
                 items.push({
                     emoji: "📊",
-                    text: `Credit score: ${numFromValue}`,
+                    text: withDetail(`Credit score: ${numFromValue}`),
                     key: "credit score",
                 })
+            } else if (detailText) {
+                items.push({ emoji: "📊", text: `${label}: ${detailText}`, key: "credit score" })
             }
             continue
         }
@@ -459,46 +514,57 @@ export function eligibilityToWhatsAppInfoItems(
             if (numFromValue != null) {
                 items.push({
                     emoji: "📍",
-                    text: `Distance to store: ${numFromValue} mi`,
+                    text: withDetail(`Distance to store: ${numFromValue} mi`),
                     key: "distance",
                 })
             }
             continue
         }
 
-        const emoji = documentEmoji(label)
+        const emoji = /trade/i.test(label) ? "🔄" : documentEmoji(label)
 
         if (item.input_type === "number" && numFromValue != null) {
             const moneyish = /payment|pay|price|amount|income|salary|budget/i.test(label)
             const valueText = moneyish ? formatMoney(numFromValue) || String(numFromValue) : String(numFromValue)
-            items.push({ emoji, text: `${label}: ${valueText}`, key: label })
+            items.push({ emoji, text: withDetail(`${label}: ${valueText}`), key: label })
             continue
         }
 
         if (item.input_type === "select") {
-            // Prefer human option label; never show cryptic codes like "t"
             if (optionLabel) {
-                items.push({ emoji, text: `${label}: ${optionLabel}`, key: label })
+                items.push({ emoji, text: withDetail(`${label}: ${optionLabel}`), key: label })
+            } else if (detailText) {
+                items.push({ emoji, text: `${label}: ${detailText}`, key: label })
             } else {
                 items.push({ emoji, text: `${label}: on file`, key: label })
             }
             continue
         }
 
-        // Boolean / checkbox criteria that are met
+        // Boolean / checkbox criteria
         if (item.input_type === "boolean" || item.input_type == null) {
             const lower = label.toLowerCase()
-            if (lower.startsWith("has ")) {
-                items.push({ emoji, text: label, key: label })
+            if (/trade/i.test(lower)) {
+                items.push({
+                    emoji: "🔄",
+                    text: detailText ? `Trade-in: ${detailText}` : "Has trade-in",
+                    key: "trade in",
+                })
+            } else if (lower.startsWith("has ")) {
+                items.push({ emoji, text: withDetail(label), key: label })
             } else if (/document|stip|id|ssn|insurance|proof|w2|pay stub|bank/i.test(lower)) {
-                items.push({ emoji, text: `${label} on file`, key: label })
+                items.push({ emoji, text: withDetail(`${label} on file`), key: label })
             } else {
-                items.push({ emoji, text: `Has ${label.charAt(0).toLowerCase()}${label.slice(1)}`, key: label })
+                items.push({
+                    emoji,
+                    text: withDetail(`Has ${label.charAt(0).toLowerCase()}${label.slice(1)}`),
+                    key: label,
+                })
             }
             continue
         }
 
-        items.push({ emoji, text: `${label}: yes`, key: label })
+        items.push({ emoji, text: withDetail(`${label}: yes`), key: label })
     }
     return items
 }

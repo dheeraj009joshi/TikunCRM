@@ -702,8 +702,15 @@ export default function BdcExportReportPage() {
                                             )}
                                         </TableCell>
                                         <TableCell className="text-sm">{row.showroom_check_in}</TableCell>
-                                        <TableCell className="text-sm tabular-nums">
-                                            {row.guest_trust_score != null ? Math.round(row.guest_trust_score) : "—"}
+                                        <TableCell className="text-sm tabular-nums max-w-[260px]">
+                                            <div className="font-medium">
+                                                {row.guest_trust_score != null ? Math.round(row.guest_trust_score) : "—"}
+                                            </div>
+                                            {row.qualification_details && (
+                                                <div className="text-[11px] text-muted-foreground leading-snug mt-0.5 line-clamp-2" title={row.qualification_details}>
+                                                    {row.qualification_details}
+                                                </div>
+                                            )}
                                         </TableCell>
                                         <TableCell>
                                             {row.guest_qr_url ? (

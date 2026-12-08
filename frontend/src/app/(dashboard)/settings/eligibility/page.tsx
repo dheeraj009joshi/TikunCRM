@@ -32,8 +32,11 @@ import { useOrgDealershipId } from "@/hooks/use-org-dealership"
 import {
     EligibilityService,
     AUTO_FIELD_OPTIONS,
+    getConfiguredDetailFields,
     type EligibilityCriterion,
     type CriterionConfig,
+    type DetailFieldItem,
+    type DetailShowWhen,
     type EligibilityInputType,
     type EligibilityValueSource,
     type SelectOption,
@@ -56,11 +59,8 @@ interface FormState {
     direction: "higher_better" | "lower_better"
     // select config
     options: SelectOption[]
-    // nested follow-up detail field
-    detail_enabled: boolean
-    detail_label: string
-    detail_placeholder: string
-    detail_show_when: "when_met" | "always"
+    // multiple nested follow-up detail fields
+    detail_fields: DetailFieldItem[]
     is_active: boolean
 }
 
@@ -79,10 +79,7 @@ const emptyForm: FormState = {
     max: "10000",
     direction: "higher_better",
     options: [],
-    detail_enabled: false,
-    detail_label: "",
-    detail_placeholder: "",
-    detail_show_when: "when_met",
+    detail_fields: [],
     is_active: true,
 }
 
@@ -107,13 +104,21 @@ function buildConfig(form: FormState): CriterionConfig {
         base = { options: form.options }
     }
 
-    if (form.detail_enabled) {
-        base.detail_field = {
-            enabled: true,
-            label: form.detail_label.trim() || undefined,
-            placeholder: form.detail_placeholder.trim() || undefined,
-            show_when: form.detail_show_when,
-        }
+    const cleanedFields = form.detail_fields
+        .map((f, idx) => ({
+            id: f.id || `field_${idx + 1}`,
+            label: (f.label || "").trim(),
+            placeholder: (f.placeholder || "").trim() || undefined,
+            show_when: f.show_when || (form.input_type === "boolean" ? "when_met" : "when_answered"),
+            show_for_options:
+                form.input_type === "select" && f.show_when === "when_options"
+                    ? (f.show_for_options || []).filter(Boolean)
+                    : undefined,
+        }))
+        .filter((f) => f.label.length > 0)
+
+    if (cleanedFields.length > 0) {
+        base.detail_fields = cleanedFields
     }
     return base
 }
@@ -180,10 +185,7 @@ function EligibilitySettingsInner() {
             max: cfg.max != null ? String(cfg.max) : "10000",
             direction: cfg.direction === "lower_better" ? "lower_better" : "higher_better",
             options: cfg.options || [],
-            detail_enabled: Boolean(cfg.detail_field?.enabled),
-            detail_label: cfg.detail_field?.label || "",
-            detail_placeholder: cfg.detail_field?.placeholder || "",
-            detail_show_when: cfg.detail_field?.show_when === "always" ? "always" : "when_met",
+            detail_fields: getConfiguredDetailFields(cfg),
             is_active: c.is_active,
         })
         setShowDialog(true)
@@ -248,6 +250,36 @@ function EligibilitySettingsInner() {
     const removeOption = (i: number) =>
         setField("options", form.options.filter((_, idx) => idx !== i))
 
+    const addDetailField = () => {
+        const defaultShowWhen: DetailShowWhen =
+            form.input_type === "boolean" ? "when_met" : "when_answered"
+        const newId = `f_${Date.now().toString(36)}_${form.detail_fields.length + 1}`
+        setField("detail_fields", [
+            ...form.detail_fields,
+            {
+                id: newId,
+                label: "",
+                placeholder: "",
+                show_when: defaultShowWhen,
+                show_for_options: [],
+            },
+        ])
+    }
+    const updateDetailField = (i: number, patch: Partial<DetailFieldItem>) =>
+        setField(
+            "detail_fields",
+            form.detail_fields.map((f, idx) => (idx === i ? { ...f, ...patch } : f))
+        )
+    const removeDetailField = (i: number) =>
+        setField("detail_fields", form.detail_fields.filter((_, idx) => idx !== i))
+    const toggleDetailOption = (fieldIdx: number, optValue: string) => {
+        const cur = form.detail_fields[fieldIdx]?.show_for_options ?? []
+        const next = cur.includes(optValue)
+            ? cur.filter((v) => v !== optValue)
+            : [...cur, optValue]
+        updateDetailField(fieldIdx, { show_for_options: next })
+    }
+
     if (isLoading) {
         return (
             <div className="flex h-[40vh] items-center justify-center">
@@ -294,11 +326,15 @@ function EligibilitySettingsInner() {
                                                     <Sparkles className="h-3 w-3 mr-1" />auto: {c.auto_field}
                                                 </Badge>
                                             )}
-                                            {c.config?.detail_field?.enabled && (
-                                                <Badge variant="outline" className="text-[10px] border-blue-200 bg-blue-50/70 text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
-                                                    + detail{c.config.detail_field.label ? `: ${c.config.detail_field.label}` : ""}
-                                                </Badge>
-                                            )}
+                                            {(() => {
+                                                const dfs = getConfiguredDetailFields(c.config)
+                                                if (dfs.length === 0) return null
+                                                return (
+                                                    <Badge variant="outline" className="text-[10px] border-blue-200 bg-blue-50/70 text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300">
+                                                        +{dfs.length} follow-up{dfs.length > 1 ? "s" : ""}: {dfs.map((d) => d.label).join(" · ")}
+                                                    </Badge>
+                                                )
+                                            })()}
                                             {!c.is_active && <Badge variant="destructive" className="text-[10px]">Inactive</Badge>}
                                         </div>
                                         {c.description && <p className="text-xs text-muted-foreground mt-0.5">{c.description}</p>}
@@ -516,49 +552,134 @@ function EligibilitySettingsInner() {
                         <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
                             <div className="flex items-center justify-between gap-3">
                                 <div>
-                                    <Label className="text-sm">Nested follow-up detail field</Label>
+                                    <Label className="text-sm">Nested follow-up fields</Label>
                                     <p className="text-xs text-muted-foreground">
-                                        Ask reps for extra context right under this question (e.g. &ldquo;Where is the license from?&rdquo; or &ldquo;What trade-in vehicle?&rdquo;).
+                                        Add one or more follow-up questions under this item (e.g. Year/Make/Model, Miles, Payoff, or License state).
                                     </p>
                                 </div>
-                                <Switch
-                                    checked={form.detail_enabled}
-                                    onCheckedChange={(v) => setField("detail_enabled", v)}
-                                />
+                                <Button type="button" variant="outline" size="sm" onClick={addDetailField}>
+                                    <Plus className="h-3.5 w-3.5" /> Add field
+                                </Button>
                             </div>
-                            {form.detail_enabled && (
-                                <div className="space-y-3 border-t pt-3">
-                                    <div className="space-y-1.5">
-                                        <Label className="text-xs">Follow-up question / label</Label>
-                                        <Input
-                                            value={form.detail_label}
-                                            onChange={(e) => setField("detail_label", e.target.value)}
-                                            placeholder="e.g. Where is the license from? / What vehicle is the trade-in?"
-                                        />
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div className="space-y-1.5">
-                                            <Label className="text-xs">Placeholder example</Label>
-                                            <Input
-                                                value={form.detail_placeholder}
-                                                onChange={(e) => setField("detail_placeholder", e.target.value)}
-                                                placeholder="e.g. Georgia, Mexico, 2019 Civic..."
-                                            />
-                                        </div>
-                                        <div className="space-y-1.5">
-                                            <Label className="text-xs">When to show</Label>
-                                            <Select
-                                                value={form.detail_show_when}
-                                                onValueChange={(v) => setField("detail_show_when", v as "when_met" | "always")}
-                                            >
-                                                <SelectTrigger><SelectValue /></SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="when_met">When answered / Yes</SelectItem>
-                                                    <SelectItem value="always">Always visible</SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </div>
-                                    </div>
+
+                            {form.detail_fields.length === 0 ? (
+                                <p className="rounded-md border border-dashed py-3 text-center text-xs text-muted-foreground">
+                                    No follow-up fields yet. Click &ldquo;Add field&rdquo; to ask for extra details.
+                                </p>
+                            ) : (
+                                <div className="space-y-3">
+                                    {form.detail_fields.map((df, i) => {
+                                        const showWhenValue: DetailShowWhen =
+                                            df.show_when ||
+                                            (form.input_type === "boolean" ? "when_met" : "when_answered")
+                                        return (
+                                            <div key={df.id} className="space-y-2.5 rounded-md border bg-background p-3">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                        Follow-up #{i + 1}
+                                                    </span>
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        className="h-6 w-6"
+                                                        onClick={() => removeDetailField(i)}
+                                                    >
+                                                        <X className="h-3.5 w-3.5" />
+                                                    </Button>
+                                                </div>
+                                                <div className="space-y-1.5">
+                                                    <Label className="text-xs">Question / label</Label>
+                                                    <Input
+                                                        className="h-8 text-xs"
+                                                        value={df.label}
+                                                        onChange={(e) => updateDetailField(i, { label: e.target.value })}
+                                                        placeholder="e.g. Year, Make, Model / Miles / What state is the license from?"
+                                                    />
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-2.5">
+                                                    <div className="space-y-1.5">
+                                                        <Label className="text-xs">Placeholder example</Label>
+                                                        <Input
+                                                            className="h-8 text-xs"
+                                                            value={df.placeholder || ""}
+                                                            onChange={(e) => updateDetailField(i, { placeholder: e.target.value })}
+                                                            placeholder="e.g. 2015 Toyota Corolla"
+                                                        />
+                                                    </div>
+                                                    <div className="space-y-1.5">
+                                                        <Label className="text-xs">When to show</Label>
+                                                        <Select
+                                                            value={showWhenValue}
+                                                            onValueChange={(v) =>
+                                                                updateDetailField(i, { show_when: v as DetailShowWhen })
+                                                            }
+                                                        >
+                                                            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                                                            <SelectContent>
+                                                                {form.input_type === "boolean" && (
+                                                                    <>
+                                                                        <SelectItem value="when_met">When checked (Yes)</SelectItem>
+                                                                        <SelectItem value="always">Always visible</SelectItem>
+                                                                    </>
+                                                                )}
+                                                                {form.input_type === "select" && (
+                                                                    <>
+                                                                        <SelectItem value="when_answered">When any option selected</SelectItem>
+                                                                        <SelectItem value="when_met">When positive / scored option</SelectItem>
+                                                                        <SelectItem value="when_options">Only for specific option(s)</SelectItem>
+                                                                        <SelectItem value="always">Always visible</SelectItem>
+                                                                    </>
+                                                                )}
+                                                                {form.input_type === "number" && (
+                                                                    <>
+                                                                        <SelectItem value="when_answered">When any number entered</SelectItem>
+                                                                        <SelectItem value="when_met">When threshold is met</SelectItem>
+                                                                        <SelectItem value="always">Always visible</SelectItem>
+                                                                    </>
+                                                                )}
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
+                                                </div>
+                                                {form.input_type === "select" && showWhenValue === "when_options" && (
+                                                    <div className="space-y-1.5 pt-1">
+                                                        <Label className="text-[11px] text-muted-foreground">
+                                                            Show this follow-up when rep selects:
+                                                        </Label>
+                                                        {form.options.length === 0 ? (
+                                                            <p className="text-[11px] text-amber-600">
+                                                                Add dropdown options above first so you can pick which ones trigger this field.
+                                                            </p>
+                                                        ) : (
+                                                            <div className="flex flex-wrap gap-1.5">
+                                                                {form.options
+                                                                    .filter((o) => o.value || o.label)
+                                                                    .map((opt) => {
+                                                                        const optVal = opt.value || opt.label
+                                                                        const selected = (df.show_for_options || []).includes(optVal)
+                                                                        return (
+                                                                            <button
+                                                                                key={optVal}
+                                                                                type="button"
+                                                                                onClick={() => toggleDetailOption(i, optVal)}
+                                                                                className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                                                                                    selected
+                                                                                        ? "border-primary bg-primary text-primary-foreground"
+                                                                                        : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
+                                                                                }`}
+                                                                            >
+                                                                                {opt.label || optVal}
+                                                                            </button>
+                                                                        )
+                                                                    })}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )
+                                    })}
                                 </div>
                             )}
                         </div>

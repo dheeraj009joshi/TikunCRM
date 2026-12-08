@@ -791,6 +791,7 @@ export interface BdcExportRow {
     showroom_check_in: string;
     lead_trust_score?: number | null;
     guest_trust_score?: number | null;
+    qualification_details?: string;
     guest_qr_url: string;
     guest_auto_generated: boolean;
 }

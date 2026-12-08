@@ -732,7 +732,18 @@ class EligibilityService:
         if value is not None:
             merged = dict(item.value or {})
             for k, v in value.items():
-                if v is None or (k == "detail" and isinstance(v, str) and not v.strip()):
+                if k == "details" and isinstance(v, dict):
+                    existing_details = dict(merged.get("details") or {})
+                    for dk, dv in v.items():
+                        if dv is None or (isinstance(dv, str) and not dv.strip()):
+                            existing_details.pop(dk, None)
+                        else:
+                            existing_details[dk] = dv.strip() if isinstance(dv, str) else dv
+                    if existing_details:
+                        merged["details"] = existing_details
+                    else:
+                        merged.pop("details", None)
+                elif v is None or (k == "detail" and isinstance(v, str) and not v.strip()):
                     merged.pop(k, None)
                 else:
                     merged[k] = v.strip() if (k == "detail" and isinstance(v, str)) else v
@@ -778,6 +789,55 @@ class EligibilityService:
         return payload
 
     @staticmethod
+    def extract_item_details(config: Optional[dict], value: Optional[dict]) -> List[Tuple[str, str]]:
+        """Extract ordered (label, text) pairs for all nested follow-up details on an item."""
+        if not value or not isinstance(value, dict):
+            return []
+        cfg = config or {}
+        pairs: List[Tuple[str, str]] = []
+        seen_keys: set = set()
+
+        details_map = value.get("details")
+        if isinstance(details_map, dict):
+            configured_fields = cfg.get("detail_fields") or []
+            if isinstance(configured_fields, list):
+                for df in configured_fields:
+                    if not isinstance(df, dict):
+                        continue
+                    fid = str(df.get("id") or "")
+                    if not fid:
+                        continue
+                    raw = details_map.get(fid)
+                    if raw is not None and str(raw).strip():
+                        pairs.append((str(df.get("label") or fid), str(raw).strip()))
+                        seen_keys.add(fid)
+            for dk, dv in details_map.items():
+                if dk not in seen_keys and dv is not None and str(dv).strip():
+                    pairs.append((str(dk), str(dv).strip()))
+
+        legacy_detail = value.get("detail")
+        if isinstance(legacy_detail, str) and legacy_detail.strip():
+            # Avoid duplicating if already migrated into details_map
+            if not any(v == legacy_detail.strip() for _, v in pairs):
+                legacy_label = ""
+                if isinstance(cfg.get("detail_field"), dict):
+                    legacy_label = str(cfg["detail_field"].get("label") or "").strip()
+                pairs.append((legacy_label, legacy_detail.strip()))
+
+        return pairs
+
+    @staticmethod
+    def format_item_details_text(config: Optional[dict], value: Optional[dict]) -> str:
+        """Format all nested details into a clean single-line string."""
+        pairs = EligibilityService.extract_item_details(config, value)
+        if not pairs:
+            return ""
+        if len(pairs) == 1:
+            lbl, txt = pairs[0]
+            return f"{lbl}: {txt}" if lbl else txt
+        return " · ".join(f"{lbl}: {txt}" if lbl else txt for lbl, txt in pairs)
+
+    @staticmethod
     def format_assessment_summary(payload: dict, extra_note: Optional[str] = None) -> str:
         """Build a clean, scannable qualification summary note from an assessment payload."""
         score = int(round(float(payload.get("total_score") or 0)))
@@ -786,13 +846,13 @@ class EligibilityService:
         for item in payload.get("items") or []:
             input_type = item.get("input_type")
             val = item.get("value") or {}
-            detail = str(val.get("detail") or "").strip()
+            detail_text = EligibilityService.format_item_details_text(item.get("config"), val)
             answer: Optional[str] = None
 
             if input_type == EligibilityInputType.BOOLEAN.value:
                 if item.get("is_met"):
                     answer = "Yes"
-                elif detail:
+                elif detail_text:
                     answer = "No"
             elif input_type == EligibilityInputType.SELECT.value:
                 opt_val = val.get("option")
@@ -812,15 +872,15 @@ class EligibilityService:
                         else:
                             answer = f"{num_f:,.0f}" if num_f.is_integer() else f"{num_f:,.2f}"
 
-            if answer is None and not detail:
+            if answer is None and not detail_text:
                 continue
 
-            if answer and detail:
-                lines.append(f"• {item['label']}: {answer} — {detail}")
+            if answer and detail_text:
+                lines.append(f"• {item['label']}: {answer} — {detail_text}")
             elif answer:
                 lines.append(f"• {item['label']}: {answer}")
             else:
-                lines.append(f"• {item['label']}: {detail}")
+                lines.append(f"• {item['label']}: {detail_text}")
 
         if len(lines) == 1:
             lines.append("• No qualification items answered yet.")

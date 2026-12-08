@@ -26,8 +26,12 @@ import {
 } from "@/components/ui/select"
 import {
     EligibilityService,
+    getConfiguredDetailFields,
+    extractItemDetails,
+    formatItemDetailsText,
     type EligibilityAssessment,
     type AssessmentItemState,
+    type DetailFieldItem,
     type EligibilityEntityType,
 } from "@/services/eligibility-service"
 
@@ -96,7 +100,7 @@ function ScoreGauge({ score, compact = false }: { score: number; compact?: boole
 /** Resolve human-readable answer text for a single criterion (for summary chips & progress). */
 export function formatItemAnswer(item: AssessmentItemState): { answer: string | null; detail: string } {
     const val = (item.value ?? {}) as Record<string, unknown>
-    const detail = typeof val.detail === "string" ? val.detail.trim() : ""
+    const detail = formatItemDetailsText(item.config, val)
     let answer: string | null = null
 
     if (item.input_type === "boolean") {
@@ -124,66 +128,84 @@ export function formatItemAnswer(item: AssessmentItemState): { answer: string | 
     return { answer, detail }
 }
 
-/** Smart default detail prompt for common dealership fields even before admin configures Settings. */
-function resolveDetailFieldMeta(item: AssessmentItemState): {
-    configured: boolean
-    autoSuggest: boolean
-    label: string
-    placeholder: string
-    showWhen: "when_met" | "always"
-} {
-    const cfg = item.config?.detail_field
-    if (cfg?.enabled) {
-        return {
-            configured: true,
-            autoSuggest: false,
-            label: cfg.label || "Details",
-            placeholder: cfg.placeholder || "Add details...",
-            showWhen: cfg.show_when === "always" ? "always" : "when_met",
-        }
-    }
-    const lower = item.label.toLowerCase()
-    if (lower.includes("license")) {
-        return {
-            configured: false,
-            autoSuggest: true,
-            label: "Where is the license from?",
-            placeholder: "e.g. Georgia, Mexico, Passport...",
-            showWhen: "when_met",
-        }
-    }
-    if (lower.includes("trade")) {
-        return {
-            configured: false,
-            autoSuggest: true,
-            label: "What vehicle are they trading in?",
-            placeholder: "e.g. 2019 Honda Civic, 68k mi, runs well",
-            showWhen: "when_met",
-        }
-    }
-    return {
-        configured: false,
-        autoSuggest: false,
-        label: "Details",
-        placeholder: "Add follow-up detail...",
-        showWhen: "when_met",
-    }
-}
+/** Check whether a specific nested follow-up field should be visible right now. */
+function shouldShowDetailField(
+    item: AssessmentItemState,
+    field: DetailFieldItem,
+    existingText: string
+): boolean {
+    if (existingText.trim().length > 0) return true
+    const mode = field.show_when || (item.input_type === "boolean" ? "when_met" : "when_answered")
+    if (mode === "always") return true
 
-function isItemAnsweredPositive(item: AssessmentItemState): boolean {
-    if (item.input_type === "boolean") return item.is_met
-    if (item.input_type === "select") {
-        const opt = (item.value?.option as string | undefined) ?? ""
-        if (!opt) return false
-        if (item.is_met) return true
-        // Even if weight is 0, treat positive selections (not "no"/"none") as answered
-        return !["no", "n", "none", "false", "0"].includes(opt.trim().toLowerCase())
+    if (item.input_type === "boolean") {
+        return item.is_met
     }
+
+    if (item.input_type === "select") {
+        const opt = typeof item.value?.option === "string" ? item.value.option : ""
+        if (!opt) return false
+        if (mode === "when_answered") return true
+        if (mode === "when_options") {
+            const allowed = field.show_for_options || []
+            return allowed.includes(opt)
+        }
+        // when_met: scored option OR positive selection
+        return item.is_met || !["no", "n", "none", "false", "0"].includes(opt.trim().toLowerCase())
+    }
+
     if (item.input_type === "number") {
         const num = item.value?.number ?? (!item.is_override ? item.auto_value : null)
-        return num != null && String(num).trim() !== ""
+        const hasNum = num != null && String(num).trim() !== ""
+        if (mode === "when_answered") return hasNum
+        return item.is_met
     }
-    return false
+
+    return item.is_met
+}
+
+/** Resolve all nested follow-up fields for an item (configured multi-fields OR smart defaults). */
+function resolveDetailFieldsForItem(item: AssessmentItemState): DetailFieldItem[] {
+    const configured = getConfiguredDetailFields(item.config)
+    if (configured.length > 0) return configured
+
+    const lower = item.label.toLowerCase()
+    if (lower.includes("license")) {
+        return [
+            {
+                id: "default",
+                label: "Where is the license from?",
+                placeholder: "e.g. Georgia, Mexico, Passport...",
+                show_when: "when_met",
+            },
+        ]
+    }
+    if (lower.includes("trade")) {
+        return [
+            {
+                id: "default",
+                label: "What vehicle are they trading in?",
+                placeholder: "e.g. 2019 Honda Civic, 68k mi, runs well",
+                show_when: "when_met",
+            },
+        ]
+    }
+    return []
+}
+
+function getDetailValue(item: AssessmentItemState, fieldId: string, isSingleField: boolean): string {
+    const val = (item.value ?? {}) as Record<string, unknown>
+    const map =
+        val.details && typeof val.details === "object"
+            ? (val.details as Record<string, unknown>)
+            : null
+    if (map && typeof map[fieldId] === "string") {
+        return map[fieldId] as string
+    }
+    if ((fieldId === "default" || isSingleField) && typeof val.detail === "string") {
+        return val.detail
+    }
+    return ""
 }
 
 function NumberCriterionInput({
@@ -489,16 +511,21 @@ export function EligibilityPanel({
                         </p>
                         <div className="space-y-2">
                             {items.map((item) => {
-                                const detailMeta = resolveDetailFieldMeta(item)
-                                const existingDetail =
-                                    typeof item.value?.detail === "string" ? item.value.detail : ""
-                                const isPositive = isItemAnsweredPositive(item)
-                                const showDetailInput =
-                                    Boolean(existingDetail) ||
-                                    openDetailIds.has(item.criterion_id) ||
-                                    (detailMeta.configured &&
-                                        (detailMeta.showWhen === "always" || isPositive)) ||
-                                    (detailMeta.autoSuggest && isPositive)
+                                const fields = resolveDetailFieldsForItem(item)
+                                const visibleFields = fields.filter((df) =>
+                                    shouldShowDetailField(
+                                        item,
+                                        df,
+                                        getDetailValue(item, df.id, fields.length === 1)
+                                    )
+                                )
+                                const legacyAdHocDetail =
+                                    fields.length === 0 && typeof item.value?.detail === "string"
+                                        ? item.value.detail
+                                        : ""
+                                const showAdHocInput =
+                                    fields.length === 0 &&
+                                    (Boolean(legacyAdHocDetail) || openDetailIds.has(item.criterion_id))
 
                                 return (
                                     <div
@@ -597,13 +624,38 @@ export function EligibilityPanel({
                                             </div>
                                         </div>
 
-                                        {/* Nested follow-up detail input OR "+ Add detail" button */}
-                                        {showDetailInput ? (
+                                        {/* Multiple nested follow-up detail inputs OR ad-hoc "+ Add detail" */}
+                                        {visibleFields.length > 0 && (
+                                            <div className="space-y-2">
+                                                {visibleFields.map((df) => (
+                                                    <NestedDetailInput
+                                                        key={`${item.criterion_id}-${df.id}`}
+                                                        criterionId={`${item.criterion_id}-${df.id}`}
+                                                        initialValue={getDetailValue(
+                                                            item,
+                                                            df.id,
+                                                            fields.length === 1
+                                                        )}
+                                                        label={df.label || "Details"}
+                                                        placeholder={df.placeholder || "Add details..."}
+                                                        readOnly={readOnly}
+                                                        isSaving={savingId === item.criterion_id}
+                                                        onCommit={(text) =>
+                                                            commit(item.criterion_id, {
+                                                                value: { details: { [df.id]: text } },
+                                                            })
+                                                        }
+                                                    />
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {showAdHocInput ? (
                                             <NestedDetailInput
                                                 criterionId={item.criterion_id}
-                                                initialValue={existingDetail}
-                                                label={detailMeta.label}
-                                                placeholder={detailMeta.placeholder}
+                                                initialValue={legacyAdHocDetail}
+                                                label="Details"
+                                                placeholder="Add follow-up detail..."
                                                 readOnly={readOnly}
                                                 isSaving={savingId === item.criterion_id}
                                                 onCommit={(detail) =>
@@ -611,6 +663,7 @@ export function EligibilityPanel({
                                                 }
                                             />
                                         ) : (
+                                            fields.length === 0 &&
                                             !readOnly && (
                                                 <button
                                                     type="button"
