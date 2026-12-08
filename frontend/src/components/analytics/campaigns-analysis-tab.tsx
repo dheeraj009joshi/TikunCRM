@@ -73,6 +73,7 @@ import {
     type EnrichedCampaignRow,
 } from "@/services/meta-campaigns-service"
 import { useRole } from "@/hooks/use-role"
+import { CampaignDetailPanel } from "@/components/analytics/campaign-detail-panel"
 
 interface CampaignsAnalysisTabProps {
     orgDealershipId: string | null
@@ -1152,223 +1153,39 @@ export function CampaignsAnalysisTab({
                                                     {isExpanded && (
                                                         <TableRow className="bg-muted/20 hover:bg-muted/20">
                                                             <TableCell colSpan={16} className="!p-0 align-top">
-                                                                <div className="sticky left-0 box-border w-[calc(100vw-4.5rem)] max-w-[1180px] p-4 space-y-4">
-                                                                    {/* Drawer Header */}
-                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                        <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
-                                                                            {row.meta_campaign_id && (
-                                                                                <Badge variant="outline" className="font-mono text-[10px]">
-                                                                                    Meta ID: {row.meta_campaign_id}
-                                                                                </Badge>
-                                                                            )}
-                                                                            {row.meta_status && (
-                                                                                <Badge variant="secondary" className="text-[10px]">
-                                                                                    Meta: {row.meta_status}
-                                                                                </Badge>
-                                                                            )}
-                                                                            {row.frequency && <span>Freq: {row.frequency}</span>}
-                                                                            {row.cpc !== null && row.cpc !== undefined && <span>CPC: {fmtUsd(row.cpc)}</span>}
-                                                                            {row.cpm !== null && row.cpm !== undefined && <span>CPM: {fmtUsd(row.cpm)}</span>}
-                                                                        </div>
-                                                                        {row.campaign_mapping_id && (
-                                                                            <Button asChild size="sm" variant="outline" className="h-7 text-xs gap-1">
-                                                                                <Link href={`/settings/campaign-mappings/${row.campaign_mapping_id}`}>
-                                                                                    Manage Campaign
-                                                                                    <ExternalLink className="h-3 w-3" />
-                                                                                </Link>
-                                                                            </Button>
-                                                                        )}
-                                                                    </div>
-
-                                                                    {/* End-to-End Funnel Conversion Strip (Meta → CRM → Sale) */}
-                                                                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-                                                                        {[
-                                                                            { label: "Meta Leads", val: fmtInt(row.meta_leads), sub: row.meta_cpl ? `${fmtUsd(row.meta_cpl)} CPL` : "—", accent: "text-blue-700 dark:text-blue-400" },
-                                                                            { label: "CRM Leads", val: fmtInt(row.leads), sub: row.cpl ? `${fmtUsd(row.cpl)} CPL` : "—", accent: "text-foreground" },
-                                                                            { label: "Worked", val: fmtInt(row.worked), sub: fmtPct(row.worked_pct), accent: "text-foreground" },
-                                                                            { label: "Interested", val: fmtInt(row.interested), sub: fmtPct(row.interested_pct), accent: "text-indigo-600 dark:text-indigo-400" },
-                                                                            { label: "Stips", val: fmtInt(row.stips), sub: fmtPct(row.stips_pct), accent: "text-foreground" },
-                                                                            { label: "Appts Set", val: fmtInt(row.appt_set), sub: fmtPct(row.appt_set_pct), accent: "text-amber-600 dark:text-amber-400" },
-                                                                            { label: "Shows", val: fmtInt(row.showed_up), sub: `${fmtPct(row.show_rate_pct)} show`, accent: "text-amber-700 dark:text-amber-300" },
-                                                                            { label: "Sold", val: fmtInt(row.converted), sub: row.cost_per_sale ? `${fmtUsd(row.cost_per_sale)}/sale` : fmtPct(row.converted_pct), accent: "text-emerald-600 dark:text-emerald-400" },
-                                                                        ].map((step) => (
-                                                                            <div key={step.label} className="rounded-lg border bg-background px-2.5 py-2">
-                                                                                <div className="text-[10px] text-muted-foreground truncate">{step.label}</div>
-                                                                                <div className={`text-sm font-bold tabular-nums mt-0.5 ${step.accent}`}>{step.val}</div>
-                                                                                <div className="text-[10px] text-muted-foreground tabular-nums truncate">{step.sub}</div>
-                                                                            </div>
-                                                                        ))}
-                                                                    </div>
-
-                                                                    {/* Mini Daily Spend Trend Strip */}
-                                                                    {row.daily_series.length > 0 && (
-                                                                        <div className="rounded-lg border bg-background p-3">
-                                                                            <div className="text-xs font-medium mb-2 flex items-center justify-between">
-                                                                                <span>Daily Meta Spend &amp; Leads ({row.daily_series.length} days)</span>
-                                                                                <span className="text-[11px] text-muted-foreground">
-                                                                                    Hover a bar for daily breakdown
-                                                                                </span>
-                                                                            </div>
-                                                                            <div className="flex items-end gap-1 h-16">
-                                                                                {(() => {
-                                                                                    const maxSp = Math.max(...row.daily_series.map((d) => d.spend_usd), 1)
-                                                                                    return row.daily_series.map((d) => {
-                                                                                        const hPct = Math.max(8, Math.round((d.spend_usd / maxSp) * 100))
-                                                                                        return (
-                                                                                            <div
-                                                                                                key={d.date}
-                                                                                                title={`${d.date}: ${fmtUsd(d.spend_usd)} · ${d.impressions} impr · ${d.clicks} clicks · ${d.meta_leads} Meta leads`}
-                                                                                                className="flex-1 bg-blue-500/80 hover:bg-blue-600 rounded-t transition-colors min-w-[6px]"
-                                                                                                style={{ height: `${hPct}%` }}
-                                                                                            />
-                                                                                        )
-                                                                                    })
-                                                                                })()}
-                                                                            </div>
-                                                                            <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
-                                                                                <span>{row.daily_series[0]?.date}</span>
-                                                                                <span>{row.daily_series[row.daily_series.length - 1]?.date}</span>
-                                                                            </div>
-                                                                        </div>
-                                                                    )}
-
-                                                                    {/* Linked Ads & Videos Preview */}
-                                                                    {campCreatives.length > 0 && (
-                                                                        <div className="space-y-2">
-                                                                            <div className="text-xs font-semibold flex items-center gap-1.5">
-                                                                                <Film className="h-3.5 w-3.5 text-purple-600" />
-                                                                                Ads &amp; Video Creatives ({campCreatives.length})
-                                                                            </div>
-                                                                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                                                                                {campCreatives.slice(0, 6).map((cr) => (
-                                                                                    <div key={cr.id} className="rounded-lg border bg-background p-2.5 flex gap-2.5">
-                                                                                        <div className="relative h-14 w-14 rounded-md bg-muted shrink-0 overflow-hidden flex items-center justify-center">
-                                                                                            {cr.thumbnail_url || cr.image_url ? (
-                                                                                                // eslint-disable-next-line @next/next/no-img-element
-                                                                                                <img
-                                                                                                    src={cr.thumbnail_url || cr.image_url || ""}
-                                                                                                    alt={cr.ad_name}
-                                                                                                    className="h-full w-full object-cover"
-                                                                                                />
-                                                                                            ) : cr.is_video ? (
-                                                                                                <Video className="h-5 w-5 text-muted-foreground" />
-                                                                                            ) : (
-                                                                                                <ImageIcon className="h-5 w-5 text-muted-foreground" />
-                                                                                            )}
-                                                                                            {cr.is_video && (
-                                                                                                <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 text-white text-[9px] px-1">
-                                                                                                    VID
-                                                                                                </span>
-                                                                                            )}
-                                                                                        </div>
-                                                                                        <div className="min-w-0 flex-1">
-                                                                                            <div className="flex items-center justify-between gap-1">
-                                                                                                <span className="text-xs font-medium truncate" title={cr.ad_name}>
-                                                                                                    {cr.ad_name}
-                                                                                                </span>
-                                                                                                {cr.video_url && (
-                                                                                                    <a
-                                                                                                        href={cr.video_url}
-                                                                                                        target="_blank"
-                                                                                                        rel="noreferrer"
-                                                                                                        onClick={(e) => e.stopPropagation()}
-                                                                                                        className="text-blue-600 hover:underline text-[10px] inline-flex items-center gap-0.5 shrink-0"
-                                                                                                    >
-                                                                                                        <Play className="h-2.5 w-2.5" /> Watch
-                                                                                                    </a>
-                                                                                                )}
-                                                                                            </div>
-                                                                                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                                                                                                {fmtUsd(cr.spend_usd)} · CTR {cr.ctr !== null && cr.ctr !== undefined ? `${cr.ctr.toFixed(2)}%` : "—"} · {cr.meta_leads} leads
-                                                                                            </div>
-                                                                                            {cr.headline && (
-                                                                                                <div className="text-[10px] text-muted-foreground truncate mt-0.5">
-                                                                                                    {cr.headline}
-                                                                                                </div>
-                                                                                            )}
-                                                                                        </div>
-                                                                                    </div>
-                                                                                ))}
-                                                                            </div>
-                                                                        </div>
-                                                                    )}
-
-                                                                    {/* Publications & Changes Cards */}
-                                                                    <div className="space-y-2">
-                                                                        <div className="text-xs font-semibold flex items-center gap-1.5">
-                                                                            <History className="h-3.5 w-3.5 text-blue-600" />
-                                                                            Publications &amp; Changes ({row.publications.length})
-                                                                        </div>
-                                                                        {row.publications.length === 0 ? (
-                                                                            <div className="text-xs text-muted-foreground rounded-md border border-dashed p-3 bg-background">
-                                                                                No publications logged yet for this campaign. Run <strong>Sync Meta</strong> to auto-import recent Meta Ads Manager edits.
-                                                                            </div>
-                                                                        ) : (
-                                                                            <div className="space-y-2.5">
-                                                                                {row.publications.map((pub) => (
-                                                                                    <div key={pub.publication_id} className="rounded-xl border border-l-4 border-l-blue-600 bg-background p-3.5 space-y-2.5 shadow-xs">
-                                                                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                                            <div className="flex items-center gap-2 flex-wrap">
-                                                                                                <Badge className="text-[10px] bg-blue-600 text-white px-2">
-                                                                                                    Pub #{pub.publication_number}
-                                                                                                </Badge>
-                                                                                                <span className="text-xs font-semibold text-foreground">
-                                                                                                    {pub.title || `Publication #${pub.publication_number}`}
-                                                                                                </span>
-                                                                                                <span className="text-[11px] text-muted-foreground">
-                                                                                                    {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Now"}
-                                                                                                </span>
-                                                                                            </div>
-                                                                                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
-                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Spend <strong>{fmtUsd(pub.spend)}</strong></span>
-                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Leads <strong>{pub.leads}</strong></span>
-                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">CPL <strong>{fmtUsd(pub.cpl)}</strong></span>
-                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Int <strong>{pub.interested}</strong></span>
-                                                                                                <span className="rounded-md bg-muted/50 px-2 py-0.5">Show <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
-                                                                                                <span className="rounded-md bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">Sold <strong>{pub.converted}</strong></span>
-                                                                                            </div>
-                                                                                        </div>
-                                                                                        {pub.changes && pub.changes.length > 0 && (
-                                                                                            <div className="space-y-1.5">
-                                                                                                {pub.changes.map((ch) => {
-                                                                                                    const prevTxt = cleanChangeVal(ch.previous_value)
-                                                                                                    const newTxt = cleanChangeVal(ch.new_value)
-                                                                                                    return (
-                                                                                                        <div key={ch.change_log_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 px-2.5 py-1.5 text-xs">
-                                                                                                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                                                                                                <Badge variant="outline" className={`text-[10px] capitalize shrink-0 ${categoryBadgeClass(ch.category)}`}>
-                                                                                                                    {ch.category}
-                                                                                                                </Badge>
-                                                                                                                <span className="font-medium text-foreground">{ch.summary}</span>
-                                                                                                                {(prevTxt || newTxt) && (
-                                                                                                                    <span className="inline-flex items-center gap-1 rounded bg-background border px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                                                                                                                        <span>{prevTxt || "—"}</span>
-                                                                                                                        <span className="opacity-60">→</span>
-                                                                                                                        <strong className="text-foreground font-medium">{newTxt || "—"}</strong>
-                                                                                                                    </span>
-                                                                                                                )}
-                                                                                                            </div>
-                                                                                                            {ch.video_url && (
-                                                                                                                <a
-                                                                                                                    href={ch.video_url}
-                                                                                                                    target="_blank"
-                                                                                                                    rel="noreferrer"
-                                                                                                                    onClick={(e) => e.stopPropagation()}
-                                                                                                                    className="inline-flex items-center gap-1 rounded-md border border-purple-200 bg-purple-50 dark:bg-purple-950/40 dark:border-purple-800 px-2 py-0.5 text-[11px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-100 shrink-0"
-                                                                                                                >
-                                                                                                                    <Play className="h-3 w-3 fill-current" /> Watch Video
-                                                                                                                </a>
-                                                                                                            )}
-                                                                                                        </div>
-                                                                                                    )
-                                                                                                })}
-                                                                                            </div>
-                                                                                        )}
-                                                                                    </div>
-                                                                                ))}
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
+                                                                <div
+                                                                    className="sticky left-0 box-border w-[calc(100vw-4.5rem)] max-w-[1180px] p-4"
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                >
+                                                                    <CampaignDetailPanel
+                                                                        campaignName={row.campaign_name}
+                                                                        campaignMappingId={row.campaign_mapping_id}
+                                                                        isActive={row.is_active}
+                                                                        startedAt={row.started_at}
+                                                                        metaCampaignId={row.meta_campaign_id}
+                                                                        metaStatus={row.meta_status}
+                                                                        frequency={row.frequency}
+                                                                        cpc={row.cpc}
+                                                                        cpm={row.cpm}
+                                                                        totalSpend={row.total_spend}
+                                                                        metaLeads={row.meta_leads}
+                                                                        metaCpl={row.meta_cpl}
+                                                                        crmLeads={row.leads}
+                                                                        crmCpl={row.cpl}
+                                                                        interested={row.interested}
+                                                                        interestedPct={row.interested_pct}
+                                                                        apptSet={row.appt_set}
+                                                                        apptSetPct={row.appt_set_pct}
+                                                                        showedUp={row.showed_up}
+                                                                        showRatePct={row.show_rate_pct}
+                                                                        sold={row.converted}
+                                                                        costPerSale={row.cost_per_sale}
+                                                                        dailySeries={row.daily_series}
+                                                                        creatives={campCreatives}
+                                                                        publications={row.publications}
+                                                                        currencySymbol={currencySymbol}
+                                                                        fxRate={fxRate}
+                                                                    />
                                                                 </div>
                                                             </TableCell>
                                                         </TableRow>

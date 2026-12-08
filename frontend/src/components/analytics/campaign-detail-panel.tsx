@@ -1,0 +1,785 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import {
+    Calendar,
+    Car,
+    ChevronDown,
+    ChevronRight,
+    DollarSign,
+    ExternalLink,
+    Film,
+    History,
+    Play,
+    Users,
+    Video,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import type {
+    CreativeItemResponse,
+    DailyMetricPoint,
+} from "@/services/meta-campaigns-service"
+
+export interface CampaignDetailChangeItem {
+    change_log_id: string
+    category: string
+    summary: string
+    previous_value?: string | null
+    new_value?: string | null
+    reason?: string | null
+    video_url?: string | null
+    effective_at?: string | null
+}
+
+export interface CampaignDetailPublicationItem {
+    publication_id: string
+    publication_number: number
+    title?: string | null
+    published_at: string
+    effective_end_at?: string | null
+    spend: number
+    leads: number
+    cpl?: number | null
+    interested: number
+    appt_set: number
+    showed_up: number
+    converted: number
+    changes?: CampaignDetailChangeItem[]
+}
+
+export interface CampaignDetailPanelProps {
+    campaignName: string
+    campaignMappingId?: string | null
+    isActive?: boolean
+    startedAt?: string | null
+    metaCampaignId?: string | null
+    metaStatus?: string | null
+    frequency?: number | null
+    cpc?: number | null
+    cpm?: number | null
+    totalSpend: number
+    metaLeads?: number
+    metaCpl?: number | null
+    crmLeads: number
+    crmCpl?: number | null
+    interested: number
+    interestedPct?: number
+    apptSet: number
+    apptSetPct?: number
+    showedUp: number
+    showRatePct?: number
+    sold: number
+    costPerSale?: number | null
+    dailySeries?: DailyMetricPoint[]
+    creatives?: CreativeItemResponse[]
+    publications: CampaignDetailPublicationItem[]
+    currencySymbol?: string
+    fxRate?: number
+    /** Optional bottom slot (e.g., "Everyone in this campaign" customer list in Leads Analysis) */
+    footerSlot?: React.ReactNode
+}
+
+type EventFilter = "all" | "publications" | "creative" | "budget" | "targeting" | "other"
+
+function fmtMoney(val: number | null | undefined, symbol = "$", fxRate = 1.0, digits = 2): string {
+    if (val === null || val === undefined || Number.isNaN(val)) return "—"
+    const converted = val * (fxRate || 1.0)
+    return `${symbol}${converted.toLocaleString(undefined, {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+    })}`
+}
+
+function fmtShortDate(iso?: string | null): string {
+    if (!iso) return "—"
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+}
+
+function fmtCompactRange(startIso?: string | null, endIso?: string | null): string {
+    const s = startIso ? new Date(startIso) : null
+    const e = endIso ? new Date(endIso) : null
+    const fmt = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" })
+    const sTxt = s && !Number.isNaN(s.getTime()) ? fmt(s) : "—"
+    const eTxt = e && !Number.isNaN(e.getTime()) ? fmt(e) : "Now"
+    return sTxt === eTxt ? sTxt : `${sTxt} → ${eTxt}`
+}
+
+function cleanVal(val?: string | null): string | null {
+    if (!val) return null
+    const s = val.trim()
+    if (!s) return null
+    if (s.includes("fbcdn.net") || s.startsWith("['http") || s.startsWith("http://") || s.startsWith("https://")) {
+        return "Updated creative media"
+    }
+    if ((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[{") && s.endsWith("}]"))) {
+        return "Updated in Meta"
+    }
+    return s.length > 140 ? `${s.slice(0, 137)}…` : s
+}
+
+/** True when a publication only represents a routine metadata edit (e.g. rename) rather than a real launch/push */
+function isRoutineEdit(pub: CampaignDetailPublicationItem): boolean {
+    const changes = pub.changes || []
+    const titleLower = (pub.title || "").toLowerCase()
+    if (titleLower.includes("campaign name updated") || titleLower.includes("renamed")) return true
+    if (changes.length > 0 && changes.every((c) => {
+        const sum = (c.summary || "").toLowerCase()
+        return c.category === "display_name" || sum.includes("name updated") || sum.includes("renamed")
+    })) {
+        return true
+    }
+    return false
+}
+
+function primaryCategoryOf(pub: CampaignDetailPublicationItem): { label: string; key: EventFilter; cls: string } {
+    const changes = pub.changes || []
+    if (isRoutineEdit(pub)) {
+        return { label: "Edit", key: "other", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
+    }
+    const cats = changes.map((c) => (c.category || "").toLowerCase())
+    if (cats.includes("creative")) {
+        return { label: "Creative", key: "creative", cls: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300" }
+    }
+    if (cats.includes("budget")) {
+        return { label: "Budget", key: "budget", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
+    }
+    if (cats.includes("targeting") || cats.includes("audience")) {
+        return { label: "Targeting", key: "targeting", cls: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300" }
+    }
+    if (cats.includes("offer")) {
+        return { label: "Offer", key: "creative", cls: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" }
+    }
+    return { label: "Launch", key: "publications", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
+}
+
+/** Dual-axis interactive Spend (bars) + Leads (line) combo chart */
+function SpendLeadsComboChart({
+    series,
+    currencySymbol,
+    fxRate,
+}: {
+    series: DailyMetricPoint[]
+    currencySymbol: string
+    fxRate: number
+}) {
+    const [hoverIdx, setHoverIdx] = React.useState<number | null>(null)
+    if (!series.length) return null
+
+    const spends = series.map((d) => (d.spend_usd || 0) * (fxRate || 1.0))
+    const leads = series.map((d) => d.meta_leads || 0)
+    const maxSpend = Math.max(...spends, 1)
+    const maxLeads = Math.max(...leads, 1)
+
+    // Nice rounded ceiling for left axis
+    const spendCeil = Math.ceil(maxSpend / 4) * 4 || 4
+    const leadsCeil = Math.max(Math.ceil(maxLeads / 2) * 2, 2)
+
+    const W = 820
+    const H = 148
+    const padL = 44
+    const padR = 32
+    const padT = 14
+    const padB = 22
+    const plotW = W - padL - padR
+    const plotH = H - padT - padB
+    const n = series.length
+    const slotW = plotW / Math.max(n, 1)
+    const barW = Math.min(Math.max(slotW * 0.68, 8), 86)
+
+    const ySpend = (val: number) => padT + plotH - (val / spendCeil) * plotH
+    const yLeads = (val: number) => padT + plotH - (val / leadsCeil) * plotH
+    const xCenter = (i: number) => padL + slotW * i + slotW / 2
+
+    const linePoints = series.map((d, i) => `${xCenter(i)},${yLeads(d.meta_leads || 0)}`).join(" ")
+    const hovered = hoverIdx !== null ? series[hoverIdx] : null
+
+    return (
+        <div className="rounded-xl border bg-background p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-4">
+                    <span className="text-xs font-semibold text-foreground">
+                        Spend &amp; Leads ({series.length} {series.length === 1 ? "day" : "days"})
+                    </span>
+                    <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
+                            Spend
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2 w-2 rounded-full border-2 border-emerald-600 bg-white" />
+                            Leads
+                        </span>
+                    </div>
+                </div>
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                    {hovered ? (
+                        <span className="font-medium text-foreground">
+                            {hovered.date} · Spend {fmtMoney(hovered.spend_usd, currencySymbol, fxRate)} ·{" "}
+                            <span className="text-emerald-600">{hovered.meta_leads} leads</span>
+                            {hovered.meta_leads > 0
+                                ? ` (${fmtMoney(hovered.spend_usd / hovered.meta_leads, currencySymbol, fxRate)} CPL)`
+                                : ""}
+                        </span>
+                    ) : (
+                        <span>Hover any day for exact Spend &amp; Leads</span>
+                    )}
+                </div>
+            </div>
+
+            <div className="w-full overflow-x-auto">
+                <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-36 min-w-[460px] select-none">
+                    {/* Horizontal gridlines + Y axis ticks */}
+                    {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+                        const y = padT + plotH - frac * plotH
+                        const spLbl = Math.round(spendCeil * frac)
+                        const ldLbl = Math.round(leadsCeil * frac)
+                        return (
+                            <g key={idx}>
+                                <line
+                                    x1={padL}
+                                    x2={W - padR}
+                                    y1={y}
+                                    y2={y}
+                                    stroke="currentColor"
+                                    className="text-border/60"
+                                    strokeDasharray={frac === 0 ? undefined : "3 3"}
+                                    strokeWidth={1}
+                                />
+                                <text
+                                    x={padL - 8}
+                                    y={y + 3}
+                                    textAnchor="end"
+                                    className="fill-muted-foreground text-[10px]"
+                                >
+                                    {currencySymbol}{spLbl}
+                                </text>
+                                <text
+                                    x={W - padR + 8}
+                                    y={y + 3}
+                                    textAnchor="start"
+                                    className="fill-emerald-600 text-[10px]"
+                                >
+                                    {ldLbl}
+                                </text>
+                            </g>
+                        )
+                    })}
+
+                    {/* Spend bars */}
+                    {series.map((d, i) => {
+                        const val = (d.spend_usd || 0) * (fxRate || 1.0)
+                        const y = ySpend(val)
+                        const h = Math.max(padT + plotH - y, 2)
+                        const isHov = hoverIdx === i
+                        return (
+                            <g
+                                key={d.date}
+                                onMouseEnter={() => setHoverIdx(i)}
+                                onMouseLeave={() => setHoverIdx(null)}
+                                className="cursor-pointer"
+                            >
+                                <rect
+                                    x={xCenter(i) - barW / 2}
+                                    y={y}
+                                    width={barW}
+                                    height={h}
+                                    rx={4}
+                                    className={isHov ? "fill-blue-600 transition-colors" : "fill-blue-500/80 transition-colors"}
+                                />
+                                {/* Invisible full-height hit area for easy hovering */}
+                                <rect
+                                    x={padL + slotW * i}
+                                    y={padT}
+                                    width={slotW}
+                                    height={plotH}
+                                    fill="transparent"
+                                />
+                            </g>
+                        )
+                    })}
+
+                    {/* Leads trend line */}
+                    {series.length > 1 && (
+                        <polyline
+                            fill="none"
+                            stroke="#16a34a"
+                            strokeWidth={2}
+                            points={linePoints}
+                            className="pointer-events-none"
+                        />
+                    )}
+
+                    {/* Leads dots */}
+                    {series.map((d, i) => {
+                        const isHov = hoverIdx === i
+                        return (
+                            <circle
+                                key={`dot-${d.date}`}
+                                cx={xCenter(i)}
+                                cy={yLeads(d.meta_leads || 0)}
+                                r={isHov ? 5 : 3.5}
+                                fill="#ffffff"
+                                stroke="#16a34a"
+                                strokeWidth={2}
+                                className="pointer-events-none"
+                            />
+                        )
+                    })}
+
+                    {/* X-axis start & end dates */}
+                    <text x={padL} y={H - 4} textAnchor="start" className="fill-muted-foreground text-[10px]">
+                        {series[0]?.date}
+                    </text>
+                    {series.length > 2 && (
+                        <text x={padL + plotW / 2} y={H - 4} textAnchor="middle" className="fill-muted-foreground text-[10px]">
+                            {series[Math.floor(series.length / 2)]?.date}
+                        </text>
+                    )}
+                    <text x={W - padR} y={H - 4} textAnchor="end" className="fill-muted-foreground text-[10px]">
+                        {series[series.length - 1]?.date}
+                    </text>
+                </svg>
+            </div>
+        </div>
+    )
+}
+
+export function CampaignDetailPanel({
+    campaignName,
+    campaignMappingId,
+    isActive = true,
+    startedAt,
+    metaCampaignId,
+    metaStatus,
+    frequency,
+    cpc,
+    cpm,
+    totalSpend,
+    metaLeads,
+    metaCpl,
+    crmLeads,
+    crmCpl,
+    interested,
+    interestedPct,
+    apptSet,
+    apptSetPct,
+    showedUp,
+    showRatePct,
+    sold,
+    costPerSale,
+    dailySeries = [],
+    creatives = [],
+    publications = [],
+    currencySymbol = "$",
+    fxRate = 1.0,
+    footerSlot,
+}: CampaignDetailPanelProps) {
+    const [eventFilter, setEventFilter] = React.useState<EventFilter>("all")
+    const [showAllCreatives, setShowAllCreatives] = React.useState(false)
+
+    // Assign clean sequential launch numbers ("Pub #1, #2...") only to real launches/pushes,
+    // keeping routine edits (like campaign renames) labeled cleanly as "Edit"
+    const annotatedPubs = React.useMemo(() => {
+        const asc = [...publications].sort(
+            (a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
+        )
+        let launchNum = 0
+        const withNum = asc.map((pub) => {
+            const routine = isRoutineEdit(pub)
+            if (!routine) launchNum += 1
+            const cat = primaryCategoryOf(pub)
+            return {
+                pub,
+                isEdit: routine,
+                launchNumber: routine ? null : launchNum,
+                cat,
+            }
+        })
+        return withNum.reverse() // newest first
+    }, [publications])
+
+    const filteredPubs = React.useMemo(() => {
+        if (eventFilter === "all") return annotatedPubs
+        if (eventFilter === "publications") return annotatedPubs.filter((x) => !x.isEdit)
+        return annotatedPubs.filter((x) => x.cat.key === eventFilter)
+    }, [annotatedPubs, eventFilter])
+
+    const showMetaCard = metaLeads !== undefined
+    const visibleCreatives = showAllCreatives ? creatives : creatives.slice(0, 2)
+
+    return (
+        <div className="space-y-4">
+            {/* 1. Clean Top Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                    <h3 className="text-base font-bold text-foreground tracking-tight">{campaignName}</h3>
+                    <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            isActive
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                : "bg-slate-100 text-slate-600 border border-slate-200"
+                        }`}
+                    >
+                        <span className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-500" : "bg-slate-400"}`} />
+                        {metaStatus || (isActive ? "Active" : "Paused")}
+                    </span>
+                    <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
+                        {startedAt && <span>Since {fmtShortDate(startedAt)}</span>}
+                        {frequency != null && <span>· Freq {frequency}</span>}
+                        {cpc != null && <span>· CPC {fmtMoney(cpc, currencySymbol, fxRate)}</span>}
+                        {cpm != null && <span>· CPM {fmtMoney(cpm, currencySymbol, fxRate)}</span>}
+                        {metaCampaignId && <span className="font-mono text-[10px] opacity-70">ID {metaCampaignId}</span>}
+                    </div>
+                </div>
+                {campaignMappingId && (
+                    <Button asChild size="sm" className="h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs gap-1.5">
+                        <Link href={`/settings/campaign-mappings/${campaignMappingId}`}>
+                            Manage Campaign
+                            <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                    </Button>
+                )}
+            </div>
+
+            {/* 2. Top 5 Campaign Total KPI Cards (no repeated numbers) */}
+            <div className={`grid grid-cols-2 sm:grid-cols-3 ${showMetaCard ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-3`}>
+                <div className="rounded-xl border bg-background px-3.5 py-3 flex items-start gap-3">
+                    <div className="h-8 w-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600 flex items-center justify-center shrink-0">
+                        <DollarSign className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-muted-foreground">Spend</div>
+                        <div className="text-lg font-bold tabular-nums leading-tight mt-0.5">
+                            {fmtMoney(totalSpend, currencySymbol, fxRate)}
+                        </div>
+                    </div>
+                </div>
+
+                {showMetaCard && (
+                    <div className="rounded-xl border bg-background px-3.5 py-3 flex items-start gap-3">
+                        <div className="h-8 w-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600 flex items-center justify-center shrink-0">
+                            <Users className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-[11px] font-medium text-muted-foreground">Meta Leads</div>
+                            <div className="text-lg font-bold tabular-nums leading-tight mt-0.5 text-blue-600 dark:text-blue-400">
+                                {metaLeads}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                                {metaCpl ? `${fmtMoney(metaCpl, currencySymbol, fxRate)} CPL` : "—"}
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                <div className="rounded-xl border bg-background px-3.5 py-3 flex items-start gap-3">
+                    <div className="h-8 w-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 flex items-center justify-center shrink-0">
+                        <Users className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-muted-foreground">CRM Leads</div>
+                        <div className="text-lg font-bold tabular-nums leading-tight mt-0.5">{crmLeads}</div>
+                        <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                            {crmCpl ? `${fmtMoney(crmCpl, currencySymbol, fxRate)} CPL` : `${interested} interested`}
+                            {interestedPct !== undefined && crmLeads > 0 ? ` · ${interestedPct.toFixed(0)}% int` : ""}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rounded-xl border bg-background px-3.5 py-3 flex items-start gap-3">
+                    <div className="h-8 w-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center shrink-0">
+                        <Calendar className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-muted-foreground">Appointments</div>
+                        <div className="text-lg font-bold tabular-nums leading-tight mt-0.5 text-amber-600 dark:text-amber-400">
+                            {apptSet}
+                            <span className="text-xs font-normal text-muted-foreground ml-1">
+                                ({showedUp} shows)
+                            </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                            {apptSetPct !== undefined ? `${apptSetPct.toFixed(1)}% of leads` : ""}
+                            {showRatePct !== undefined && apptSet > 0 ? ` · ${showRatePct.toFixed(0)}% show` : ""}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rounded-xl border bg-background px-3.5 py-3 flex items-start gap-3">
+                    <div className="h-8 w-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 flex items-center justify-center shrink-0">
+                        <Car className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-muted-foreground">Sold</div>
+                        <div className="text-lg font-bold tabular-nums leading-tight mt-0.5 text-emerald-600 dark:text-emerald-400">
+                            {sold}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                            {costPerSale ? `${fmtMoney(costPerSale, currencySymbol, fxRate)}/sale` : "—"}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* 3. Dual-Axis Spend & Leads Combo Chart */}
+            {dailySeries.length > 0 && (
+                <SpendLeadsComboChart
+                    series={dailySeries}
+                    currencySymbol={currencySymbol}
+                    fxRate={fxRate}
+                />
+            )}
+
+            {/* 4. Sleek Horizontal Ads & Video Creatives Strip */}
+            {creatives.length > 0 && (
+                <div className="rounded-xl border bg-background px-4 py-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold">
+                            <Film className="h-4 w-4 text-purple-600" />
+                            <span>Ads &amp; Video Creatives ({creatives.length})</span>
+                        </div>
+                        {creatives.length > 2 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowAllCreatives((v) => !v)}
+                                className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-0.5"
+                            >
+                                {showAllCreatives ? "Show fewer" : `Show all ${creatives.length}`}
+                                {showAllCreatives ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                            </button>
+                        )}
+                    </div>
+                    <div className="divide-y">
+                        {visibleCreatives.map((cr) => {
+                            const poster = cr.image_url || cr.thumbnail_url || ""
+                            return (
+                                <div key={cr.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div className="relative h-12 w-12 rounded-lg bg-slate-900 shrink-0 overflow-hidden flex items-center justify-center">
+                                            {poster ? (
+                                                // eslint-disable-next-line @next/next/no-img-element
+                                                <img src={poster} alt={cr.ad_name} className="h-full w-full object-contain" />
+                                            ) : (
+                                                <Video className="h-5 w-5 text-slate-400" />
+                                            )}
+                                            {cr.is_video && (
+                                                <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 text-white text-[8px] font-semibold px-1">
+                                                    VID
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="text-xs font-semibold text-foreground truncate">{cr.ad_name}</div>
+                                            <div className="text-[11px] text-muted-foreground tabular-nums">
+                                                {fmtMoney(cr.spend_usd, currencySymbol, fxRate)} · CTR{" "}
+                                                {cr.ctr !== null && cr.ctr !== undefined ? `${cr.ctr.toFixed(2)}%` : "—"} ·{" "}
+                                                {cr.meta_leads} leads
+                                            </div>
+                                            {cr.headline && (
+                                                <div className="text-[11px] text-muted-foreground truncate">{cr.headline}</div>
+                                            )}
+                                        </div>
+                                    </div>
+                                    {cr.video_url && (
+                                        <a
+                                            href={cr.video_url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/30 dark:border-blue-800 px-3 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 shrink-0 transition-colors"
+                                        >
+                                            <Play className="h-3.5 w-3.5 fill-current" /> Watch
+                                        </a>
+                                    )}
+                                </div>
+                            )
+                        })}
+                    </div>
+                </div>
+            )}
+
+            {/* 5. Connected Vertical Timeline: Publications & Changes */}
+            <div className="rounded-xl border bg-background overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b bg-muted/20">
+                    <div className="flex items-center gap-2">
+                        <History className="h-4 w-4 text-blue-600" />
+                        <span className="text-sm font-semibold text-foreground">
+                            Publications &amp; Changes ({filteredPubs.length})
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                        {(
+                            [
+                                { key: "all", label: "All events" },
+                                { key: "publications", label: "Publications" },
+                                { key: "creative", label: "Creative" },
+                                { key: "budget", label: "Budget" },
+                                { key: "targeting", label: "Targeting" },
+                                { key: "other", label: "Edits" },
+                            ] as const
+                        ).map((opt) => (
+                            <button
+                                key={opt.key}
+                                type="button"
+                                onClick={() => setEventFilter(opt.key)}
+                                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                    eventFilter === opt.key
+                                        ? "bg-blue-600 text-white"
+                                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                                }`}
+                            >
+                                {opt.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                {filteredPubs.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+                        No events match this filter.
+                    </div>
+                ) : (
+                    <div className="divide-y">
+                        {filteredPubs.map(({ pub, isEdit, launchNumber, cat }, idx) => {
+                            const changes = pub.changes || []
+                            const firstVideoUrl = changes.find((c) => c.video_url)?.video_url
+                            const periodLabel = fmtCompactRange(pub.published_at, pub.effective_end_at)
+                            const isNewest = idx === 0
+                            return (
+                                <div
+                                    key={pub.publication_id}
+                                    className="grid grid-cols-1 xl:grid-cols-[1fr_auto] gap-3 px-4 py-3.5 hover:bg-muted/15 transition-colors"
+                                >
+                                    {/* Left: Timeline Node + Date + Badges + Human-Readable Changes */}
+                                    <div className="flex items-start gap-3 min-w-0">
+                                        {/* Vertical timeline rail */}
+                                        <div className="flex flex-col items-center pt-1 shrink-0">
+                                            <span
+                                                className={`h-3 w-3 rounded-full border-2 ${
+                                                    isNewest
+                                                        ? "bg-blue-600 border-blue-600"
+                                                        : isEdit
+                                                            ? "bg-background border-slate-400"
+                                                            : "bg-background border-blue-500"
+                                                }`}
+                                            />
+                                        </div>
+
+                                        {/* Date column */}
+                                        <div className="w-24 shrink-0 pt-0.5">
+                                            <div className="text-xs font-medium text-foreground">
+                                                {fmtShortDate(pub.published_at)}
+                                            </div>
+                                            <div className="text-[10px] text-muted-foreground mt-0.5">
+                                                {periodLabel}
+                                            </div>
+                                        </div>
+
+                                        {/* Badges + Description */}
+                                        <div className="min-w-0 flex-1 space-y-1.5">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <Badge variant="outline" className={`text-[10px] h-5 px-2 ${cat.cls}`}>
+                                                    {cat.label}
+                                                </Badge>
+                                                {launchNumber !== null && (
+                                                    <Badge variant="secondary" className="text-[10px] h-5 px-2 bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300">
+                                                        Pub #{launchNumber}
+                                                    </Badge>
+                                                )}
+                                                <span className="text-xs font-semibold text-foreground">
+                                                    {pub.title || (launchNumber ? `Publication #${launchNumber}` : "Campaign Edit")}
+                                                </span>
+                                                {firstVideoUrl && (
+                                                    <a
+                                                        href={firstVideoUrl}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/40 dark:border-blue-800 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300"
+                                                    >
+                                                        <Play className="h-3 w-3 fill-current" /> Watch creative
+                                                    </a>
+                                                )}
+                                            </div>
+
+                                            {/* Per-change before → after details */}
+                                            {changes.length > 0 && (
+                                                <div className="space-y-1">
+                                                    {changes.map((ch) => {
+                                                        const prevT = cleanVal(ch.previous_value)
+                                                        const newT = cleanVal(ch.new_value)
+                                                        const showReason =
+                                                            ch.reason &&
+                                                            !ch.reason.toLowerCase().startsWith("synced from meta")
+                                                        return (
+                                                            <div key={ch.change_log_id} className="text-xs text-muted-foreground flex flex-wrap items-center gap-1.5">
+                                                                <span>{ch.summary}</span>
+                                                                {(prevT || newT) && (
+                                                                    <span className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
+                                                                        <span>{prevT || "—"}</span>
+                                                                        <span className="opacity-60">→</span>
+                                                                        <strong className="text-foreground font-medium">{newT || "—"}</strong>
+                                                                    </span>
+                                                                )}
+                                                                {showReason && (
+                                                                    <span className="italic text-[11px] text-muted-foreground/80">
+                                                                        &ldquo;{ch.reason}&rdquo;
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Right: Aligned Result Columns for the period AFTER this event */}
+                                    <div className="grid grid-cols-6 gap-3 xl:w-[400px] xl:border-l xl:pl-4 items-center text-left tabular-nums">
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">Spend</div>
+                                            <div className="text-xs font-semibold text-foreground">
+                                                {fmtMoney(pub.spend, currencySymbol, fxRate)}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">Leads</div>
+                                            <div className="text-xs font-semibold text-foreground">{pub.leads}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">CPL</div>
+                                            <div className="text-xs font-semibold text-foreground">
+                                                {fmtMoney(pub.cpl, currencySymbol, fxRate)}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">Interested</div>
+                                            <div className="text-xs font-semibold text-foreground">{pub.interested}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">Appts</div>
+                                            <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                                                {pub.appt_set}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">Sold</div>
+                                            <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                                {pub.converted}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )
+                        })}
+                    </div>
+                )}
+            </div>
+
+            {/* Optional footer slot (e.g. Everyone in this campaign customer list on Leads Analysis) */}
+            {footerSlot}
+        </div>
+    )
+}
