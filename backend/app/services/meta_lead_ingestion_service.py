@@ -205,8 +205,9 @@ async def ingest_meta_lead_payload(
     target_dealership_id = (matched_mapping.dealership_id if matched_mapping else None) or default_dealership_id
 
     # Build meta_data preserving all form answers & Meta attribution
+    campaign_display = matched_mapping.display_name if matched_mapping else (raw_cname or "Meta Ads")
     meta_data: Dict[str, Any] = {
-        "source_display": "Meta Ads",
+        "source_display": campaign_display,
         "meta_leadgen_id": leadgen_id,
         "meta_form_id": raw_lead.get("form_id"),
         "meta_ad_id": raw_lead.get("ad_id"),
@@ -316,7 +317,7 @@ async def ingest_meta_lead_payload(
                             "first_name": first_name,
                             "last_name": last_name or "",
                             "phone": phone or "",
-                            "source": "Meta Ads (Repeat)",
+                            "source": f"{campaign_name} (Repeat)",
                         },
                     )
                 except Exception:
@@ -399,7 +400,7 @@ async def ingest_meta_lead_payload(
                     "first_name": first_name,
                     "last_name": last_name or "",
                     "phone": phone or "",
-                    "source": "Meta Ads",
+                    "source": campaign_display,
                 },
             )
             if new_lead.dealership_id:
@@ -407,7 +408,7 @@ async def ingest_meta_lead_payload(
                     lead_id=new_lead.id,
                     lead_name=full_name or first_name,
                     dealership_id=new_lead.dealership_id,
-                    source="Meta Ads",
+                    source=campaign_display,
                 )
         except Exception as exc:
             logger.warning("Notification error for Meta lead %s: %s", new_lead.id, exc)
