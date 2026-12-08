@@ -134,6 +134,19 @@ function categoryBadgeClass(cat?: string | null): string {
     }
 }
 
+function cleanChangeVal(val?: string | null): string | null {
+    if (!val) return null
+    const s = val.trim()
+    if (!s) return null
+    if (s.includes("fbcdn.net") || s.startsWith("['http") || s.startsWith("http://") || s.startsWith("https://")) {
+        return "Updated creative media"
+    }
+    if ((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[{") && s.endsWith("}]"))) {
+        return "Updated in Meta Ads Manager"
+    }
+    return s.length > 160 ? `${s.slice(0, 157)}…` : s
+}
+
 export function CampaignsAnalysisTab({
     orgDealershipId,
     sharedDateFrom,
@@ -449,20 +462,6 @@ export function CampaignsAnalysisTab({
             </Card>
         )
     }
-
-    // Friendly sanitizer so raw dicts / long fbcdn URLs never clutter change cards
-    const cleanChangeVal = React.useCallback((val?: string | null): string | null => {
-        if (!val) return null
-        const s = val.trim()
-        if (!s) return null
-        if (s.includes("fbcdn.net") || s.startsWith("['http") || s.startsWith("http://") || s.startsWith("https://")) {
-            return "Updated creative media"
-        }
-        if ((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[{") && s.endsWith("}]"))) {
-            return "Updated in Meta Ads Manager"
-        }
-        return s.length > 160 ? `${s.slice(0, 157)}…` : s
-    }, [])
 
     const showMetaCols = columnPreset === "meta" || columnPreset === "all"
     const showDetailedMetaCols = columnPreset === "meta" || columnPreset === "all"
