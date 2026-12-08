@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -224,11 +225,14 @@ async def get_campaigns_analysis(
     _require_viewer(current_user)
     scoped_dealership_id = await resolve_report_dealership_id(db, current_user, dealership_id)
 
-    # Default window: last 30 days if unspecified
-    eff_to = date_to or date.today()
+    # Default window: last 30 days if unspecified.
+    # Align CRM lead day boundaries to the active Meta ad account timezone (Asia/Kolkata)
+    # so single-day and range comparisons match Meta Insights' daily buckets 1-to-1.
+    meta_tz = ZoneInfo("Asia/Kolkata")
+    eff_to = date_to or datetime.now(meta_tz).date()
     eff_from = date_from or (eff_to - timedelta(days=29))
-    eff_from_dt = datetime(eff_from.year, eff_from.month, eff_from.day, 0, 0, 0, tzinfo=timezone.utc)
-    eff_to_dt = datetime(eff_to.year, eff_to.month, eff_to.day, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    eff_from_dt = datetime(eff_from.year, eff_from.month, eff_from.day, 0, 0, 0, tzinfo=meta_tz).astimezone(timezone.utc)
+    eff_to_dt = datetime(eff_to.year, eff_to.month, eff_to.day, 23, 59, 59, 999999, tzinfo=meta_tz).astimezone(timezone.utc)
 
     # 1. Reuse existing cohort engine for CRM funnel, Publications & Changes
     cohort = await build_lead_cohort_analysis(
@@ -442,7 +446,14 @@ async def get_campaigns_analysis(
         clicks = ma["clicks"] if ma else 0
         m_leads = ma["meta_leads"] if ma else 0
         freq = round(ma["freq_sum"] / ma["freq_cnt"], 2) if (ma and ma["freq_cnt"] > 0) else None
-        spend_val = c.total_spend
+        # Use exact Meta spend over [eff_from, eff_to] whenever synced spend rows exist
+        # (prevents UTC date-shift from pulling an extra day from cohort spend calculation)
+        if ma is not None and (ma["spend_usd"] > 0 or ma["impressions"] > 0):
+            spend_val = round(ma["spend_usd"], 2)
+            spend_est = False
+        else:
+            spend_val = c.total_spend
+            spend_est = c.spend_estimated
         ctr_val = round((clicks / impr) * 100.0, 2) if impr > 0 else None
         cpc_val = round(spend_val / clicks, 2) if (spend_val > 0 and clicks > 0) else None
         cpm_val = round((spend_val / impr) * 1000.0, 2) if (spend_val > 0 and impr > 0) else None
@@ -463,6 +474,11 @@ async def get_campaigns_analysis(
                 )
 
         row_dict = c.model_dump()
+        row_dict["total_spend"] = spend_val
+        row_dict["spend_estimated"] = spend_est
+        row_dict["cpl"] = round(spend_val / c.leads, 2) if (spend_val > 0 and c.leads > 0) else None
+        row_dict["cost_per_appt"] = round(spend_val / c.appt_set, 2) if (spend_val > 0 and c.appt_set > 0) else None
+        row_dict["cost_per_sale"] = round(spend_val / c.converted, 2) if (spend_val > 0 and c.converted > 0) else None
         enriched = EnrichedCampaignRow(
             **row_dict,
             meta_campaign_id=cm.meta_campaign_id if cm else None,
