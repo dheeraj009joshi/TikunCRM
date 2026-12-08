@@ -36,6 +36,7 @@ import {
     type EligibilityCriterion,
     type CriterionConfig,
     type DetailFieldItem,
+    type DetailFieldType,
     type DetailShowWhen,
     type EligibilityInputType,
     type EligibilityValueSource,
@@ -104,17 +105,34 @@ function buildConfig(form: FormState): CriterionConfig {
         base = { options: form.options }
     }
 
-    const cleanedFields = form.detail_fields
-        .map((f, idx) => ({
-            id: f.id || `field_${idx + 1}`,
-            label: (f.label || "").trim(),
-            placeholder: (f.placeholder || "").trim() || undefined,
-            show_when: f.show_when || (form.input_type === "boolean" ? "when_met" : "when_answered"),
-            show_for_options:
-                form.input_type === "select" && f.show_when === "when_options"
-                    ? (f.show_for_options || []).filter(Boolean)
-                    : undefined,
-        }))
+    const cleanedFields: DetailFieldItem[] = form.detail_fields
+        .map((f, idx) => {
+            const ft: DetailFieldType = f.field_type || "text"
+            const opts =
+                ft === "select"
+                    ? (f.options || []).map((o) => o.trim()).filter(Boolean)
+                    : undefined
+            const baseField: DetailFieldItem = {
+                id: f.id || `field_${idx + 1}`,
+                label: (f.label || "").trim(),
+                placeholder: (f.placeholder || "").trim() || undefined,
+                field_type: ft,
+                options: opts && opts.length > 0 ? opts : undefined,
+                show_when: f.parent_field_id
+                    ? undefined
+                    : f.show_when || (form.input_type === "boolean" ? "when_met" : "when_answered"),
+                show_for_options:
+                    !f.parent_field_id && form.input_type === "select" && f.show_when === "when_options"
+                        ? (f.show_for_options || []).filter(Boolean)
+                        : undefined,
+                parent_field_id: f.parent_field_id || undefined,
+                parent_values:
+                    f.parent_field_id && f.parent_values && f.parent_values.length > 0
+                        ? f.parent_values.filter(Boolean)
+                        : undefined,
+            }
+            return baseField
+        })
         .filter((f) => f.label.length > 0)
 
     if (cleanedFields.length > 0) {
@@ -250,34 +268,66 @@ function EligibilitySettingsInner() {
     const removeOption = (i: number) =>
         setField("options", form.options.filter((_, idx) => idx !== i))
 
-    const addDetailField = () => {
+    const addDetailField = (parentFieldId?: string, defaultParentValues?: string[]) => {
         const defaultShowWhen: DetailShowWhen =
             form.input_type === "boolean" ? "when_met" : "when_answered"
         const newId = `f_${Date.now().toString(36)}_${form.detail_fields.length + 1}`
-        setField("detail_fields", [
-            ...form.detail_fields,
-            {
-                id: newId,
-                label: "",
-                placeholder: "",
-                show_when: defaultShowWhen,
-                show_for_options: [],
-            },
-        ])
+        const newField: DetailFieldItem = {
+            id: newId,
+            label: "",
+            placeholder: "",
+            field_type: "text",
+            options: [],
+            show_when: parentFieldId ? undefined : defaultShowWhen,
+            show_for_options: [],
+            parent_field_id: parentFieldId,
+            parent_values: defaultParentValues ?? [],
+        }
+        if (parentFieldId) {
+            // Insert right after parent and its existing children
+            const parentIdx = form.detail_fields.findIndex((f) => f.id === parentFieldId)
+            let insertAt = parentIdx + 1
+            while (
+                insertAt < form.detail_fields.length &&
+                form.detail_fields[insertAt].parent_field_id === parentFieldId
+            ) {
+                insertAt++
+            }
+            const next = [...form.detail_fields]
+            next.splice(insertAt, 0, newField)
+            setField("detail_fields", next)
+        } else {
+            setField("detail_fields", [...form.detail_fields, newField])
+        }
     }
     const updateDetailField = (i: number, patch: Partial<DetailFieldItem>) =>
         setField(
             "detail_fields",
             form.detail_fields.map((f, idx) => (idx === i ? { ...f, ...patch } : f))
         )
-    const removeDetailField = (i: number) =>
-        setField("detail_fields", form.detail_fields.filter((_, idx) => idx !== i))
+    const removeDetailField = (i: number) => {
+        const targetId = form.detail_fields[i]?.id
+        // Also remove any child sub-fields triggered by this field
+        setField(
+            "detail_fields",
+            form.detail_fields.filter(
+                (f, idx) => idx !== i && (!targetId || f.parent_field_id !== targetId)
+            )
+        )
+    }
     const toggleDetailOption = (fieldIdx: number, optValue: string) => {
         const cur = form.detail_fields[fieldIdx]?.show_for_options ?? []
         const next = cur.includes(optValue)
             ? cur.filter((v) => v !== optValue)
             : [...cur, optValue]
         updateDetailField(fieldIdx, { show_for_options: next })
+    }
+    const toggleParentTriggerValue = (fieldIdx: number, optValue: string) => {
+        const cur = form.detail_fields[fieldIdx]?.parent_values ?? []
+        const next = cur.includes(optValue)
+            ? cur.filter((v) => v !== optValue)
+            : [...cur, optValue]
+        updateDetailField(fieldIdx, { parent_values: next })
     }
 
     if (isLoading) {
@@ -557,7 +607,7 @@ function EligibilitySettingsInner() {
                                         Add one or more follow-up questions under this item (e.g. Year/Make/Model, Miles, Payoff, or License state).
                                     </p>
                                 </div>
-                                <Button type="button" variant="outline" size="sm" onClick={addDetailField}>
+                                <Button type="button" variant="outline" size="sm" onClick={() => addDetailField()}>
                                     <Plus className="h-3.5 w-3.5" /> Add field
                                 </Button>
                             </div>
@@ -569,14 +619,26 @@ function EligibilitySettingsInner() {
                             ) : (
                                 <div className="space-y-3">
                                     {form.detail_fields.map((df, i) => {
+                                        const isChild = Boolean(df.parent_field_id)
+                                        const parentField = isChild
+                                            ? form.detail_fields.find((p) => p.id === df.parent_field_id)
+                                            : undefined
+                                        const fieldType: DetailFieldType = df.field_type || "text"
                                         const showWhenValue: DetailShowWhen =
                                             df.show_when ||
                                             (form.input_type === "boolean" ? "when_met" : "when_answered")
                                         return (
-                                            <div key={df.id} className="space-y-2.5 rounded-md border bg-background p-3">
+                                            <div
+                                                key={df.id}
+                                                className={`space-y-2.5 rounded-md border bg-background p-3 ${
+                                                    isChild ? "ml-4 border-l-2 border-l-blue-500 bg-blue-50/20 dark:bg-blue-950/10" : ""
+                                                }`}
+                                            >
                                                 <div className="flex items-center justify-between gap-2">
                                                     <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                                        Follow-up #{i + 1}
+                                                        {isChild
+                                                            ? `Triggered sub-field (under ${parentField?.label || "parent"})`
+                                                            : `Follow-up #${form.detail_fields.slice(0, i + 1).filter((x) => !x.parent_field_id).length}`}
                                                     </span>
                                                     <Button
                                                         type="button"
@@ -588,61 +650,145 @@ function EligibilitySettingsInner() {
                                                         <X className="h-3.5 w-3.5" />
                                                     </Button>
                                                 </div>
-                                                <div className="space-y-1.5">
-                                                    <Label className="text-xs">Question / label</Label>
-                                                    <Input
-                                                        className="h-8 text-xs"
-                                                        value={df.label}
-                                                        onChange={(e) => updateDetailField(i, { label: e.target.value })}
-                                                        placeholder="e.g. Year, Make, Model / Miles / What state is the license from?"
-                                                    />
+
+                                                {/* Parent trigger selector for conditional sub-fields */}
+                                                {isChild && parentField && (
+                                                    <div className="space-y-1.5 rounded bg-muted/40 p-2">
+                                                        <Label className="text-[11px] text-muted-foreground">
+                                                            Trigger when &ldquo;{parentField.label || "parent"}&rdquo; is:
+                                                        </Label>
+                                                        {(parentField.options || []).filter((o) => o.trim()).length > 0 ? (
+                                                            <div className="flex flex-wrap gap-1.5">
+                                                                {(parentField.options || [])
+                                                                    .map((o) => o.trim())
+                                                                    .filter(Boolean)
+                                                                    .map((opt) => {
+                                                                        const selected = (df.parent_values || []).includes(opt)
+                                                                        return (
+                                                                            <button
+                                                                                key={opt}
+                                                                                type="button"
+                                                                                onClick={() => toggleParentTriggerValue(i, opt)}
+                                                                                className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                                                                                    selected
+                                                                                        ? "border-primary bg-primary text-primary-foreground"
+                                                                                        : "border-border bg-background text-muted-foreground hover:bg-muted"
+                                                                                }`}
+                                                                            >
+                                                                                {opt}
+                                                                            </button>
+                                                                        )
+                                                                    })}
+                                                            </div>
+                                                        ) : (
+                                                            <p className="text-[11px] text-muted-foreground">
+                                                                Shows whenever &ldquo;{parentField.label || "parent"}&rdquo; has any value.
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                <div className="grid grid-cols-[1fr_8.5rem] gap-2.5">
+                                                    <div className="space-y-1.5">
+                                                        <Label className="text-xs">Question / label</Label>
+                                                        <Input
+                                                            className="h-8 text-xs"
+                                                            value={df.label}
+                                                            onChange={(e) => updateDetailField(i, { label: e.target.value })}
+                                                            placeholder={
+                                                                isChild
+                                                                    ? "e.g. Payoff Amount / Financing Bank"
+                                                                    : "e.g. Year, Make, Model / Status"
+                                                            }
+                                                        />
+                                                    </div>
+                                                    <div className="space-y-1.5">
+                                                        <Label className="text-xs">Answer type</Label>
+                                                        <Select
+                                                            value={fieldType}
+                                                            onValueChange={(v) =>
+                                                                updateDetailField(i, { field_type: v as DetailFieldType })
+                                                            }
+                                                        >
+                                                            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                                                            <SelectContent>
+                                                                <SelectItem value="text">Text input</SelectItem>
+                                                                <SelectItem value="number">Number</SelectItem>
+                                                                <SelectItem value="select">Preset options</SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
                                                 </div>
-                                                <div className="grid grid-cols-2 gap-2.5">
+
+                                                {fieldType === "select" && (
+                                                    <div className="space-y-1.5">
+                                                        <Label className="text-xs">Preset options (comma-separated)</Label>
+                                                        <Input
+                                                            className="h-8 text-xs"
+                                                            value={(df.options || []).join(", ")}
+                                                            onChange={(e) =>
+                                                                updateDetailField(i, {
+                                                                    options: e.target.value.split(",").map((s) => s.trimStart()),
+                                                                })
+                                                            }
+                                                            placeholder="e.g. Paid, Owed"
+                                                        />
+                                                    </div>
+                                                )}
+
+                                                <div className={isChild ? "space-y-1.5" : "grid grid-cols-2 gap-2.5"}>
                                                     <div className="space-y-1.5">
                                                         <Label className="text-xs">Placeholder example</Label>
                                                         <Input
                                                             className="h-8 text-xs"
                                                             value={df.placeholder || ""}
                                                             onChange={(e) => updateDetailField(i, { placeholder: e.target.value })}
-                                                            placeholder="e.g. 2015 Toyota Corolla"
+                                                            placeholder={
+                                                                fieldType === "number"
+                                                                    ? "e.g. 12500"
+                                                                    : "e.g. 2015 Toyota Corolla"
+                                                            }
                                                         />
                                                     </div>
-                                                    <div className="space-y-1.5">
-                                                        <Label className="text-xs">When to show</Label>
-                                                        <Select
-                                                            value={showWhenValue}
-                                                            onValueChange={(v) =>
-                                                                updateDetailField(i, { show_when: v as DetailShowWhen })
-                                                            }
-                                                        >
-                                                            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                                                            <SelectContent>
-                                                                {form.input_type === "boolean" && (
-                                                                    <>
-                                                                        <SelectItem value="when_met">When checked (Yes)</SelectItem>
-                                                                        <SelectItem value="always">Always visible</SelectItem>
-                                                                    </>
-                                                                )}
-                                                                {form.input_type === "select" && (
-                                                                    <>
-                                                                        <SelectItem value="when_answered">When any option selected</SelectItem>
-                                                                        <SelectItem value="when_met">When positive / scored option</SelectItem>
-                                                                        <SelectItem value="when_options">Only for specific option(s)</SelectItem>
-                                                                        <SelectItem value="always">Always visible</SelectItem>
-                                                                    </>
-                                                                )}
-                                                                {form.input_type === "number" && (
-                                                                    <>
-                                                                        <SelectItem value="when_answered">When any number entered</SelectItem>
-                                                                        <SelectItem value="when_met">When threshold is met</SelectItem>
-                                                                        <SelectItem value="always">Always visible</SelectItem>
-                                                                    </>
-                                                                )}
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
+                                                    {!isChild && (
+                                                        <div className="space-y-1.5">
+                                                            <Label className="text-xs">When to show</Label>
+                                                            <Select
+                                                                value={showWhenValue}
+                                                                onValueChange={(v) =>
+                                                                    updateDetailField(i, { show_when: v as DetailShowWhen })
+                                                                }
+                                                            >
+                                                                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                                                                <SelectContent>
+                                                                    {form.input_type === "boolean" && (
+                                                                        <>
+                                                                            <SelectItem value="when_met">When checked (Yes)</SelectItem>
+                                                                            <SelectItem value="always">Always visible</SelectItem>
+                                                                        </>
+                                                                    )}
+                                                                    {form.input_type === "select" && (
+                                                                        <>
+                                                                            <SelectItem value="when_answered">When any option selected</SelectItem>
+                                                                            <SelectItem value="when_met">When positive / scored option</SelectItem>
+                                                                            <SelectItem value="when_options">Only for specific option(s)</SelectItem>
+                                                                            <SelectItem value="always">Always visible</SelectItem>
+                                                                        </>
+                                                                    )}
+                                                                    {form.input_type === "number" && (
+                                                                        <>
+                                                                            <SelectItem value="when_answered">When any number entered</SelectItem>
+                                                                            <SelectItem value="when_met">When threshold is met</SelectItem>
+                                                                            <SelectItem value="always">Always visible</SelectItem>
+                                                                        </>
+                                                                    )}
+                                                                </SelectContent>
+                                                            </Select>
+                                                        </div>
+                                                    )}
                                                 </div>
-                                                {form.input_type === "select" && showWhenValue === "when_options" && (
+
+                                                {!isChild && form.input_type === "select" && showWhenValue === "when_options" && (
                                                     <div className="space-y-1.5 pt-1">
                                                         <Label className="text-[11px] text-muted-foreground">
                                                             Show this follow-up when rep selects:
@@ -675,6 +821,25 @@ function EligibilitySettingsInner() {
                                                                     })}
                                                             </div>
                                                         )}
+                                                    </div>
+                                                )}
+
+                                                {/* Allow any follow-up (especially preset options) to trigger nested sub-fields */}
+                                                {!isChild && (
+                                                    <div className="pt-1">
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            className="h-7 px-2 text-xs text-primary hover:text-primary"
+                                                            onClick={() => {
+                                                                const opts = (df.options || []).map((o) => o.trim()).filter(Boolean)
+                                                                addDetailField(df.id, opts.length > 0 ? [opts[opts.length - 1]] : [])
+                                                            }}
+                                                        >
+                                                            <Plus className="h-3 w-3 mr-1" />
+                                                            Add triggered sub-field
+                                                        </Button>
                                                     </div>
                                                 )}
                                             </div>

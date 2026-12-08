@@ -800,12 +800,36 @@ class EligibilityService:
         details_map = value.get("details")
         if isinstance(details_map, dict):
             configured_fields = cfg.get("detail_fields") or []
+            fields_by_id = {
+                str(df.get("id")): df
+                for df in configured_fields
+                if isinstance(df, dict) and df.get("id")
+            }
+
+            def _parent_ok(df_obj: dict) -> bool:
+                pid = df_obj.get("parent_field_id")
+                if not pid:
+                    return True
+                parent_df = fields_by_id.get(str(pid))
+                if parent_df and not _parent_ok(parent_df):
+                    return False
+                pval = str(details_map.get(str(pid)) or "").strip()
+                if not pval:
+                    return False
+                pvals = df_obj.get("parent_values") or []
+                if isinstance(pvals, list) and pvals:
+                    return any(str(v).strip().lower() == pval.lower() for v in pvals)
+                return True
+
             if isinstance(configured_fields, list):
                 for df in configured_fields:
                     if not isinstance(df, dict):
                         continue
                     fid = str(df.get("id") or "")
                     if not fid:
+                        continue
+                    if not _parent_ok(df):
+                        seen_keys.add(fid)
                         continue
                     raw = details_map.get(fid)
                     if raw is not None and str(raw).strip():

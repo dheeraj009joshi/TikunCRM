@@ -17,6 +17,7 @@ export interface SelectOption {
 }
 
 export type DetailShowWhen = "when_met" | "when_answered" | "when_options" | "always"
+export type DetailFieldType = "text" | "number" | "select"
 
 export interface DetailFieldConfig {
     enabled: boolean
@@ -29,9 +30,17 @@ export interface DetailFieldItem {
     id: string
     label: string
     placeholder?: string
+    /** Input type for this follow-up field (defaults to "text"). */
+    field_type?: DetailFieldType
+    /** Preset options when field_type === "select" (e.g. ["Paid", "Owed"]). */
+    options?: string[]
     show_when?: DetailShowWhen
     /** For select criteria when show_when === "when_options", only show for these option values. */
     show_for_options?: string[]
+    /** Optional parent follow-up field ID when this field is conditionally triggered by another follow-up. */
+    parent_field_id?: string
+    /** Option value(s) on the parent follow-up field that trigger this sub-field (e.g. ["Owed"]). */
+    parent_values?: string[]
 }
 
 export interface CriterionConfig {
@@ -67,6 +76,26 @@ export function getConfiguredDetailFields(config?: CriterionConfig | null): Deta
     return []
 }
 
+/** Check if a conditional child detail field's parent trigger condition is currently satisfied. */
+export function isDetailFieldParentSatisfied(
+    df: DetailFieldItem,
+    detailsMap: Record<string, unknown> | null,
+    allFields: DetailFieldItem[]
+): boolean {
+    if (!df.parent_field_id) return true
+    const parent = allFields.find((f) => f.id === df.parent_field_id)
+    if (parent && !isDetailFieldParentSatisfied(parent, detailsMap, allFields)) {
+        return false
+    }
+    const rawParentVal = detailsMap?.[df.parent_field_id]
+    const parentVal = typeof rawParentVal === "string" ? rawParentVal.trim() : ""
+    if (!parentVal) return false
+    if (df.parent_values && df.parent_values.length > 0) {
+        return df.parent_values.some((v) => v.trim().toLowerCase() === parentVal.toLowerCase())
+    }
+    return true
+}
+
 /** Extract ordered (label, text) pairs for all filled nested follow-up details on an item. */
 export function extractItemDetails(
     config?: CriterionConfig | null,
@@ -84,6 +113,10 @@ export function extractItemDetails(
 
     if (detailsMap) {
         for (const df of configured) {
+            if (!isDetailFieldParentSatisfied(df, detailsMap, configured)) {
+                seen.add(df.id)
+                continue
+            }
             const raw = detailsMap[df.id]
             if (typeof raw === "string" && raw.trim()) {
                 pairs.push({ id: df.id, label: df.label || df.id, value: raw.trim() })

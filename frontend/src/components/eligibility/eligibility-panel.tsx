@@ -27,7 +27,7 @@ import {
 import {
     EligibilityService,
     getConfiguredDetailFields,
-    extractItemDetails,
+    isDetailFieldParentSatisfied,
     formatItemDetailsText,
     type EligibilityAssessment,
     type AssessmentItemState,
@@ -271,6 +271,9 @@ function NestedDetailInput({
     initialValue,
     label,
     placeholder,
+    fieldType = "text",
+    options,
+    depth = 0,
     readOnly,
     isSaving,
     onCommit,
@@ -279,6 +282,9 @@ function NestedDetailInput({
     initialValue: string
     label: string
     placeholder: string
+    fieldType?: "text" | "number" | "select"
+    options?: string[]
+    depth?: number
     readOnly: boolean
     isSaving: boolean
     onCommit: (detail: string) => void
@@ -309,30 +315,88 @@ function NestedDetailInput({
         timerRef.current = setTimeout(() => flushCommit(val), 600)
     }
 
+    const indentClass =
+        depth > 0
+            ? "mt-2 ml-4 border-l-2 border-blue-400/50 pl-3"
+            : "mt-2.5 ml-1 border-l-2 border-primary/35 pl-3"
+
+    const cleanOptions = (options ?? []).map((o) => o.trim()).filter(Boolean)
+
     return (
-        <div className="mt-2.5 ml-1 border-l-2 border-primary/35 pl-3">
+        <div className={indentClass}>
             <label className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground mb-1">
                 <CornerDownRight className="h-3 w-3 text-primary/70 shrink-0" />
                 <span>{label}</span>
                 {isSaving && <Loader2 className="h-2.5 w-2.5 animate-spin ml-1" />}
             </label>
-            <Input
-                type="text"
-                disabled={readOnly}
-                value={localDetail}
-                placeholder={placeholder}
-                className="h-8 text-xs bg-background"
-                onChange={(e) => {
-                    setLocalDetail(e.target.value)
-                    scheduleCommit(e.target.value)
-                }}
-                onBlur={(e) => flushCommit(e.target.value)}
-                onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                        e.currentTarget.blur()
-                    }
-                }}
-            />
+            {fieldType === "select" && cleanOptions.length > 0 ? (
+                cleanOptions.length <= 5 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                        {cleanOptions.map((opt) => {
+                            const active = localDetail.trim().toLowerCase() === opt.toLowerCase()
+                            return (
+                                <button
+                                    key={opt}
+                                    type="button"
+                                    disabled={readOnly}
+                                    onClick={() => {
+                                        const next = active ? "" : opt
+                                        setLocalDetail(next)
+                                        lastCommittedRef.current = next
+                                        onCommit(next)
+                                    }}
+                                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                        active
+                                            ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                                            : "border-border bg-background text-foreground hover:bg-muted"
+                                    }`}
+                                >
+                                    {opt}
+                                </button>
+                            )
+                        })}
+                    </div>
+                ) : (
+                    <Select
+                        disabled={readOnly}
+                        value={localDetail}
+                        onValueChange={(v) => {
+                            setLocalDetail(v)
+                            lastCommittedRef.current = v
+                            onCommit(v)
+                        }}
+                    >
+                        <SelectTrigger className="h-8 w-52 text-xs bg-background">
+                            <SelectValue placeholder={placeholder || "Select option..."} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {cleanOptions.map((opt) => (
+                                <SelectItem key={opt} value={opt}>
+                                    {opt}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                )
+            ) : (
+                <Input
+                    type={fieldType === "number" ? "number" : "text"}
+                    disabled={readOnly}
+                    value={localDetail}
+                    placeholder={placeholder}
+                    className="h-8 text-xs bg-background"
+                    onChange={(e) => {
+                        setLocalDetail(e.target.value)
+                        scheduleCommit(e.target.value)
+                    }}
+                    onBlur={(e) => flushCommit(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            e.currentTarget.blur()
+                        }
+                    }}
+                />
+            )}
         </div>
     )
 }
@@ -512,13 +576,53 @@ export function EligibilityPanel({
                         <div className="space-y-2">
                             {items.map((item) => {
                                 const fields = resolveDetailFieldsForItem(item)
-                                const visibleFields = fields.filter((df) =>
+                                const detailsMap =
+                                    item.value?.details && typeof item.value.details === "object"
+                                        ? (item.value.details as Record<string, unknown>)
+                                        : null
+                                const rootFields = fields.filter((df) => !df.parent_field_id)
+                                const visibleRootFields = rootFields.filter((df) =>
                                     shouldShowDetailField(
                                         item,
                                         df,
                                         getDetailValue(item, df.id, fields.length === 1)
                                     )
                                 )
+                                const renderFieldTree = (
+                                    df: DetailFieldItem,
+                                    depth: number
+                                ): React.ReactNode => {
+                                    const children = fields.filter(
+                                        (child) =>
+                                            child.parent_field_id === df.id &&
+                                            isDetailFieldParentSatisfied(child, detailsMap, fields)
+                                    )
+                                    return (
+                                        <React.Fragment key={`${item.criterion_id}-${df.id}`}>
+                                            <NestedDetailInput
+                                                criterionId={`${item.criterion_id}-${df.id}`}
+                                                initialValue={getDetailValue(
+                                                    item,
+                                                    df.id,
+                                                    fields.length === 1
+                                                )}
+                                                label={df.label || "Details"}
+                                                placeholder={df.placeholder || "Add details..."}
+                                                fieldType={df.field_type || "text"}
+                                                options={df.options}
+                                                depth={depth}
+                                                readOnly={readOnly}
+                                                isSaving={savingId === item.criterion_id}
+                                                onCommit={(text) =>
+                                                    commit(item.criterion_id, {
+                                                        value: { details: { [df.id]: text } },
+                                                    })
+                                                }
+                                            />
+                                            {children.map((ch) => renderFieldTree(ch, depth + 1))}
+                                        </React.Fragment>
+                                    )
+                                }
                                 const legacyAdHocDetail =
                                     fields.length === 0 && typeof item.value?.detail === "string"
                                         ? item.value.detail
@@ -624,29 +728,10 @@ export function EligibilityPanel({
                                             </div>
                                         </div>
 
-                                        {/* Multiple nested follow-up detail inputs OR ad-hoc "+ Add detail" */}
-                                        {visibleFields.length > 0 && (
+                                        {/* Multiple nested & conditional follow-up detail inputs OR ad-hoc "+ Add detail" */}
+                                        {visibleRootFields.length > 0 && (
                                             <div className="space-y-2">
-                                                {visibleFields.map((df) => (
-                                                    <NestedDetailInput
-                                                        key={`${item.criterion_id}-${df.id}`}
-                                                        criterionId={`${item.criterion_id}-${df.id}`}
-                                                        initialValue={getDetailValue(
-                                                            item,
-                                                            df.id,
-                                                            fields.length === 1
-                                                        )}
-                                                        label={df.label || "Details"}
-                                                        placeholder={df.placeholder || "Add details..."}
-                                                        readOnly={readOnly}
-                                                        isSaving={savingId === item.criterion_id}
-                                                        onCommit={(text) =>
-                                                            commit(item.criterion_id, {
-                                                                value: { details: { [df.id]: text } },
-                                                            })
-                                                        }
-                                                    />
-                                                ))}
+                                                {visibleRootFields.map((df) => renderFieldTree(df, 0))}
                                             </div>
                                         )}
 

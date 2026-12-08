@@ -400,7 +400,12 @@ type EligibilityItemForWhatsApp = {
     config?: {
         options?: Array<{ label?: string; value?: string; fraction?: number }>
         detail_field?: { enabled?: boolean; label?: string }
-        detail_fields?: Array<{ id?: string; label?: string }>
+        detail_fields?: Array<{
+            id?: string
+            label?: string
+            parent_field_id?: string
+            parent_values?: string[]
+        }>
     } | null
 }
 
@@ -416,9 +421,27 @@ function extractWhatsAppDetailText(item: EligibilityItemForWhatsApp): string {
             ? (val.details as Record<string, unknown>)
             : null
 
+    const parentOk = (df: { parent_field_id?: string; parent_values?: string[] }): boolean => {
+        if (!df.parent_field_id) return true
+        const parent = configured.find((f) => f.id === df.parent_field_id)
+        if (parent && !parentOk(parent)) return false
+        const pval = typeof detailsMap?.[df.parent_field_id] === "string"
+            ? (detailsMap[df.parent_field_id] as string).trim()
+            : ""
+        if (!pval) return false
+        if (df.parent_values && df.parent_values.length > 0) {
+            return df.parent_values.some((v) => v.trim().toLowerCase() === pval.toLowerCase())
+        }
+        return true
+    }
+
     if (detailsMap) {
         for (const df of configured) {
             if (!df?.id) continue
+            if (!parentOk(df)) {
+                seen.add(df.id)
+                continue
+            }
             const raw = detailsMap[df.id]
             if (typeof raw === "string" && raw.trim()) {
                 parts.push(
