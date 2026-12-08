@@ -853,14 +853,16 @@ async def sync_meta_ads_readonly(
                                 if cm.id not in cm_video_url or (cr.effective_status or "").upper() == "ACTIVE":
                                     cm_video_url[cm.id] = v_url
 
+                    since_ts = int((now - timedelta(days=max(days_back, 90))).timestamp())
                     acts_raw = await _meta_get_paginated(
                         client,
                         f"{acct_id}/activities",
                         {
                             "fields": "event_type,event_time,object_id,object_name,actor_name,extra_data,translated_event_type",
-                            "limit": 100,
+                            "since": since_ts,
+                            "limit": 250,
                         },
-                        max_pages=2,
+                        max_pages=25,
                     )
 
                     # Preload existing meta_event_keys
@@ -996,6 +998,50 @@ async def sync_meta_ads_readonly(
                         for idx, pub in enumerate(ordered, start=1):
                             if pub.publication_number != idx:
                                 pub.publication_number = idx
+
+                    # Auto-relink historical unmapped leads whose raw campaign_name
+                    # matches a previous name recorded in Meta rename logs.
+                    if matched_mapping_ids:
+                        await db.flush()
+                        from app.models.lead import Lead
+                        from sqlalchemy import or_, update as sa_update
+
+                        rename_logs = (
+                            await db.execute(
+                                select(
+                                    CampaignChangeLog.campaign_mapping_id,
+                                    CampaignChangeLog.previous_value,
+                                    CampaignChangeLog.new_value,
+                                ).where(
+                                    CampaignChangeLog.campaign_mapping_id.in_(matched_mapping_ids),
+                                    CampaignChangeLog.previous_value.is_not(None),
+                                    or_(
+                                        CampaignChangeLog.summary.ilike("%name updated%"),
+                                        CampaignChangeLog.summary.ilike("%name changed%"),
+                                    ),
+                                )
+                            )
+                        ).all()
+                        aliases_by_cm: Dict[UUID, set] = defaultdict(set)
+                        for r_cm_id, r_prev, r_new in rename_logs:
+                            for nm in (r_prev, r_new):
+                                if nm and isinstance(nm, str) and nm.strip():
+                                    aliases_by_cm[r_cm_id].add(nm.strip())
+                        for cm_id, alias_names in aliases_by_cm.items():
+                            alias_list = list(alias_names)
+                            if not alias_list:
+                                continue
+                            await db.execute(
+                                sa_update(Lead)
+                                .where(
+                                    Lead.campaign_mapping_id.is_(None),
+                                    or_(
+                                        Lead.meta_data["campaign_name"].astext.in_(alias_list),
+                                        Lead.meta_data["campaign"].astext.in_(alias_list),
+                                    ),
+                                )
+                                .values(campaign_mapping_id=cm_id)
+                            )
 
             except Exception as exc:
                 logger.exception("Meta read-only sync error for %s", acct_id)
