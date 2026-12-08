@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -21,7 +21,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
-from app.core.access_scope import resolve_user_dealership_id
+from app.core.access_scope import resolve_report_dealership_id
 from app.core.config import settings
 from app.core.permissions import UserRole
 from app.db.database import get_db
@@ -222,18 +222,20 @@ async def get_campaigns_analysis(
 ):
     """Unified Meta Ads + CRM Campaigns Analysis payload."""
     _require_viewer(current_user)
-    scoped_dealership_id = resolve_user_dealership_id(current_user, dealership_id)
+    scoped_dealership_id = await resolve_report_dealership_id(db, current_user, dealership_id)
 
     # Default window: last 30 days if unspecified
     eff_to = date_to or date.today()
     eff_from = date_from or (eff_to - timedelta(days=29))
+    eff_from_dt = datetime(eff_from.year, eff_from.month, eff_from.day, 0, 0, 0, tzinfo=timezone.utc)
+    eff_to_dt = datetime(eff_to.year, eff_to.month, eff_to.day, 23, 59, 59, 999999, tzinfo=timezone.utc)
 
     # 1. Reuse existing cohort engine for CRM funnel, Publications & Changes
     cohort = await build_lead_cohort_analysis(
         db=db,
         dealership_id=scoped_dealership_id,
-        date_from=eff_from,
-        date_to=eff_to,
+        date_from=eff_from_dt,
+        date_to=eff_to_dt,
         include_returning=include_returning,
     )
 
