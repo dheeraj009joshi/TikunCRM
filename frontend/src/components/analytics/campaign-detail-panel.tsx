@@ -9,13 +9,16 @@ import {
     ChevronRight,
     DollarSign,
     ExternalLink,
+    Facebook,
     Film,
     History,
+    Instagram,
     Play,
     Users,
     Video,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { Badge } from "@/components/ui/badge"
 import type {
     CreativeItemResponse,
@@ -54,6 +57,12 @@ export interface CampaignDetailPublicationItem {
     creative_video_url?: string | null
     creative_thumbnail_url?: string | null
     creative_ad_name?: string | null
+    customers?: {
+        lead_id: string
+        customer_name: string
+        stage_name?: string
+        meta_platform?: string | null
+    }[]
 }
 
 export interface CampaignDetailPanelProps {
@@ -182,6 +191,139 @@ function rate(part: number, whole: number): number | null {
 function fmtRate(value: number | null): string {
     if (value === null || Number.isNaN(value)) return "—"
     return `${Math.round(value * 100)}%`
+}
+
+function fmtHook(plays: number, impressions: number): string {
+    if (!plays || !impressions) return "—"
+    return fmtRate(plays / impressions)
+}
+
+function leadWord(count: number): string {
+    return `${count} ${count === 1 ? "lead" : "leads"}`
+}
+
+interface PlacementLine {
+    key: string
+    label: string
+    platform?: string | null
+    spend: number
+    impressions: number
+    clicks: number
+    meta_leads: number
+}
+
+function placementPlatform(row: { platform?: string | null; label: string }): "facebook" | "instagram" | "other" {
+    const value = `${row.platform || ""} ${row.label}`.toLowerCase()
+    if (value.includes("instagram")) return "instagram"
+    if (value.includes("facebook") || value.includes("messenger")) return "facebook"
+    return "other"
+}
+
+function PlacementLogo({ row }: { row: { platform?: string | null; label: string } }) {
+    const kind = placementPlatform(row)
+    if (kind === "instagram") {
+        return (
+            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] bg-gradient-to-br from-[#f9ce34] via-[#ee2a7b] to-[#6228d7] text-white">
+                <Instagram className="h-2.5 w-2.5" />
+            </span>
+        )
+    }
+    if (kind === "facebook") {
+        return (
+            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] bg-[#1877F2] text-white">
+                <Facebook className="h-2.5 w-2.5" />
+            </span>
+        )
+    }
+    return <span className="inline-flex h-4 w-4 shrink-0 rounded-[5px] bg-slate-200" />
+}
+
+function PlacementBreakdown({
+    rows,
+    currencySymbol,
+    fxRate,
+}: {
+    rows: PlacementLine[]
+    currencySymbol: string
+    fxRate: number
+}) {
+    const [open, setOpen] = React.useState(true)
+    const [showAll, setShowAll] = React.useState(false)
+    if (rows.length === 0) return null
+    const visible = showAll ? rows : rows.slice(0, 5)
+    return (
+        <div className="overflow-hidden rounded-xl border bg-background">
+            <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <button
+                    type="button"
+                    onClick={() => setOpen((value) => !value)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold"
+                >
+                    {open ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                    Placement breakdown
+                </button>
+                <div className="text-[11px] text-muted-foreground">
+                    {rows.length} placement{rows.length === 1 ? "" : "s"}
+                    {rows.length > 5 && (
+                        <>
+                            {" · "}
+                            <button type="button" className="font-medium text-blue-600 hover:underline" onClick={() => setShowAll((value) => !value)}>
+                                {showAll ? "Show less" : "View all"}
+                            </button>
+                        </>
+                    )}
+                </div>
+            </div>
+            {open && (
+                <div className="overflow-x-auto border-t">
+                    <table className="w-full text-xs">
+                        <thead>
+                            <tr className="bg-muted/40 text-left text-[10px] font-medium text-muted-foreground">
+                                <th className="px-3 py-1.5 font-medium">Placement</th>
+                                <th className="px-3 py-1.5 text-right font-medium">Spend</th>
+                                <th className="px-3 py-1.5 text-right font-medium">Impressions</th>
+                                <th className="px-3 py-1.5 text-right font-medium">Clicks</th>
+                                <th className="px-3 py-1.5 text-right font-medium">Leads</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {visible.map((row) => (
+                                <tr key={row.key} className="border-t">
+                                    <td className="px-3 py-2">
+                                        <div className="flex items-center gap-2">
+                                            <PlacementLogo row={row} />
+                                            <span className="font-medium">{row.label}</span>
+                                        </div>
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(row.spend, currencySymbol, fxRate)}</td>
+                                    <td className="px-3 py-2 text-right tabular-nums">{row.impressions.toLocaleString()}</td>
+                                    <td className="px-3 py-2 text-right tabular-nums">{row.clicks.toLocaleString()}</td>
+                                    <td className="px-3 py-2 text-right tabular-nums">{row.meta_leads}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    )
+}
+
+function notablePlacements(rows: PlacementLine[]): PlacementLine[] {
+    const kept = rows.filter((row) => row.spend >= 0.5 || row.meta_leads > 0 || row.impressions > 0)
+    const dust = rows.filter((row) => row.spend < 0.5 && row.meta_leads === 0 && row.impressions === 0)
+    const dustSpend = dust.reduce((sum, row) => sum + row.spend, 0)
+    if (dustSpend >= 0.5) {
+        kept.push({
+            key: "other",
+            label: "Other placements",
+            spend: dustSpend,
+            impressions: dust.reduce((sum, row) => sum + row.impressions, 0),
+            clicks: dust.reduce((sum, row) => sum + row.clicks, 0),
+            meta_leads: 0,
+        })
+    }
+    return kept.sort((a, b) => b.spend - a.spend)
 }
 
 function rankingLabel(value?: string | null): string {
@@ -999,8 +1141,8 @@ export function CampaignDetailPanel({
                                             </td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{fmtMoney(video.spend, currencySymbol, fxRate)}</td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{video.impressions.toLocaleString()}</td>
-                                            <td className="py-2 pr-3 text-right tabular-nums" title={`${video.plays_3s.toLocaleString()} 3-second views`}>
-                                                {fmtRate(rate(video.plays_3s, video.impressions))}
+                                            <td className="py-2 pr-3 text-right tabular-nums" title={video.plays_3s ? `${video.plays_3s.toLocaleString()} 3-second views` : "Meta did not return 3-second views"}>
+                                                {fmtHook(video.plays_3s, video.impressions)}
                                             </td>
                                             <td className="py-2 pr-3 text-right tabular-nums" title={`${video.plays_p50.toLocaleString()} watched halfway`}>
                                                 {fmtRate(rate(video.plays_p50, video.plays_3s))}
@@ -1030,40 +1172,19 @@ export function CampaignDetailPanel({
                         </table>
                     </div>
                     )}
-                    {placementRows.length > 0 && (
-                        <div className="space-y-1.5">
-                            <div className="text-[11px] font-semibold">Where this ad spent</div>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-xs">
-                                    <thead>
-                                        <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
-                                            <th className="py-1.5 pr-3 font-medium">Placement</th>
-                                            <th className="py-1.5 pr-3 font-medium text-right">Spend</th>
-                                            <th className="py-1.5 pr-3 font-medium text-right">Impr</th>
-                                            <th className="py-1.5 pr-3 font-medium text-right">Clicks</th>
-                                            <th className="py-1.5 pr-3 font-medium text-right">Leads</th>
-                                            <th className="py-1.5 font-medium text-right">CPL</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {placementRows.map((place) => {
-                                            const cpl = place.meta_leads > 0 ? place.spend_usd / place.meta_leads : null
-                                            return (
-                                                <tr key={place.key} className="border-t">
-                                                    <td className="py-1.5 pr-3 font-medium">{place.label}</td>
-                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{fmtMoney(place.spend_usd, currencySymbol, fxRate)}</td>
-                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{place.impressions.toLocaleString()}</td>
-                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{place.clicks.toLocaleString()}</td>
-                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{place.meta_leads}</td>
-                                                    <td className="py-1.5 text-right tabular-nums">{cpl !== null ? fmtMoney(cpl, currencySymbol, fxRate) : "—"}</td>
-                                                </tr>
-                                            )
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    )}
+                    <PlacementBreakdown
+                        rows={notablePlacements(placementRows.map((place) => ({
+                            key: place.key,
+                            label: place.label,
+                            platform: place.publisher_platform,
+                            spend: place.spend_usd,
+                            impressions: place.impressions,
+                            clicks: place.clicks,
+                            meta_leads: place.meta_leads,
+                        })))}
+                        currencySymbol={currencySymbol}
+                        fxRate={fxRate}
+                    />
                 </div>
             )}
 
@@ -1212,7 +1333,7 @@ export function CampaignDetailPanel({
                             return (
                                 <div
                                     key={pub.publication_id}
-                                    className="grid grid-cols-1 xl:grid-cols-[1fr_auto] gap-3 px-4 py-3.5 hover:bg-muted/15 transition-colors"
+                                    className="space-y-3 px-4 py-3.5 hover:bg-muted/15 transition-colors"
                                 >
                                     {/* Left: Timeline Node + Date + Badges + Human-Readable Changes */}
                                     <div className="flex items-start gap-3 min-w-0">
@@ -1241,35 +1362,82 @@ export function CampaignDetailPanel({
 
                                         {/* Badges + Description */}
                                         <div className="min-w-0 flex-1 space-y-1.5">
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                                <Badge variant="outline" className={`text-[10px] h-5 px-2 ${cat.cls}`}>
-                                                    {cat.label}
-                                                </Badge>
-                                                {launchNumber !== null && (
-                                                    <Badge variant="secondary" className="text-[10px] h-5 px-2 bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300">
-                                                        Pub #{launchNumber}
+                                            <div className="flex items-start justify-between gap-4">
+                                                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                                    <Badge variant="outline" className={`text-[10px] h-5 px-2 ${cat.cls}`}>
+                                                        {cat.label}
                                                     </Badge>
-                                                )}
-                                                <span className="text-xs font-semibold text-foreground">
-                                                    {pub.title || (launchNumber ? `Publication #${launchNumber}` : "Campaign Edit")}
-                                                </span>
+                                                    {launchNumber !== null && (
+                                                        <Badge variant="secondary" className="text-[10px] h-5 px-2 bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300">
+                                                            Pub #{launchNumber}
+                                                        </Badge>
+                                                    )}
+                                                    <span className="text-xs font-semibold text-foreground">
+                                                        {pub.title || (launchNumber ? `Publication #${launchNumber}` : "Campaign Edit")}
+                                                    </span>
+                                                </div>
+                                                <div className="grid grid-cols-6 gap-3 shrink-0 text-left tabular-nums">
+                                                    <div>
+                                                        <div className="text-[10px] text-muted-foreground">Spend</div>
+                                                        <div className="text-xs font-semibold">{fmtMoney(pub.spend, currencySymbol, fxRate)}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] text-muted-foreground">Meta / CRM</div>
+                                                        <div className="text-xs font-semibold">
+                                                            <span className="text-blue-600">{pub.meta_leads ?? 0}</span>
+                                                            <span className="text-muted-foreground font-normal"> / </span>
+                                                            {pub.leads}
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] text-muted-foreground">CPL</div>
+                                                        <div className="text-xs font-semibold">{fmtMoney(pub.cpl, currencySymbol, fxRate)}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] text-muted-foreground">Interested</div>
+                                                        <div className="text-xs font-semibold">{pub.interested}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] text-muted-foreground">Appts</div>
+                                                        <div className="text-xs font-semibold text-amber-600">{pub.appt_set}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[10px] text-muted-foreground">Sold</div>
+                                                        <div className="text-xs font-semibold text-emerald-600">{pub.converted}</div>
+                                                    </div>
+                                                </div>
                                             </div>
 
                                             {/* Every video Meta delivered during this publication window */}
                                             {periodVideos.length > 0 || shift.stopped.length > 0 ? (
-                                                <div className="space-y-1.5 max-w-lg">
+                                                <div className="w-full overflow-hidden rounded-xl border">
                                                     {shiftLine && (
-                                                        <div className="text-[10px] leading-snug text-muted-foreground">{shiftLine}</div>
+                                                        <div className="border-b px-3 py-1.5 text-[11px] text-muted-foreground">{shiftLine}</div>
                                                     )}
+                                                    <table className="w-full text-xs">
+                                                        <thead>
+                                                            <tr className="bg-muted/40 text-left text-[10px] font-medium text-muted-foreground">
+                                                                <th className="px-3 py-1.5 font-medium">Creative</th>
+                                                                <th className="px-3 py-1.5 font-medium">Status</th>
+                                                                <th className="px-3 py-1.5 text-right font-medium">Spend</th>
+                                                                <th className="px-3 py-1.5 text-right font-medium">Impressions</th>
+                                                                <th className="px-3 py-1.5 text-right font-medium">Clicks</th>
+                                                                <th className="px-3 py-1.5 text-right font-medium">Leads</th>
+                                                                <th className="px-3 py-1.5 font-medium" />
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
                                                     {periodVideos.map((video) => {
                                                         const status = !olderPub
-                                                            ? "At launch"
+                                                            ? "Running"
                                                             : shift.started.some((item) => item.video_id === video.video_id)
-                                                              ? "New this period"
-                                                              : "Kept running"
+                                                              ? "New"
+                                                              : "Running"
                                                         return (
-                                                        <div key={video.video_id} className="flex items-center gap-2.5 rounded-lg border bg-muted/20 px-2 py-1.5">
-                                                            <div className="relative h-11 w-16 rounded overflow-hidden bg-slate-900 shrink-0">
+                                                        <tr key={video.video_id} className="border-t">
+                                                            <td className="px-3 py-2">
+                                                                <div className="flex items-center gap-2.5">
+                                                            <div className="relative h-10 w-16 rounded overflow-hidden bg-slate-900 shrink-0">
                                                                 {video.thumbnail_url ? (
                                                                     // eslint-disable-next-line @next/next/no-img-element
                                                                     <img src={video.thumbnail_url} alt="" className="h-full w-full object-cover" />
@@ -1279,44 +1447,53 @@ export function CampaignDetailPanel({
                                                                     </div>
                                                                 )}
                                                             </div>
-                                                            <div className="min-w-0 flex-1">
-                                                                <div className="flex items-center gap-1.5 min-w-0">
-                                                                    <span className="text-[11px] font-medium text-foreground truncate">{video.video_name}</span>
-                                                                    <span className="shrink-0 rounded border px-1 py-0 text-[9px] text-muted-foreground">{status}</span>
-                                                                </div>
-                                                                <div className="text-[10px] text-muted-foreground tabular-nums">
-                                                                    {fmtMoney(video.spend, currencySymbol, fxRate)} spend · {video.impressions.toLocaleString()} impr · {fmtRate(rate(video.plays_3s, video.impressions))} hook · {video.clicks.toLocaleString()} clicks · {video.meta_leads} leads
-                                                                </div>
+                                                            <div className="min-w-0">
+                                                                <div className="truncate text-[11px] font-medium">{video.video_name}</div>
+                                                                <div className="text-[10px] text-muted-foreground">{fmtHook(video.plays_3s, video.impressions)} hook</div>
                                                             </div>
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-3 py-2">
+                                                                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                                                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                                                    {status}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(video.spend, currencySymbol, fxRate)}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{video.impressions.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{video.clicks.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{video.meta_leads}</td>
+                                                            <td className="px-3 py-2 text-right">
                                                             {video.video_url && (
                                                                 <a
                                                                     href={video.video_url}
                                                                     target="_blank"
                                                                     rel="noreferrer"
-                                                                    className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-1 text-[11px] font-medium text-blue-700 shrink-0"
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-1 text-[11px] font-medium text-blue-700"
                                                                 >
                                                                     <Play className="h-3 w-3 fill-current" /> Watch
                                                                 </a>
                                                             )}
-                                                        </div>
+                                                            </td>
+                                                        </tr>
                                                         )
                                                     })}
                                                     {shift.stopped.map((video) => (
-                                                        <div key={video.video_id} className="flex items-center gap-2.5 rounded-lg border border-dashed bg-muted/10 px-2 py-1.5 opacity-80">
-                                                            <div className="min-w-0 flex-1">
-                                                                <div className="flex items-center gap-1.5 min-w-0">
-                                                                    <span className="text-[11px] font-medium text-foreground truncate">{video.video_name}</span>
-                                                                    <span className="shrink-0 rounded border px-1 py-0 text-[9px] text-muted-foreground">Stopped</span>
-                                                                </div>
-                                                                <div className="text-[10px] text-muted-foreground tabular-nums">
-                                                                    Previous window: {fmtMoney(video.spend, currencySymbol, fxRate)} spend · {video.impressions.toLocaleString()} impr · {video.clicks.toLocaleString()} clicks · {video.meta_leads} leads
-                                                                </div>
-                                                            </div>
-                                                        </div>
+                                                        <tr key={video.video_id} className="border-t text-muted-foreground">
+                                                            <td className="px-3 py-2 text-[11px]">{video.video_name}</td>
+                                                            <td className="px-3 py-2 text-[11px]">Stopped</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(video.spend, currencySymbol, fxRate)}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{video.impressions.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{video.clicks.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{video.meta_leads}</td>
+                                                            <td />
+                                                        </tr>
                                                     ))}
+                                                        </tbody>
+                                                    </table>
                                                 </div>
                                             ) : (videoUrl || thumbUrl || adName) && (
-                                                <div className="flex items-center gap-2.5 rounded-lg border bg-muted/20 px-2 py-1.5 max-w-md">
+                                                <div className="flex w-full items-center gap-2.5 rounded-lg border bg-muted/20 px-2 py-1.5">
                                                     <div className="relative h-11 w-16 rounded overflow-hidden bg-slate-900 shrink-0">
                                                         {thumbUrl ? (
                                                             // eslint-disable-next-line @next/next/no-img-element
@@ -1360,23 +1537,39 @@ export function CampaignDetailPanel({
                                             {placementRows.length > 0 && (() => {
                                                 const start = isoDay(pub.published_at)
                                                 const end = isoDay(pub.effective_end_at)
-                                                const rows = placementRows
-                                                    .map((place) => {
-                                                        const days = (place.daily || []).filter((day) => day.date >= (start || "") && (!end || day.date < end))
-                                                        if (days.length === 0) return null
-                                                        return {
-                                                            key: place.key,
-                                                            label: place.label,
-                                                            spend: days.reduce((sum, day) => sum + (day.spend_usd || 0), 0),
-                                                            meta_leads: days.reduce((sum, day) => sum + (day.meta_leads || 0), 0),
-                                                        }
-                                                    })
-                                                    .filter((row): row is { key: string; label: string; spend: number; meta_leads: number } => row !== null && row.spend > 0)
-                                                    .sort((a, b) => b.spend - a.spend)
-                                                if (rows.length === 0) return null
+                                                const sliced: PlacementLine[] = placementRows.flatMap((place) => {
+                                                    const days = (place.daily || []).filter((day) => day.date >= (start || "") && (!end || day.date < end))
+                                                    if (days.length === 0) return []
+                                                    return [{
+                                                        key: place.key,
+                                                        label: place.label === "Unknown" ? "Other" : place.label,
+                                                        platform: place.publisher_platform,
+                                                        spend: days.reduce((sum, day) => sum + (day.spend_usd || 0), 0),
+                                                        impressions: days.reduce((sum, day) => sum + (day.impressions || 0), 0),
+                                                        clicks: days.reduce((sum, day) => sum + (day.clicks || 0), 0),
+                                                        meta_leads: days.reduce((sum, day) => sum + (day.meta_leads || 0), 0),
+                                                    }]
+                                                }).filter((row) => row.spend > 0)
+                                                const rows = notablePlacements(sliced)
+                                                const people = pub.customers || []
+                                                if (rows.length === 0 && people.length === 0) return null
                                                 return (
-                                                    <div className="text-[10px] text-muted-foreground">
-                                                        Placements: {rows.map((row) => `${row.label} ${fmtMoney(row.spend, currencySymbol, fxRate)} · ${row.meta_leads} leads`).join("  ·  ")}
+                                                    <div className="w-full space-y-2">
+                                                        <PlacementBreakdown rows={rows} currencySymbol={currencySymbol} fxRate={fxRate} />
+                                                        {people.length > 0 && (
+                                                            <div className="flex flex-wrap gap-x-4 gap-y-1">
+                                                                {people.map((person) => (
+                                                                    <div key={person.lead_id} className="flex items-center gap-2 text-[11px]">
+                                                                        <LeadNameButton leadId={person.lead_id} className="font-medium text-foreground">
+                                                                            {person.customer_name}
+                                                                        </LeadNameButton>
+                                                                        {person.meta_platform && (
+                                                                            <span className="rounded border px-1 py-0 text-[9px] text-muted-foreground">{person.meta_platform}</span>
+                                                                        )}
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )
                                             })()}
@@ -1428,48 +1621,6 @@ export function CampaignDetailPanel({
                                                     })}
                                                 </div>
                                             )}
-                                        </div>
-                                    </div>
-
-                                    {/* Right: Aligned Result Columns for the period AFTER this event */}
-                                    <div className="grid grid-cols-6 gap-3 xl:w-[400px] xl:border-l xl:pl-4 items-center text-left tabular-nums">
-                                        <div>
-                                            <div className="text-[10px] text-muted-foreground">Spend</div>
-                                            <div className="text-xs font-semibold text-foreground">
-                                                {fmtMoney(pub.spend, currencySymbol, fxRate)}
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div className="text-[10px] text-muted-foreground">Meta / CRM</div>
-                                            <div className="text-xs font-semibold text-foreground">
-                                                <span className="text-blue-600 dark:text-blue-400">
-                                                    {pub.meta_leads ?? 0}
-                                                </span>
-                                                <span className="text-muted-foreground font-normal"> / </span>
-                                                {pub.leads}
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div className="text-[10px] text-muted-foreground">CPL</div>
-                                            <div className="text-xs font-semibold text-foreground">
-                                                {fmtMoney(pub.cpl, currencySymbol, fxRate)}
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div className="text-[10px] text-muted-foreground">Interested</div>
-                                            <div className="text-xs font-semibold text-foreground">{pub.interested}</div>
-                                        </div>
-                                        <div>
-                                            <div className="text-[10px] text-muted-foreground">Appts</div>
-                                            <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-                                                {pub.appt_set}
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div className="text-[10px] text-muted-foreground">Sold</div>
-                                            <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                                                {pub.converted}
-                                            </div>
                                         </div>
                                     </div>
                                 </div>

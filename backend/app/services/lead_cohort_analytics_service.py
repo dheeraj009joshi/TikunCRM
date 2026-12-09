@@ -236,6 +236,22 @@ class CampaignStoreSoldRow(BaseModel):
     count: int
 
 
+def _lead_meta_platform(lead: Any) -> Optional[str]:
+    """Facebook or Instagram, from the lead Meta sent. Not Reels vs Feed."""
+    data = getattr(lead, "meta_data", None) or {}
+    if not isinstance(data, dict):
+        return None
+    raw = str(data.get("meta_platform") or "").strip().lower()
+    return {
+        "fb": "Facebook",
+        "facebook": "Facebook",
+        "ig": "Instagram",
+        "instagram": "Instagram",
+        "an": "Audience Network",
+        "audience_network": "Audience Network",
+    }.get(raw)
+
+
 class CampaignCustomerRow(BaseModel):
     lead_id: str
     customer_name: str
@@ -244,6 +260,7 @@ class CampaignCustomerRow(BaseModel):
     appt_set: bool = False
     showed_up: bool = False
     partner_store_name: Optional[str] = None
+    meta_platform: Optional[str] = None
 
 
 class CampaignChangeLeadSummary(BaseModel):
@@ -1459,6 +1476,7 @@ async def build_lead_cohort_analysis(
                     appt_set=has_appt,
                     showed_up=has_show,
                     partner_store_name=ps_name,
+                    meta_platform=_lead_meta_platform(l),
                 )
             )
 
@@ -2029,6 +2047,7 @@ async def build_lead_cohort_analysis(
                                 appt_set=has_a,
                                 showed_up=has_s,
                                 partner_store_name=ps_obj.name if ps_obj else None,
+                                meta_platform=_lead_meta_platform(ld),
                             )
                         )
 

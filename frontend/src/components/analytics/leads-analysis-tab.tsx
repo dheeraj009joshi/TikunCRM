@@ -2588,7 +2588,7 @@ export function LeadsAnalysisTab({
                                                     <TableRow className="hover:bg-transparent border-b bg-muted/20">
                                                         <TableCell colSpan={11} className="!p-0 align-top">
                                                             <div
-                                                                className="sticky left-0 box-border w-[calc(100vw-4.5rem)] max-w-[1180px] p-4"
+                                                                className="sticky left-0 box-border w-[calc(100vw-4.5rem)] p-4"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             >
                                                                 <CampaignDetailPanel

@@ -1173,7 +1173,7 @@ export function CampaignsAnalysisTab({
                                                         <TableRow className="bg-muted/20 hover:bg-muted/20">
                                                             <TableCell colSpan={16} className="!p-0 align-top">
                                                                 <div
-                                                                    className="sticky left-0 box-border w-[calc(100vw-4.5rem)] max-w-[1180px] p-4"
+                                                                    className="sticky left-0 box-border w-[calc(100vw-4.5rem)] p-4"
                                                                     onClick={(e) => e.stopPropagation()}
                                                                 >
                                                                     <CampaignDetailPanel

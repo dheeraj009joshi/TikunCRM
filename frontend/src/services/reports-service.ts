@@ -336,6 +336,7 @@ export interface CampaignCustomerRow {
     appt_set: boolean;
     showed_up: boolean;
     partner_store_name?: string | null;
+    meta_platform?: string | null;
 }
 
 export interface CampaignChangeLeadSummary {
