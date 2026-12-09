@@ -713,9 +713,21 @@ async def build_lead_cohort_analysis(
     current_stage_only: bool = False,
     bdc_mode: str = "activity",
     drill_metric: Optional[str] = None,
+    analytics_timezone: Optional[str] = None,
 ) -> Any:
     """Build the full lead cohort + BDC productivity report."""
     mode = "cohort" if bdc_mode == "cohort" else "activity"
+    from app.utils.timezone import DEFAULT_DEALERSHIP_TIMEZONE, local_today, resolve_dealership_timezone
+    tz_name = resolve_dealership_timezone(analytics_timezone) if analytics_timezone else DEFAULT_DEALERSHIP_TIMEZONE
+    if analytics_timezone is None and dealership_id is not None:
+        try:
+            from app.models.dealership import Dealership
+            tz_row = (
+                await db.execute(select(Dealership.timezone).where(Dealership.id == dealership_id))
+            ).scalar_one_or_none()
+            tz_name = resolve_dealership_timezone(tz_row)
+        except Exception:
+            pass
 
     # 1. Build base lead query for the cohort
     lead_conds = []
@@ -1803,11 +1815,13 @@ async def build_lead_cohort_analysis(
                 )
 
             # Compute per-publication non-overlapping metrics + deltas vs previous publication
-            pub_ref_today = now_utc.date()
+            pub_ref_today = local_today(tz_name)
             for p_mid, pubs_asc in pubs_asc_by_mapping.items():
                 if not pubs_asc:
                     continue
-                pub_windows = compute_publication_windows(pubs_asc, now=now_utc)
+                pub_windows = compute_publication_windows(
+                    pubs_asc, now=now_utc, timezone_name=tz_name
+                )
                 ev_map = events_by_mapping.get(p_mid, {})
                 total_camp_leads_for_share = len(ev_map)
                 p_meta = mapping_budget_meta.get(p_mid, {})
@@ -1999,9 +2013,10 @@ async def build_lead_cohort_analysis(
                         )
                     )
 
-    ref_today = datetime.now(timezone.utc).date()
-    win_from_d = date_from.date() if date_from is not None else None
-    win_to_d = date_to.date() if date_to is not None else None
+    ref_today = local_today(tz_name)
+    from app.utils.timezone import to_local_date as _to_local_date
+    win_from_d = _to_local_date(date_from, tz_name) if date_from is not None else None
+    win_to_d = _to_local_date(date_to, tz_name) if date_to is not None else None
 
     campaigns: List[CampaignMatrixRow] = []
     for c_name, cb in campaign_buckets.items():

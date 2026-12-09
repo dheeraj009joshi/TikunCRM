@@ -6,10 +6,10 @@ budget/spend tracking, structured change history, and team notes.
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timezone import utc_now
@@ -226,6 +226,11 @@ class MetaAdCreative(Base):
     cpm: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
     meta_leads: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     video_plays_3s: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Per-day Meta insights keyed by YYYY-MM-DD (ad-account calendar). Used to honor
+    # the analytics selected range (MTD / this month / custom) instead of a fixed window.
+    daily_metrics: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
     meta_updated_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

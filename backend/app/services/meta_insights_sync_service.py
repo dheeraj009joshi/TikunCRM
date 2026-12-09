@@ -17,7 +17,6 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
-
 import httpx
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +30,7 @@ from app.models.campaign_extensions import (
     MetaAdCreative,
 )
 from app.models.campaign_mapping import CampaignMapping
+from app.utils.timezone import DEFAULT_DEALERSHIP_TIMEZONE, get_zone, local_today
 
 logger = logging.getLogger(__name__)
 
@@ -556,7 +556,9 @@ async def sync_meta_ads_readonly(
 
     days_back = max(1, min(int(days_back or 7), 90))
     now = utc_now()
-    today_d = date.today()
+    # Default calendar window uses dealership-local "today" so MTD / this-month
+    # selections stay aligned when the sync host is not in US Eastern.
+    today_d = local_today(DEFAULT_DEALERSHIP_TIMEZONE)
     since_d = today_d - timedelta(days=days_back - 1)
 
     # Load all existing CampaignMappings once
@@ -607,9 +609,18 @@ async def sync_meta_ads_readonly(
                 acct_info = info_resp.json()
                 acct_name = (acct_info.get("name") or acct_id).strip()
                 acct_currency = (acct_info.get("currency") or "USD").upper().strip()
+                # Meta Insights date_start buckets use the ad account timezone.
+                acct_tz_name = (acct_info.get("timezone_name") or "").strip() or DEFAULT_DEALERSHIP_TIMEZONE
+                try:
+                    acct_today = datetime.now(get_zone(acct_tz_name)).date()
+                except Exception:
+                    acct_today = today_d
+                    acct_tz_name = DEFAULT_DEALERSHIP_TIMEZONE
+                acct_since = acct_today - timedelta(days=days_back - 1)
                 fx_rate = await get_rate_to_usd(acct_currency)
                 acct_report["name"] = acct_name
                 acct_report["currency"] = acct_currency
+                acct_report["timezone_name"] = acct_tz_name
                 acct_report["fx_rate_to_usd"] = round(fx_rate, 6)
 
                 # 2. Campaigns list
@@ -735,13 +746,16 @@ async def sync_meta_ads_readonly(
                         )
 
                 # 3. Daily Campaign Insights (spend, impressions, reach, clicks, ctr, cpc, cpm, meta_leads)
+                # Window uses the ad-account calendar so date_start matches Meta Ads Manager.
                 insights_raw = await _meta_get_paginated(
                     client,
                     f"{acct_id}/insights",
                     {
                         "level": "campaign",
                         "time_increment": 1,
-                        "time_range": json.dumps({"since": since_d.isoformat(), "until": today_d.isoformat()}),
+                        "time_range": json.dumps(
+                            {"since": acct_since.isoformat(), "until": acct_today.isoformat()}
+                        ),
                         "fields": "campaign_id,campaign_name,date_start,spend,impressions,reach,frequency,clicks,ctr,cpc,cpm,actions",
                         "limit": 500,
                     },
@@ -756,8 +770,8 @@ async def sync_meta_ads_readonly(
                             select(CampaignSpendEntry).where(
                                 and_(
                                     CampaignSpendEntry.campaign_mapping_id.in_(matched_mapping_ids),
-                                    CampaignSpendEntry.spend_date >= since_d,
-                                    CampaignSpendEntry.spend_date <= today_d,
+                                    CampaignSpendEntry.spend_date >= acct_since,
+                                    CampaignSpendEntry.spend_date <= acct_today,
                                     CampaignSpendEntry.source == "meta_api",
                                 )
                             )
@@ -916,23 +930,44 @@ async def sync_meta_ads_readonly(
                             "limit": 200,
                         },
                     )
-                    # Use the same calendar window as campaign daily insights so ad
-                    # lead/spend totals match the campaign timeline (not a stale last_30d slice).
+                    # Daily ad insights (same account calendar window as campaign rows).
+                    # Stored per-day so Campaigns Analysis can honor MTD / this-month / custom range.
                     ad_insights_raw = await _meta_get_paginated(
                         client,
                         f"{acct_id}/insights",
                         {
                             "level": "ad",
+                            "time_increment": 1,
                             "time_range": json.dumps(
-                                {"since": since_d.isoformat(), "until": today_d.isoformat()}
+                                {"since": acct_since.isoformat(), "until": acct_today.isoformat()}
                             ),
-                            "fields": "ad_id,spend,impressions,reach,clicks,ctr,cpc,cpm,actions",
+                            "fields": "ad_id,date_start,spend,impressions,reach,clicks,ctr,cpc,cpm,actions",
                             "limit": 500,
                         },
                     )
-                    ad_ins_by_id: Dict[str, Dict[str, Any]] = {
-                        str(r.get("ad_id")): r for r in ad_insights_raw if r.get("ad_id")
-                    }
+                    ad_daily_by_id: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+                    for r in ad_insights_raw:
+                        ad_key = str(r.get("ad_id") or "")
+                        day_key = str(r.get("date_start") or "")
+                        if not ad_key or not day_key:
+                            continue
+                        day_spend = round(float(r.get("spend") or 0) * fx_rate, 2)
+                        day_impr = int(float(r.get("impressions") or 0))
+                        day_reach = int(float(r.get("reach") or 0))
+                        day_clicks = int(float(r.get("clicks") or 0))
+                        day_leads = _extract_meta_leads(r.get("actions"))
+                        day_v3s = _extract_video_3s_views(r.get("actions"))
+                        ad_daily_by_id[ad_key][day_key] = {
+                            "spend_usd": day_spend,
+                            "impressions": day_impr,
+                            "reach": day_reach,
+                            "clicks": day_clicks,
+                            "meta_leads": day_leads,
+                            "video_plays_3s": day_v3s,
+                            "ctr": round(float(r.get("ctr") or 0), 4) if r.get("ctr") else None,
+                            "cpc": round(float(r.get("cpc") or 0) * fx_rate, 4) if r.get("cpc") else None,
+                            "cpm": round(float(r.get("cpm") or 0) * fx_rate, 4) if r.get("cpm") else None,
+                        }
 
                     ad_ids = [str(a.get("id")) for a in ads_raw if a.get("id")]
                     existing_creatives: Dict[str, MetaAdCreative] = {}
@@ -944,6 +979,9 @@ async def sync_meta_ads_readonly(
                         ).scalars().all()
                         existing_creatives = {c.meta_ad_id: c for c in ex_c}
 
+                    # Drop daily keys older than 90 days to keep JSONB bounded
+                    prune_before = (acct_today - timedelta(days=90)).isoformat()
+
                     for ad in ads_raw:
                         ad_id = str(ad.get("id") or "")
                         if not ad_id:
@@ -953,17 +991,7 @@ async def sync_meta_ads_readonly(
                         cm = mapping_by_meta_cid.get(mcid)
                         as_info = adset_meta.get(asid, {})
                         cfields = _extract_creative_fields(ad.get("creative"))
-                        ains = ad_ins_by_id.get(ad_id, {})
-
-                        a_spend_usd = round(float(ains.get("spend") or 0) * fx_rate, 2)
-                        a_impr = int(float(ains.get("impressions") or 0))
-                        a_reach = int(float(ains.get("reach") or 0))
-                        a_clicks = int(float(ains.get("clicks") or 0))
-                        a_ctr = round(float(ains.get("ctr") or 0), 4) if ains.get("ctr") else None
-                        a_cpc = round(float(ains.get("cpc") or 0) * fx_rate, 4) if ains.get("cpc") else None
-                        a_cpm = round(float(ains.get("cpm") or 0) * fx_rate, 4) if ains.get("cpm") else None
-                        a_leads = _extract_meta_leads(ains.get("actions"))
-                        a_v3s = _extract_video_3s_views(ains.get("actions"))
+                        day_map = ad_daily_by_id.get(ad_id, {})
 
                         # Backfill ad copy on CampaignMapping if empty
                         if cm:
@@ -982,6 +1010,29 @@ async def sync_meta_ads_readonly(
                             )
                             db.add(rec)
                             existing_creatives[ad_id] = rec
+
+                        merged_daily: Dict[str, Any] = dict(rec.daily_metrics or {})
+                        for dk, dv in day_map.items():
+                            merged_daily[dk] = dv
+                        if merged_daily:
+                            merged_daily = {
+                                k: v for k, v in merged_daily.items() if str(k) >= prune_before
+                            }
+
+                        # Rollup fields = sum of days in this sync window (not lifetime / last_30d)
+                        a_spend_usd = 0.0
+                        a_impr = a_reach = a_clicks = a_leads = a_v3s = 0
+                        for dk, dv in day_map.items():
+                            a_spend_usd += float(dv.get("spend_usd") or 0)
+                            a_impr += int(dv.get("impressions") or 0)
+                            a_reach += int(dv.get("reach") or 0)
+                            a_clicks += int(dv.get("clicks") or 0)
+                            a_leads += int(dv.get("meta_leads") or 0)
+                            a_v3s += int(dv.get("video_plays_3s") or 0)
+                        a_spend_usd = round(a_spend_usd, 2)
+                        a_ctr = round((a_clicks / a_impr) * 100, 4) if a_impr > 0 else None
+                        a_cpc = round(a_spend_usd / a_clicks, 4) if a_clicks > 0 else None
+                        a_cpm = round((a_spend_usd / a_impr) * 1000, 4) if a_impr > 0 else None
 
                         rec.campaign_mapping_id = cm.id if cm else rec.campaign_mapping_id
                         rec.meta_ad_account_name = acct_name
@@ -1007,6 +1058,7 @@ async def sync_meta_ads_readonly(
                             if as_info.get("daily_budget_usd") is not None
                             else None
                         )
+                        rec.daily_metrics = merged_daily
                         rec.spend_usd = Decimal(str(a_spend_usd))
                         rec.impressions = a_impr
                         rec.reach = a_reach

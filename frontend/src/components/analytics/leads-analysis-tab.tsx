@@ -1000,12 +1000,13 @@ export function LeadsAnalysisTab({
             include_returning: includeReturning,
             current_stage_only: currentStageOnly,
         }
+        const tz = dealershipTimezone || DEFAULT_TIMEZONE
         if (dateMode === "single" && singleDate) {
-            filters.date_from = getDayStartIsoInTimezone(singleDate, DEFAULT_TIMEZONE)
-            filters.date_to = getDayEndIsoInTimezone(singleDate, DEFAULT_TIMEZONE)
+            filters.date_from = getDayStartIsoInTimezone(singleDate, tz)
+            filters.date_to = getDayEndIsoInTimezone(singleDate, tz)
         } else {
-            if (dateFrom) filters.date_from = getDayStartIsoInTimezone(dateFrom, DEFAULT_TIMEZONE)
-            if (dateTo) filters.date_to = getDayEndIsoInTimezone(dateTo, DEFAULT_TIMEZONE)
+            if (dateFrom) filters.date_from = getDayStartIsoInTimezone(dateFrom, tz)
+            if (dateTo) filters.date_to = getDayEndIsoInTimezone(dateTo, tz)
         }
         if (orgDealershipId) filters.dealership_id = orgDealershipId
         if (campaigns.length) filters.campaign = campaigns
@@ -1021,6 +1022,7 @@ export function LeadsAnalysisTab({
         singleDate,
         dateFrom,
         dateTo,
+        dealershipTimezone,
         orgDealershipId,
         campaigns,
         partnerStoreIds,

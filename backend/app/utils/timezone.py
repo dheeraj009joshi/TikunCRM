@@ -1,8 +1,9 @@
 """
 Timezone utilities for dealership-based timezone handling
 """
-from datetime import datetime
-from typing import Optional
+from datetime import date, datetime, time
+from typing import Optional, Tuple
+from zoneinfo import ZoneInfo
 import pytz
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -12,6 +13,37 @@ from app.models.user import User
 
 # Matches frontend DEFAULT_TIMEZONE — used only when dealership has no timezone string
 DEFAULT_DEALERSHIP_TIMEZONE = "America/New_York"
+
+
+def get_zone(timezone_name: Optional[str]) -> ZoneInfo:
+    """Resolve an IANA timezone name to ZoneInfo, falling back to dealership default."""
+    name = resolve_dealership_timezone(timezone_name)
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return ZoneInfo(DEFAULT_DEALERSHIP_TIMEZONE)
+
+
+def local_today(timezone_name: Optional[str] = None) -> date:
+    return datetime.now(get_zone(timezone_name)).date()
+
+
+def day_bounds_utc(
+    day: date,
+    timezone_name: Optional[str] = None,
+) -> Tuple[datetime, datetime]:
+    """Inclusive local calendar day → UTC [start, end] datetimes."""
+    zone = get_zone(timezone_name)
+    start_local = datetime.combine(day, time.min, tzinfo=zone)
+    end_local = datetime.combine(day, time.max, tzinfo=zone)
+    return start_local.astimezone(ZoneInfo("UTC")), end_local.astimezone(ZoneInfo("UTC"))
+
+
+def to_local_date(dt: datetime, timezone_name: Optional[str] = None) -> date:
+    """Convert a UTC/aware datetime to a calendar date in the dealership timezone."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+    return dt.astimezone(get_zone(timezone_name)).date()
 
 
 def resolve_dealership_timezone(timezone_name: Optional[str]) -> str:

@@ -27,6 +27,7 @@ from app.core.permissions import UserRole
 from app.db.database import get_db
 from app.models.campaign_extensions import CampaignSpendEntry, MetaAdCreative
 from app.models.campaign_mapping import CampaignMapping
+from app.models.dealership import Dealership
 from app.models.user import User
 from app.services.lead_cohort_analytics_service import (
     CampaignMatrixRow,
@@ -34,6 +35,12 @@ from app.services.lead_cohort_analytics_service import (
     build_lead_cohort_analysis,
 )
 from app.services.meta_insights_sync_service import sync_meta_ads_readonly
+from app.utils.timezone import (
+    DEFAULT_DEALERSHIP_TIMEZONE,
+    day_bounds_utc,
+    local_today,
+    resolve_dealership_timezone,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -224,14 +231,18 @@ async def get_campaigns_analysis(
     _require_viewer(current_user)
     scoped_dealership_id = await resolve_report_dealership_id(db, current_user, dealership_id)
 
-    # Default window: last 30 days if unspecified.
-    # Align CRM lead day boundaries to the active Meta ad account timezone (Asia/Kolkata, UTC+05:30, no DST)
-    # so single-day and range comparisons match Meta Insights' daily buckets 1-to-1.
-    meta_tz = timezone(timedelta(hours=5, minutes=30))
-    eff_to = date_to or datetime.now(meta_tz).date()
+    # CRM day bounds follow the dealership timezone (same clock as Leads Analysis).
+    dealer_tz_name = DEFAULT_DEALERSHIP_TIMEZONE
+    if scoped_dealership_id:
+        tz_row = (
+            await db.execute(select(Dealership.timezone).where(Dealership.id == scoped_dealership_id))
+        ).scalar_one_or_none()
+        dealer_tz_name = resolve_dealership_timezone(tz_row)
+
+    eff_to = date_to or local_today(dealer_tz_name)
     eff_from = date_from or (eff_to - timedelta(days=29))
-    eff_from_dt = datetime(eff_from.year, eff_from.month, eff_from.day, 0, 0, 0, tzinfo=meta_tz).astimezone(timezone.utc)
-    eff_to_dt = datetime(eff_to.year, eff_to.month, eff_to.day, 23, 59, 59, 999999, tzinfo=meta_tz).astimezone(timezone.utc)
+    eff_from_dt, _ = day_bounds_utc(eff_from, dealer_tz_name)
+    _, eff_to_dt = day_bounds_utc(eff_to, dealer_tz_name)
 
     # 1. Reuse existing cohort engine for CRM funnel, Publications & Changes
     cohort = await build_lead_cohort_analysis(
@@ -240,6 +251,7 @@ async def get_campaigns_analysis(
         date_from=eff_from_dt,
         date_to=eff_to_dt,
         include_returning=include_returning,
+        analytics_timezone=dealer_tz_name,
     )
 
     # 2. Load Meta metadata on CampaignMappings
@@ -301,7 +313,55 @@ async def get_campaigns_analysis(
         agg["daily"][dkey]["clicks"] += clicks
         agg["daily"][dkey]["meta_leads"] += m_leads
 
-    # 4. Load synced Meta Ads & Video Creatives
+    def _sum_creative_daily(cr: MetaAdCreative) -> Dict[str, Any]:
+        """Sum daily_metrics for the selected analytics range (MTD / this month / custom)."""
+        daily = cr.daily_metrics or {}
+        if daily:
+            sp = impr = reach = clicks = leads = v3s = 0.0
+            matched = False
+            for day_key, vals in daily.items():
+                try:
+                    d = date.fromisoformat(str(day_key)[:10])
+                except Exception:
+                    continue
+                if d < eff_from or d > eff_to:
+                    continue
+                matched = True
+                sp += float((vals or {}).get("spend_usd") or 0)
+                impr += int((vals or {}).get("impressions") or 0)
+                reach += int((vals or {}).get("reach") or 0)
+                clicks += int((vals or {}).get("clicks") or 0)
+                leads += int((vals or {}).get("meta_leads") or 0)
+                v3s += int((vals or {}).get("video_plays_3s") or 0)
+            if matched or daily:
+                ctr = round((clicks / impr) * 100, 4) if impr > 0 else None
+                cpc = round(sp / clicks, 4) if clicks > 0 else None
+                cpm = round((sp / impr) * 1000, 4) if impr > 0 else None
+                return {
+                    "spend_usd": round(sp, 2),
+                    "impressions": int(impr),
+                    "reach": int(reach),
+                    "clicks": int(clicks),
+                    "meta_leads": int(leads),
+                    "video_plays_3s": int(v3s),
+                    "ctr": ctr,
+                    "cpc": cpc,
+                    "cpm": cpm,
+                }
+        # No daily rows yet (pre-migration) — do NOT fall back to stale rollup window
+        return {
+            "spend_usd": 0.0,
+            "impressions": 0,
+            "reach": 0,
+            "clicks": 0,
+            "meta_leads": 0,
+            "video_plays_3s": 0,
+            "ctr": None,
+            "cpc": None,
+            "cpm": None,
+        }
+
+    # 4. Load synced Meta Ads & Video Creatives (metrics scoped to selected date range)
     creatives_db = (
         await db.execute(
             select(MetaAdCreative).order_by(MetaAdCreative.spend_usd.desc(), MetaAdCreative.ad_name.asc())
@@ -322,8 +382,9 @@ async def get_campaigns_analysis(
             if cr.is_video:
                 video_count_by_cm[cr.campaign_mapping_id] += 1
 
-        sp_u = float(cr.spend_usd or 0)
-        m_l = int(cr.meta_leads or 0)
+        metrics = _sum_creative_daily(cr)
+        sp_u = float(metrics["spend_usd"])
+        m_l = int(metrics["meta_leads"])
         m_cpl = round(sp_u / m_l, 2) if (sp_u > 0 and m_l > 0) else None
         creatives_out.append(
             CreativeItemResponse(
@@ -351,15 +412,15 @@ async def get_campaigns_analysis(
                 targeting_summary=cr.targeting_summary,
                 adset_daily_budget_usd=float(cr.adset_daily_budget_usd) if cr.adset_daily_budget_usd is not None else None,
                 spend_usd=round(sp_u, 2),
-                impressions=int(cr.impressions or 0),
-                reach=int(cr.reach or 0),
-                clicks=int(cr.clicks or 0),
-                ctr=float(cr.ctr) if cr.ctr is not None else None,
-                cpc=float(cr.cpc) if cr.cpc is not None else None,
-                cpm=float(cr.cpm) if cr.cpm is not None else None,
+                impressions=int(metrics["impressions"]),
+                reach=int(metrics["reach"]),
+                clicks=int(metrics["clicks"]),
+                ctr=metrics["ctr"],
+                cpc=metrics["cpc"],
+                cpm=metrics["cpm"],
                 meta_leads=m_l,
                 meta_cpl=m_cpl,
-                video_plays_3s=int(cr.video_plays_3s or 0),
+                video_plays_3s=int(metrics["video_plays_3s"]),
                 meta_updated_time=cr.meta_updated_time,
                 last_synced_at=cr.last_synced_at,
             )
@@ -395,9 +456,9 @@ async def get_campaigns_analysis(
             if cr.is_video:
                 ab["video_ads_count"] += 1
             ab["spend_usd"] += sp_u
-            ab["impressions"] += int(cr.impressions or 0)
-            ab["reach"] += int(cr.reach or 0)
-            ab["clicks"] += int(cr.clicks or 0)
+            ab["impressions"] += int(metrics["impressions"])
+            ab["reach"] += int(metrics["reach"])
+            ab["clicks"] += int(metrics["clicks"])
             ab["meta_leads"] += m_l
 
     ad_sets_out: List[AdSetSummaryResponse] = []

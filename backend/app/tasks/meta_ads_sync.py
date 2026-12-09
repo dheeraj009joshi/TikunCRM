@@ -26,9 +26,10 @@ async def run_meta_ads_sync():
             if not cfg.get("metrics_sync_enabled", True):
                 logger.info("Meta Ads metrics sync is paused in Campaign Settings; skipping.")
                 return
+            # 40 days covers MTD + prior-month edge so selected ranges stay fresh
             result = await sync_meta_ads_readonly(
                 db,
-                days_back=7,
+                days_back=40,
                 include_creatives=True,
                 include_activities=True,
             )

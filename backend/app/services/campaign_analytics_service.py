@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.timezone import utc_now
+from app.utils.timezone import DEFAULT_DEALERSHIP_TIMEZONE, local_today, to_local_date
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.campaign_extensions import CampaignChangeLog, CampaignPublication, CampaignSpendEntry
@@ -1108,6 +1109,7 @@ def compute_publication_windows(
     publications_asc: List[Any],
     *,
     now: Optional[datetime] = None,
+    timezone_name: Optional[str] = None,
 ) -> List[Tuple[datetime, datetime, Optional[datetime], date, date]]:
     """
     For chronologically sorted publications [Pub 1, Pub 2, ...], compute non-overlapping
@@ -1117,14 +1119,16 @@ def compute_publication_windows(
     - Leads match `lead_win_start <= ev_dt < lead_win_end` (or `<=` when ongoing/explicit ended_at).
     - Spend covers `[spend_start_date, spend_end_date]` inclusive without double-counting
       boundary days between consecutive publications.
+    - Calendar day boundaries use the dealership timezone so timeline days match Leads Analysis.
     """
+    tz_name = timezone_name or DEFAULT_DEALERSHIP_TIMEZONE
     ref_now = _ensure_utc(now or utc_now())
-    ref_today = ref_now.date()
+    ref_today = local_today(tz_name)
     windows: List[Tuple[datetime, datetime, Optional[datetime], date, date]] = []
 
     for idx, pub in enumerate(publications_asc):
         pub_dt = _ensure_utc(pub.published_at)
-        pub_start_day = pub_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        pub_local_day = to_local_date(pub_dt, tz_name)
         next_pub = publications_asc[idx + 1] if idx + 1 < len(publications_asc) else None
 
         explicit_end = _ensure_utc(pub.ended_at) if getattr(pub, "ended_at", None) else None
@@ -1135,26 +1139,26 @@ def compute_publication_windows(
             if effective_end_at is None or next_dt < effective_end_at:
                 effective_end_at = next_dt
 
+        lead_win_start = pub_dt
         if effective_end_at is not None:
-            end_d = effective_end_at.date()
-            if end_d > pub_start_day.date():
-                # Boundary day belongs to the next publication so no day is double-counted
-                lead_end = effective_end_at.replace(hour=0, minute=0, second=0, microsecond=0)
-                spend_end = min(end_d - timedelta(days=1), ref_today)
-            else:
-                # Two publications on the same calendar day — split by exact timestamp
+            end_local_day = to_local_date(effective_end_at, tz_name)
+            if end_local_day > pub_local_day:
+                # Boundary local day belongs to the next publication
                 lead_end = effective_end_at
-                spend_end = min(pub_start_day.date(), ref_today)
-                pub_start_day = pub_dt
+                spend_end = min(end_local_day - timedelta(days=1), ref_today)
+            else:
+                # Two publications on the same local calendar day — split by exact timestamp
+                lead_end = effective_end_at
+                spend_end = min(pub_local_day, ref_today)
         else:
             lead_end = ref_now
             spend_end = ref_today
 
-        spend_start = pub_start_day.date()
+        spend_start = pub_local_day
         if spend_end < spend_start:
             spend_end = spend_start
 
-        windows.append((pub_start_day, lead_end, effective_end_at, spend_start, spend_end))
+        windows.append((lead_win_start, lead_end, effective_end_at, spend_start, spend_end))
 
     return windows
 
@@ -1218,8 +1222,23 @@ async def get_campaign_publications_with_metrics(
         return []
 
     now_utc = utc_now()
-    ref_today = now_utc.date()
-    windows = compute_publication_windows(pubs_asc, now=now_utc)
+    # Prefer dealership timezone when available on the mapping's dealership
+    tz_name = DEFAULT_DEALERSHIP_TIMEZONE
+    try:
+        from app.models.dealership import Dealership
+        if getattr(mapping, "dealership_id", None):
+            tz_row = (
+                await db.execute(
+                    select(Dealership.timezone).where(Dealership.id == mapping.dealership_id)
+                )
+            ).scalar_one_or_none()
+            if tz_row:
+                from app.utils.timezone import resolve_dealership_timezone
+                tz_name = resolve_dealership_timezone(tz_row)
+    except Exception:
+        pass
+    ref_today = local_today(tz_name)
+    windows = compute_publication_windows(pubs_asc, now=now_utc, timezone_name=tz_name)
 
     # Load all leads associated with this campaign (primary + multi-campaign)
     direct_rows = (
