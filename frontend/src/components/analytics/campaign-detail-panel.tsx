@@ -41,6 +41,7 @@ export interface CampaignDetailPublicationItem {
     effective_end_at?: string | null
     spend: number
     leads: number
+    meta_leads?: number
     cpl?: number | null
     interested: number
     appt_set: number
@@ -121,14 +122,51 @@ function cleanVal(val?: string | null): string | null {
     return s.length > 140 ? `${s.slice(0, 137)}…` : s
 }
 
-/** True when a publication only represents a routine metadata edit (e.g. rename) rather than a real launch/push */
+function isGoLiveStatus(pub: CampaignDetailPublicationItem): boolean {
+    const titleLower = (pub.title || "").toLowerCase()
+    if (titleLower.includes("went live") || titleLower.includes("relaunched")) return true
+    // Title like "Status: Inactive → Active" / "Paused → Active"
+    if (/(?:inactive|paused|unknown)\s*(?:→|->)\s*active/.test(titleLower)) return true
+    const changes = pub.changes || []
+    return changes.some((c) => {
+        if ((c.category || "").toLowerCase() !== "status") return false
+        const neu = (c.new_value || "").toLowerCase()
+        const prev = (c.previous_value || "").toLowerCase()
+        return (
+            neu.includes("active") &&
+            !neu.includes("inactive") &&
+            (prev.includes("inactive") || prev.includes("paused") || prev.includes("unknown") || !prev)
+        )
+    })
+}
+
+function isPauseStatus(pub: CampaignDetailPublicationItem): boolean {
+    if (isGoLiveStatus(pub)) return false
+    const titleLower = (pub.title || "").toLowerCase()
+    // Only treat as pause when Inactive/Paused is the *new* state (right of arrow)
+    if (/(?:active)\s*(?:→|->)\s*(?:inactive|paused)/.test(titleLower)) return true
+    if (titleLower.includes("paused") && !/(?:→|->)\s*active/.test(titleLower)) return true
+    const changes = pub.changes || []
+    return changes.some((c) => {
+        if ((c.category || "").toLowerCase() !== "status") return false
+        const neu = (c.new_value || "").toLowerCase()
+        return neu.includes("inactive") || neu.includes("paused")
+    })
+}
+
+/** True when a publication only represents a routine metadata edit (rename / pause) rather than a real launch/push */
 function isRoutineEdit(pub: CampaignDetailPublicationItem): boolean {
     const changes = pub.changes || []
     const titleLower = (pub.title || "").toLowerCase()
     if (titleLower.includes("campaign name updated") || titleLower.includes("renamed")) return true
+    if (isPauseStatus(pub) && !isGoLiveStatus(pub)) return true
     if (changes.length > 0 && changes.every((c) => {
         const sum = (c.summary || "").toLowerCase()
-        return c.category === "display_name" || sum.includes("name updated") || sum.includes("renamed")
+        const cat = (c.category || "").toLowerCase()
+        const neu = (c.new_value || "").toLowerCase()
+        const isPause =
+            cat === "status" && (neu.includes("inactive") || neu.includes("paused"))
+        return cat === "display_name" || sum.includes("name updated") || sum.includes("renamed") || isPause
     })) {
         return true
     }
@@ -137,21 +175,32 @@ function isRoutineEdit(pub: CampaignDetailPublicationItem): boolean {
 
 function primaryCategoryOf(pub: CampaignDetailPublicationItem): { label: string; key: EventFilter; cls: string } {
     const changes = pub.changes || []
+    if (isPauseStatus(pub) && !isGoLiveStatus(pub)) {
+        return { label: "Paused", key: "other", cls: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" }
+    }
     if (isRoutineEdit(pub)) {
         return { label: "Edit", key: "other", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
     }
     const cats = changes.map((c) => (c.category || "").toLowerCase())
-    if (cats.includes("creative")) {
+    if (cats.includes("creative") || (pub.title || "").toLowerCase().includes("creative")) {
         return { label: "Creative", key: "creative", cls: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300" }
     }
-    if (cats.includes("budget")) {
+    if (cats.includes("budget") || (pub.title || "").toLowerCase().includes("budget")) {
         return { label: "Budget", key: "budget", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
     }
-    if (cats.includes("targeting") || cats.includes("audience")) {
+    if (cats.includes("targeting") || cats.includes("audience") || (pub.title || "").toLowerCase().includes("targeting")) {
         return { label: "Targeting", key: "targeting", cls: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300" }
     }
     if (cats.includes("offer")) {
         return { label: "Offer", key: "creative", cls: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" }
+    }
+    if (isGoLiveStatus(pub)) {
+        const titleLower = (pub.title || "").toLowerCase()
+        return {
+            label: titleLower.includes("relaunch") ? "Relaunch" : "Went live",
+            key: "publications",
+            cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300",
+        }
     }
     return { label: "Launch", key: "publications", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
 }
@@ -745,8 +794,14 @@ export function CampaignDetailPanel({
                                             </div>
                                         </div>
                                         <div>
-                                            <div className="text-[10px] text-muted-foreground">Leads</div>
-                                            <div className="text-xs font-semibold text-foreground">{pub.leads}</div>
+                                            <div className="text-[10px] text-muted-foreground">Meta / CRM</div>
+                                            <div className="text-xs font-semibold text-foreground">
+                                                <span className="text-blue-600 dark:text-blue-400">
+                                                    {pub.meta_leads ?? 0}
+                                                </span>
+                                                <span className="text-muted-foreground font-normal"> / </span>
+                                                {pub.leads}
+                                            </div>
                                         </div>
                                         <div>
                                             <div className="text-[10px] text-muted-foreground">CPL</div>

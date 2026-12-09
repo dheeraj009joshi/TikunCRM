@@ -17,7 +17,7 @@ Computes:
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
@@ -318,6 +318,7 @@ class CampaignPublicationMatrixRow(BaseModel):
     effective_end_at: Optional[datetime] = None
     changes: List[CampaignPublicationChangeItem] = []
     leads: int = 0
+    meta_leads: int = 0
     share_pct: float = 0.0
     daily_budget: Optional[float] = None
     spend: float = 0.0
@@ -1461,6 +1462,7 @@ async def build_lead_cohort_analysis(
     change_history_by_mapping: Dict[UUID, List[CampaignChangeMatrixRow]] = defaultdict(list)
     change_leads_map_by_mapping: Dict[UUID, Dict[str, CampaignChangeLeadSummary]] = defaultdict(dict)
     manual_spend_by_mapping: Dict[UUID, Dict[date, float]] = defaultdict(dict)
+    meta_leads_by_mapping: Dict[UUID, Dict[date, int]] = defaultdict(dict)
     budget_logs_by_mapping: Dict[UUID, List[CampaignChangeLog]] = defaultdict(list)
     if matrix_mapping_ids:
         # Load daily spend entries (prefer exact `meta_api` spend over manual overrides for the same date)
@@ -1471,6 +1473,7 @@ async def build_lead_cohort_analysis(
                     CampaignSpendEntry.spend_date,
                     CampaignSpendEntry.source,
                     func.coalesce(func.sum(CampaignSpendEntry.amount), 0),
+                    func.coalesce(func.sum(CampaignSpendEntry.meta_leads), 0),
                 )
                 .where(CampaignSpendEntry.campaign_mapping_id.in_(matrix_mapping_ids))
                 .group_by(
@@ -1481,13 +1484,16 @@ async def build_lead_cohort_analysis(
             )
         ).all()
         meta_api_dates: Dict[UUID, Set[date]] = defaultdict(set)
-        for mid, sp_d, src, amt in sp_rows:
+        for mid, sp_d, src, amt, m_leads in sp_rows:
             if src == "meta_api":
                 manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
+                meta_leads_by_mapping[mid][sp_d] = int(m_leads or 0)
                 meta_api_dates[mid].add(sp_d)
-        for mid, sp_d, src, amt in sp_rows:
+        for mid, sp_d, src, amt, m_leads in sp_rows:
             if src != "meta_api" and sp_d not in meta_api_dates[mid]:
                 manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
+                if mid not in meta_leads_by_mapping or sp_d not in meta_leads_by_mapping[mid]:
+                    meta_leads_by_mapping[mid][sp_d] = int(m_leads or 0)
 
         pub_res = await db.execute(
             select(CampaignPublication)
@@ -1906,10 +1912,18 @@ async def build_lead_cohort_analysis(
                         today=pub_ref_today,
                     )
                     pub_spend = sp_info["total_spend"]
-                    pub_cpl = round(pub_spend / p_leads, 2) if (pub_spend > 0 and p_leads > 0) else None
+                    p_meta_leads = 0
+                    _ml_map = meta_leads_by_mapping.get(p_mid, {})
+                    _d = sp_start
+                    while _d <= sp_end:
+                        p_meta_leads += int(_ml_map.get(_d, 0))
+                        _d += timedelta(days=1)
+                    cpl_base = p_meta_leads if p_meta_leads > 0 else p_leads
+                    pub_cpl = round(pub_spend / cpl_base, 2) if (pub_spend > 0 and cpl_base > 0) else None
                     pub_metrics_asc.append(
                         {
                             "leads": p_leads,
+                            "meta_leads": p_meta_leads,
                             "share_pct": _pct(p_leads, total_camp_leads_for_share),
                             "daily_budget": sp_info["daily_budget"],
                             "spend": pub_spend,

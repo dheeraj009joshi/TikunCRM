@@ -192,6 +192,17 @@ def _format_meta_activity(
     return True, _clean(old_v), _clean(new_v)
 
 
+def _is_status_going_inactive(prev_val: Optional[str], new_val: Optional[str]) -> bool:
+    """True when a Meta status change is a pause/stop (not a go-live)."""
+    n = (new_val or "").strip().lower()
+    return n in {"inactive", "paused", "campaign paused", "ad set paused", "ad paused", "archived", "deleted"}
+
+
+def _is_status_going_active(prev_val: Optional[str], new_val: Optional[str]) -> bool:
+    n = (new_val or "").strip().lower()
+    return n in {"active", "campaign active"}
+
+
 def _human_pub_title(category: str, translated: str, actor: str, prev_val: Optional[str], new_val: Optional[str]) -> str:
     if category == "budget" and new_val:
         return f"Budget updated ({prev_val} → {new_val})" if prev_val else f"Budget set to {new_val}"
@@ -200,6 +211,10 @@ def _human_pub_title(category: str, translated: str, actor: str, prev_val: Optio
     if category == "creative":
         return "Creative updated"
     if category == "status" and new_val:
+        if _is_status_going_active(prev_val, new_val):
+            return "Campaign went live" if not prev_val or (prev_val or "").lower() in {"unknown", "none"} else "Campaign relaunched"
+        if _is_status_going_inactive(prev_val, new_val):
+            return f"Paused ({prev_val} → {new_val})" if prev_val else f"Paused ({new_val})"
         return f"Status: {prev_val} → {new_val}" if prev_val else f"Status: {new_val}"
     return f"{translated} ({actor})"[:120]
 
@@ -901,12 +916,16 @@ async def sync_meta_ads_readonly(
                             "limit": 200,
                         },
                     )
+                    # Use the same calendar window as campaign daily insights so ad
+                    # lead/spend totals match the campaign timeline (not a stale last_30d slice).
                     ad_insights_raw = await _meta_get_paginated(
                         client,
                         f"{acct_id}/insights",
                         {
                             "level": "ad",
-                            "date_preset": "last_30d",
+                            "time_range": json.dumps(
+                                {"since": since_d.isoformat(), "until": today_d.isoformat()}
+                            ),
                             "fields": "ad_id,spend,impressions,reach,clicks,ctr,cpc,cpm,actions",
                             "limit": 500,
                         },
@@ -1113,13 +1132,28 @@ async def sync_meta_ads_readonly(
                         if not should_keep:
                             continue
 
-                        # Find or create a Publication within ±30 minutes on this campaign
+                        # Find or create a Publication within ±30 minutes on this campaign.
+                        # Pause / inactive status changes are NOT new publications — they attach
+                        # to the previous pub so metric windows stay tied to real launches/edits.
                         target_pub: Optional[CampaignPublication] = None
+                        is_pause_only = category == "status" and _is_status_going_inactive(
+                            prev_val, new_val
+                        )
                         for p in pubs_by_cm[cm.id]:
                             if abs((ev_dt - p.published_at).total_seconds()) <= 1800:
                                 target_pub = p
                                 break
-                        if target_pub is None:
+                        if target_pub is None and is_pause_only and pubs_by_cm[cm.id]:
+                            # Attach pause to the most recent prior publication
+                            prior = [
+                                p for p in pubs_by_cm[cm.id] if p.published_at <= ev_dt
+                            ]
+                            target_pub = (
+                                max(prior, key=lambda p: p.published_at)
+                                if prior
+                                else max(pubs_by_cm[cm.id], key=lambda p: p.published_at)
+                            )
+                        if target_pub is None and not is_pause_only:
                             next_num = max((p.publication_number for p in pubs_by_cm[cm.id]), default=0) + 1
                             target_pub = CampaignPublication(
                                 campaign_mapping_id=cm.id,
@@ -1132,6 +1166,9 @@ async def sync_meta_ads_readonly(
                             await db.flush()
                             pubs_by_cm[cm.id].append(target_pub)
                             summary["publications_created"] += 1
+                        if target_pub is None:
+                            # Pause with no prior publication — skip orphan pause pub
+                            continue
 
                         cl_video_url: Optional[str] = None
                         if category == "creative":

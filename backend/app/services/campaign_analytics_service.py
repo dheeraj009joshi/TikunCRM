@@ -291,12 +291,14 @@ def compute_campaign_window_spend(
     manual_spend_by_date: Dict[date, float],
     budget_change_logs: List[Any],
     today: Optional[date] = None,
+    prefer_actual_spend_only: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Compute total spend for a campaign across [window_start, window_end], combining:
-    - Exact manual CampaignSpendEntry amounts for dates where spend was logged
-    - Daily budget rate (respecting historical budget changes) for active days without manual spend
-    - Prorated lifetime budget when budget_type == 'lifetime'
+    - Exact CampaignSpendEntry amounts (Meta API / manual) for dates where spend was logged
+    - Daily budget estimates ONLY when this campaign has no actual Meta/manual spend rows
+      (never invent spend on paused / zero-delivery days once Meta sync is the source of truth)
+    - Prorated lifetime budget when budget_type == 'lifetime' and no actual spend exists
     """
     ref_today = today or utc_now().date()
     btype = (budget_type or "daily").lower()
@@ -336,7 +338,7 @@ def compute_campaign_window_spend(
     estimated_spend = 0.0
     daily_spend_map: Dict[date, float] = {}
 
-    # 1. Include all manual spend entries within query window
+    # 1. Include all actual spend entries within query window
     for sp_d, amt in manual_spend_by_date.items():
         if q_start is not None and sp_d < q_start:
             continue
@@ -347,11 +349,20 @@ def compute_campaign_window_spend(
             actual_spend += val
             daily_spend_map[sp_d] = round(val, 2)
 
-    # 2. Fill remaining active days with budget estimate
+    # Once Meta/manual spend exists for this campaign, trust those rows only.
+    # Filling empty days with daily-budget guesses invents spend while paused / overnight.
+    has_any_actual = any(float(v or 0) > 0 for v in manual_spend_by_date.values())
+    use_estimates = (
+        prefer_actual_spend_only is False
+        if prefer_actual_spend_only is not None
+        else (not has_any_actual)
+    )
+
+    # 2. Fill remaining active days with budget estimate (only when no actual Meta spend exists)
     active_days = 0
     rate_sum = 0.0
     rate_days = 0
-    if eff_start is not None and eff_end is not None:
+    if use_estimates and eff_start is not None and eff_end is not None:
         cursor = eff_start
         while cursor <= eff_end:
             active_days += 1
@@ -367,6 +378,12 @@ def compute_campaign_window_spend(
                     estimated_spend += rate
                     daily_spend_map[cursor] = round(rate, 2)
             cursor += timedelta(days=1)
+    elif eff_start is not None and eff_end is not None:
+        active_days = (eff_end - eff_start).days + 1
+        # Still surface the current daily budget for display without inventing spend
+        if btype != "lifetime" and b_amt is not None and b_amt > 0:
+            rate_sum = b_amt
+            rate_days = 1
 
     total_spend = round(actual_spend + estimated_spend, 2)
     spend_estimated = estimated_spend > 0
@@ -1325,16 +1342,22 @@ async def get_campaign_publications_with_metrics(
                 ):
                     stip_lead_ids.add(r.id)
 
-    # Manual spend + budget change logs
+    # Actual Meta/manual spend + Meta leads by day + budget change logs
     manual_spend: Dict[date, float] = {}
-    for sp_d, amt in (
+    meta_leads_by_date: Dict[date, int] = {}
+    for sp_d, amt, m_leads in (
         await db.execute(
-            select(CampaignSpendEntry.spend_date, func.sum(CampaignSpendEntry.amount))
+            select(
+                CampaignSpendEntry.spend_date,
+                func.sum(CampaignSpendEntry.amount),
+                func.coalesce(func.sum(CampaignSpendEntry.meta_leads), 0),
+            )
             .where(CampaignSpendEntry.campaign_mapping_id == mapping.id)
             .group_by(CampaignSpendEntry.spend_date)
         )
     ).all():
         manual_spend[sp_d] = float(amt or 0)
+        meta_leads_by_date[sp_d] = int(m_leads or 0)
 
     budget_logs = list(
         (
@@ -1415,11 +1438,20 @@ async def get_campaign_publications_with_metrics(
             today=ref_today,
         )
         pub_spend = sp_info["total_spend"]
-        pub_cpl = round(pub_spend / m_leads, 2) if (pub_spend > 0 and m_leads > 0) else None
+        # Meta leads for this publication window (from daily insights — source of truth for delivery)
+        m_meta_leads = 0
+        cursor_d = spend_start
+        while cursor_d <= spend_end:
+            m_meta_leads += int(meta_leads_by_date.get(cursor_d, 0))
+            cursor_d += timedelta(days=1)
+        # Prefer Meta CPL when Meta leads exist; otherwise CRM CPL
+        cpl_base = m_meta_leads if m_meta_leads > 0 else m_leads
+        pub_cpl = round(pub_spend / cpl_base, 2) if (pub_spend > 0 and cpl_base > 0) else None
 
         metrics_asc.append(
             {
                 "leads": m_leads,
+                "meta_leads": m_meta_leads,
                 "share_pct": _pct(m_leads, total_campaign_leads),
                 "daily_budget": sp_info["daily_budget"],
                 "spend": pub_spend,
