@@ -951,10 +951,10 @@ export function CampaignsAnalysisTab({
                                 </span>
                             </div>
                         <div className="min-w-0">
-                            <Table className="table-fixed">
+                            <Table className="[&_th:not(:first-child)]:whitespace-nowrap [&_th:not(:first-child)]:px-3 [&_td:not(:first-child)]:whitespace-nowrap [&_td:not(:first-child)]:px-3">
                                 <TableHeader>
                                     <TableRow className="bg-muted/30 text-xs">
-                                        <TableHead className="w-[22%]">
+                                        <TableHead className="w-[1%] whitespace-nowrap">
                                             <button onClick={() => handleSort("campaign_name")} className="inline-flex items-center gap-1 font-medium">
                                                 Campaign <ArrowUpDown className="h-3 w-3" />
                                             </button>

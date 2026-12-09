@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -58,8 +59,10 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
   const [showDialPad, setShowDialPad] = useState(true);
   const [pendingLeadId, setPendingLeadId] = useState<string | undefined>(undefined);
   const callLeadCtx = useCallLeadOptional();
+  const startedCallKey = useRef<string | null>(null);
+  const pendingDial = useRef<{ phone: string; leadId?: string } | null>(null);
 
-  // When "Call lead" is set from context (e.g. lead page), open softphone and prefill number
+  // Remember the lead they pressed Call on, even if the phone is still connecting.
   useEffect(() => {
     const lead = callLeadCtx?.callLead;
     if (!lead?.phone) return;
@@ -67,8 +70,21 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
     setPendingLeadId(lead.leadId);
     setIsOpen(true);
     setIsMinimized(false);
+    pendingDial.current = { phone: lead.phone, leadId: lead.leadId };
     callLeadCtx?.clearCallLead();
   }, [callLeadCtx?.callLead]);
+
+  // The lead window covers the page, so start the call from here instead of
+  // waiting for a second click on a dialer they cannot reach.
+  useEffect(() => {
+    const pending = pendingDial.current;
+    if (!pending || !isInitialized || isOnCall) return;
+    const key = `${pending.leadId || ""}:${pending.phone}`;
+    if (startedCallKey.current === key) return;
+    startedCallKey.current = key;
+    pendingDial.current = null;
+    void makeCall(pending.phone, pending.leadId);
+  }, [isInitialized, isOnCall, makeCall, phoneNumber]);
 
   // Update phone number when leadPhone prop changes (e.g. from context via layout)
   useEffect(() => {
@@ -232,13 +248,13 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
 
   // Floating softphone widget – only show FAB when there's a lead to call or we're on a call (not on every page forever)
   const showFloatingButton = !isOpen && (!!leadPhone || !!leadId || isOnCall);
-  return (
+  const phoneLayer = (
     <>
       {/* Floating button when minimized or closed – only when lead context or on call */}
       {showFloatingButton && (
         <Button
           className={cn(
-            "fixed bottom-4 right-4 h-14 w-14 rounded-full shadow-lg z-50",
+            "pointer-events-auto fixed bottom-4 right-4 z-[80] h-14 w-14 rounded-full shadow-lg",
             isOnCall && "bg-green-500 hover:bg-green-600 animate-pulse",
             className
           )}
@@ -248,11 +264,11 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
         </Button>
       )}
 
-      {/* Softphone window */}
+      {/* Softphone window. Portaled above lead dialogs so Call and Hang up stay clickable. */}
       {isOpen && (
         <Card
           className={cn(
-            "fixed bottom-4 right-4 z-50 shadow-xl",
+            "pointer-events-auto fixed bottom-4 right-4 z-[80] shadow-xl",
             isMinimized ? "w-64" : "w-80",
             className
           )}
@@ -349,6 +365,11 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
           )}
         </Card>
       )}
+    </>
+  );
+  return (
+    <>
+      {typeof document !== "undefined" ? createPortal(phoneLayer, document.body) : phoneLayer}
 
       {/* Incoming call modal */}
       <IncomingCallModal

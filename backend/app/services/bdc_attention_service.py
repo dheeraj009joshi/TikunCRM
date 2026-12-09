@@ -61,6 +61,52 @@ _PROMPT = (
 )
 
 
+FRESH_WINDOW = timedelta(hours=36)
+
+
+def place_fresh_leads_first(
+    items: List[Dict[str, Any]],
+    catalog: Dict[str, Dict[str, Any]],
+    now: datetime,
+) -> List[Dict[str, Any]]:
+    """
+    A brand-new lead has no notes, so the model often leaves it off the list.
+    Keep anyone who arrived in the last 36 hours and has not been called at the top.
+    """
+    cutoff = now - FRESH_WINDOW
+    fresh_ids = []
+    for lead_id, item in catalog.items():
+        if item.get("priority_band") != "fresh" or not item.get("phone"):
+            continue
+        created = item.get("created_at")
+        if not created:
+            continue
+        try:
+            when = datetime.fromisoformat(str(created))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=now.tzinfo)
+        if when >= cutoff:
+            fresh_ids.append(lead_id)
+    fresh_ids.sort(key=lambda lead_id: str(catalog[lead_id].get("created_at") or ""), reverse=True)
+    fresh_set = set(fresh_ids)
+    front: List[Dict[str, Any]] = []
+    for lead_id in fresh_ids:
+        row = dict(next((item for item in items if str(item.get("lead_id")) == lead_id), catalog[lead_id]))
+        row["why"] = row.get("why") or "Fresh lead — no call yet"
+        row["reason"] = row["why"]
+        row["action"] = "call"
+        row["priority"] = max(int(row.get("priority") or 0), 96)
+        row["priority_score"] = row["priority"]
+        front.append(row)
+    rest = [row for row in items if str(row.get("lead_id")) not in fresh_set]
+    ordered = (front + rest)[:ATTENTION_LIMIT]
+    for index, row in enumerate(ordered, start=1):
+        row["rank"] = index
+    return ordered
+
+
 def merge_attention(found: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Keep the higher priority when the same lead appears twice, then number the list."""
     by_id: Dict[str, Dict[str, Any]] = {}
@@ -206,6 +252,7 @@ def _item_from_model(lead: Lead, signals, scored: Optional[Dict[str, Any]], choi
         "customer_name": name,
         "phone": customer.phone if customer else None,
         "store_name": lead.partner_store.name if lead.partner_store else None,
+        "created_at": _iso(signals.created_at),
         "priority_band": (scored or {}).get("priority_band") or "ai_attention",
         "priority_score": int(choice.get("priority") or 0),
         "priority": int(choice.get("priority") or 0),
@@ -547,8 +594,7 @@ async def run_attention_for_user(
                 continue
             items.append(item)
 
-        for index, row in enumerate(items, start=1):
-            row["rank"] = index
+        items = place_fresh_leads_first(items, catalog, now)
 
         db.expire(snap)
         snap = (
