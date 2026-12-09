@@ -534,29 +534,31 @@ async def get_campaigns_analysis(
                 )
 
         row_dict = c.model_dump()
+        # CampaignMatrixRow already carries these delivery fields. Set them on
+        # the dict so they are not passed twice into EnrichedCampaignRow.
         if cm and (cm.meta_status or "").strip():
             row_dict["is_active"] = (cm.meta_status or "").strip().upper() == "ACTIVE"
+            row_dict["meta_status"] = cm.meta_status
         row_dict["total_spend"] = spend_val
         row_dict["spend_estimated"] = spend_est
         row_dict["cpl"] = round(spend_val / c.leads, 2) if (spend_val > 0 and c.leads > 0) else None
         row_dict["cost_per_appt"] = round(spend_val / c.appt_set, 2) if (spend_val > 0 and c.appt_set > 0) else None
         row_dict["cost_per_sale"] = round(spend_val / c.converted, 2) if (spend_val > 0 and c.converted > 0) else None
+        row_dict["impressions"] = impr
+        row_dict["reach"] = reach
+        row_dict["clicks"] = clicks
+        row_dict["meta_leads"] = m_leads
+        row_dict["meta_cpl"] = meta_cpl_val
         enriched = EnrichedCampaignRow(
             **row_dict,
             meta_campaign_id=cm.meta_campaign_id if cm else None,
             meta_ad_account_id=cm.meta_ad_account_id if cm else None,
             meta_ad_account_name=cm.meta_ad_account_name if cm else None,
-            meta_status=cm.meta_status if cm else None,
             meta_last_synced_at=cm.meta_last_synced_at if cm else None,
-            impressions=impr,
-            reach=reach,
             frequency=freq,
-            clicks=clicks,
             ctr=ctr_val,
             cpc=cpc_val,
             cpm=cpm_val,
-            meta_leads=m_leads,
-            meta_cpl=meta_cpl_val,
             creatives_count=creatives_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0,
             video_creatives_count=video_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0,
             daily_series=daily_pts,

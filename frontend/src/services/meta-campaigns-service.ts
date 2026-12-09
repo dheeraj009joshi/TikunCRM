@@ -243,6 +243,8 @@ export const MetaCampaignsService = {
                 include_returning: params.include_returning ?? true,
                 ...(params.dealership_id ? { dealership_id: params.dealership_id } : {}),
             },
+            // December-to-date builds the full funnel plus publication history.
+            timeout: 120_000,
         })
         return res.data
     },
