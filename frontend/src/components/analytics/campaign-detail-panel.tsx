@@ -275,11 +275,11 @@ function PlacementBreakdown({
                 </div>
             </div>
             {open && (
-                <div className="overflow-x-auto border-t">
-                    <table className="w-full text-xs">
+                <div className="border-t">
+                    <table className="w-full table-fixed text-xs">
                         <thead>
                             <tr className="bg-muted/40 text-left text-[10px] font-medium text-muted-foreground">
-                                <th className="px-3 py-1.5 font-medium">Placement</th>
+                                <th className="w-[34%] px-3 py-1.5 font-medium">Placement</th>
                                 <th className="px-3 py-1.5 text-right font-medium">Spend</th>
                                 <th className="px-3 py-1.5 text-right font-medium">Impressions</th>
                                 <th className="px-3 py-1.5 text-right font-medium">Clicks</th>
@@ -697,8 +697,8 @@ function SpendLeadsComboChart({
                 </div>
             </div>
 
-            <div className="w-full overflow-x-auto">
-                <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-36 min-w-[460px] select-none">
+            <div className="w-full min-w-0">
+                <svg viewBox={`0 0 ${W} ${H}`} className="h-36 w-full select-none">
                     {/* Horizontal gridlines + Y axis ticks */}
                     {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
                         const y = padT + plotH - frac * plotH
@@ -1103,11 +1103,11 @@ export function CampaignDetailPanel({
                         </div>
                     )}
                     {deliveredVideos.length > 0 && (
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-xs">
+                    <div className="min-w-0">
+                        <table className="w-full table-fixed text-xs">
                             <thead>
                                 <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
-                                    <th className="py-1.5 pr-3 font-medium">Video</th>
+                                    <th className="w-[24%] py-1.5 pr-3 font-medium">Video</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">Spend</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">Impr</th>
                                     <th className="py-1.5 pr-3 font-medium text-right" title="3-second views divided by impressions">Hook</th>
@@ -1376,7 +1376,7 @@ export function CampaignDetailPanel({
                                                         {pub.title || (launchNumber ? `Publication #${launchNumber}` : "Campaign Edit")}
                                                     </span>
                                                 </div>
-                                                <div className="grid grid-cols-6 gap-3 shrink-0 text-left tabular-nums">
+                                                <div className="grid min-w-0 grid-cols-3 gap-x-4 gap-y-2 text-left tabular-nums sm:grid-cols-6">
                                                     <div>
                                                         <div className="text-[10px] text-muted-foreground">Spend</div>
                                                         <div className="text-xs font-semibold">{fmtMoney(pub.spend, currencySymbol, fxRate)}</div>
@@ -1410,14 +1410,14 @@ export function CampaignDetailPanel({
 
                                             {/* Every video Meta delivered during this publication window */}
                                             {periodVideos.length > 0 || shift.stopped.length > 0 ? (
-                                                <div className="w-full overflow-hidden rounded-xl border">
+                                                <div className="min-w-0 overflow-hidden rounded-xl border">
                                                     {shiftLine && (
                                                         <div className="border-b px-3 py-1.5 text-[11px] text-muted-foreground">{shiftLine}</div>
                                                     )}
-                                                    <table className="w-full text-xs">
+                                                    <table className="w-full table-fixed text-xs">
                                                         <thead>
                                                             <tr className="bg-muted/40 text-left text-[10px] font-medium text-muted-foreground">
-                                                                <th className="px-3 py-1.5 font-medium">Creative</th>
+                                                                <th className="w-[32%] px-3 py-1.5 font-medium">Creative</th>
                                                                 <th className="px-3 py-1.5 font-medium">Status</th>
                                                                 <th className="px-3 py-1.5 text-right font-medium">Spend</th>
                                                                 <th className="px-3 py-1.5 text-right font-medium">Impressions</th>

@@ -2587,8 +2587,9 @@ export function LeadsAnalysisTab({
                                                 {isExpanded && (
                                                     <TableRow className="hover:bg-transparent border-b bg-muted/20">
                                                         <TableCell colSpan={11} className="!p-0 align-top">
+                                                            <div className="w-0 min-w-full">
                                                             <div
-                                                                className="sticky left-0 box-border w-[calc(100vw-4.5rem)] p-4"
+                                                                className="box-border w-full min-w-0 p-4"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             >
                                                                 <CampaignDetailPanel
@@ -2649,6 +2650,7 @@ export function LeadsAnalysisTab({
                                                                         })() : undefined
                                                                     }
                                                                 />
+                                                            </div>
                                                             </div>
                                                         </TableCell>
                                                     </TableRow>

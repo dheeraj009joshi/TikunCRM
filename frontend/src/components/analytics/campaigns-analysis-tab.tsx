@@ -950,11 +950,11 @@ export function CampaignsAnalysisTab({
                                     <strong className="text-foreground">CRM Leads</strong> = unique leads matched in TikunCRM (<strong className="text-foreground">CRM CPL</strong> = Spend ÷ CRM Leads; excludes duplicate phone/email repeats)
                                 </span>
                             </div>
-                        <div className="overflow-x-auto">
-                            <Table>
+                        <div className="min-w-0">
+                            <Table className="table-fixed">
                                 <TableHeader>
                                     <TableRow className="bg-muted/30 text-xs">
-                                        <TableHead className="min-w-[260px]">
+                                        <TableHead className="w-[22%]">
                                             <button onClick={() => handleSort("campaign_name")} className="inline-flex items-center gap-1 font-medium">
                                                 Campaign <ArrowUpDown className="h-3 w-3" />
                                             </button>
@@ -1172,8 +1172,9 @@ export function CampaignsAnalysisTab({
                                                     {isExpanded && (
                                                         <TableRow className="bg-muted/20 hover:bg-muted/20">
                                                             <TableCell colSpan={16} className="!p-0 align-top">
+                                                                <div className="w-0 min-w-full">
                                                                 <div
-                                                                    className="sticky left-0 box-border w-[calc(100vw-4.5rem)] p-4"
+                                                                    className="box-border w-full min-w-0 p-4"
                                                                     onClick={(e) => e.stopPropagation()}
                                                                 >
                                                                     <CampaignDetailPanel
@@ -1205,6 +1206,7 @@ export function CampaignsAnalysisTab({
                                                                         currencySymbol={currencySymbol}
                                                                         fxRate={fxRate}
                                                                     />
+                                                                </div>
                                                                 </div>
                                                             </TableCell>
                                                         </TableRow>
