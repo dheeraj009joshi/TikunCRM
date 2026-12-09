@@ -178,6 +178,24 @@ def _format_meta_activity(
         if _is_url_or_url_list(old_v) or _is_url_or_url_list(new_v):
             return True, "Previous ad creative", "Updated ad creative"
 
+    if category in {"display_name", "name"}:
+        def _name(v: Any) -> Optional[str]:
+            if v is None:
+                return None
+            if isinstance(v, dict):
+                for k in ("name", "new_value", "old_value", "value"):
+                    if v.get(k):
+                        return str(v.get(k)).strip()[:240] or None
+                return None
+            s = str(v).strip()
+            return s[:240] or None
+
+        return True, _name(old_v), _name(new_v)
+
+    if category == "created":
+        # create_campaign_group extras are usually budget composites — name comes from object_name
+        return True, None, None
+
     # Generic fallback: never dump raw dicts/lists
     def _clean(v: Any) -> Optional[str]:
         if v is None:
@@ -210,17 +228,26 @@ def _human_pub_title(category: str, translated: str, actor: str, prev_val: Optio
         return "Targeting updated"
     if category == "creative":
         return "Creative updated"
+    if category in {"display_name", "name"}:
+        if prev_val and new_val:
+            return f"Renamed ({prev_val} → {new_val})"[:120]
+        return "Campaign renamed"
     if category == "status" and new_val:
         if _is_status_going_active(prev_val, new_val):
-            return "Campaign went live" if not prev_val or (prev_val or "").lower() in {"unknown", "none"} else "Campaign relaunched"
+            if not prev_val or (prev_val or "").lower() in {"unknown", "none", ""}:
+                return "Created & launched"
+            return "Relaunched"
         if _is_status_going_inactive(prev_val, new_val):
             return f"Paused ({prev_val} → {new_val})" if prev_val else f"Paused ({new_val})"
         return f"Status: {prev_val} → {new_val}" if prev_val else f"Status: {new_val}"
+    if category == "created":
+        return f"Created & launched as {new_val}"[:120] if new_val else "Created & launched"
     return f"{translated} ({actor})"[:120]
 
 
 _TRACKED_ACTIVITY_EVENTS: Dict[str, Tuple[str, str]] = {
     # event_type -> (category, human label)
+    "create_campaign_group": ("created", "Campaign created in Meta"),
     "update_campaign_budget": ("budget", "Campaign budget updated"),
     "update_ad_set_budget": ("budget", "Ad set budget updated"),
     "update_campaign_run_status": ("status", "Campaign status updated"),
@@ -230,7 +257,7 @@ _TRACKED_ACTIVITY_EVENTS: Dict[str, Tuple[str, str]] = {
     "create_ad": ("creative", "New ad launched"),
     "update_ad_creative": ("creative", "Ad creative updated"),
     "update_ad_friendly_name": ("creative", "Ad renamed"),
-    "update_campaign_name": ("other", "Campaign renamed"),
+    "update_campaign_name": ("display_name", "Campaign renamed"),
     "update_campaign_schedule": ("schedule", "Campaign schedule updated"),
     "update_ad_set_schedule": ("schedule", "Ad set schedule updated"),
     "update_ad_set_bidding": ("bidding", "Ad set bidding updated"),
@@ -499,11 +526,18 @@ async def _ensure_go_live_publication(
 
     next_num = max((p.publication_number for p in pubs_by_cm.get(mapping.id, [])), default=0) + 1
     prev_label = (previous_status or "Unknown").replace("_", " ").title()
+    is_first_launch = not previous_status or prev_label.lower() in {"unknown", "none", ""}
+    title = "Created & launched" if is_first_launch else "Relaunched"
+    camp_name = (mapping.display_name or mapping.meta_campaign_id or "Campaign").strip()
     pub = CampaignPublication(
         campaign_mapping_id=mapping.id,
         publication_number=next_num,
-        title="Campaign went live",
-        notes="Synced from Meta Ads Manager when effective_status became ACTIVE",
+        title=title,
+        notes=(
+            f'Created in Meta as "{camp_name}"'
+            if is_first_launch
+            else "Synced from Meta Ads Manager when effective_status became ACTIVE"
+        ),
         published_at=effective_at,
     )
     db.add(pub)
@@ -518,8 +552,12 @@ async def _ensure_go_live_publication(
             publication_id=pub.id,
             category="status",
             scope="external",
-            summary=f"Campaign went live: {mapping.display_name}"[:255],
-            previous_value=prev_label,
+            summary=(
+                f'Created & launched as "{camp_name}"'
+                if is_first_launch
+                else f"Relaunched: {camp_name}"
+            )[:255],
+            previous_value=prev_label if not is_first_launch else None,
             new_value="Active",
             reason="Synced from Meta Ads Manager (status → ACTIVE)",
             effective_at=effective_at,
@@ -1184,16 +1222,37 @@ async def sync_meta_ads_readonly(
                         if not should_keep:
                             continue
 
+                        # create_campaign_group: stamp the Meta campaign name as new_value
+                        if category == "created":
+                            new_val = (obj_name or cm.display_name or "").strip() or new_val
+                            prev_val = None
+
                         # Find or create a Publication within ±30 minutes on this campaign.
                         # Pause / inactive status changes are NOT new publications — they attach
                         # to the previous pub so metric windows stay tied to real launches/edits.
+                        # Renames get their own publication so old→new names stay visible.
                         target_pub: Optional[CampaignPublication] = None
                         is_pause_only = category == "status" and _is_status_going_inactive(
                             prev_val, new_val
                         )
+                        is_rename = category in {"display_name", "name"}
                         for p in pubs_by_cm[cm.id]:
                             if abs((ev_dt - p.published_at).total_seconds()) <= 1800:
+                                # Prefer merging create into an existing go-live / created pub
                                 target_pub = p
+                                if category == "created":
+                                    title_l = (p.title or "").lower()
+                                    if "went live" in title_l or "created" in title_l or "launch" in title_l:
+                                        p.title = (
+                                            f'Created & launched as {new_val}'[:120]
+                                            if new_val
+                                            else "Created & launched"
+                                        )
+                                        p.notes = (
+                                            f'Created in Meta as "{new_val}"'
+                                            if new_val
+                                            else p.notes
+                                        )
                                 break
                         if target_pub is None and is_pause_only and pubs_by_cm[cm.id]:
                             # Attach pause to the most recent prior publication
@@ -1226,12 +1285,23 @@ async def sync_meta_ads_readonly(
                         if category == "creative":
                             cl_video_url = obj_to_video_url.get(obj_id) or cm_video_url.get(cm.id)
 
+                        if is_rename and prev_val and new_val:
+                            cl_summary = f'Renamed: "{prev_val}" → "{new_val}"'
+                        elif category == "created" and new_val:
+                            cl_summary = f'Created in Meta as "{new_val}"'
+                        elif category == "status" and _is_status_going_inactive(prev_val, new_val):
+                            cl_summary = f"Paused: {obj_name or cm.display_name}"
+                        elif category == "status" and _is_status_going_active(prev_val, new_val):
+                            cl_summary = f"Relaunched: {obj_name or cm.display_name}"
+                        else:
+                            cl_summary = f"{translated}: {obj_name or cm.display_name}"
+
                         cl = CampaignChangeLog(
                             campaign_mapping_id=cm.id,
                             publication_id=target_pub.id,
                             category=category,
                             scope="external",
-                            summary=f"{translated}: {obj_name or cm.display_name}"[:255],
+                            summary=cl_summary[:255],
                             previous_value=prev_val,
                             new_value=new_val,
                             video_url=cl_video_url,
@@ -1285,6 +1355,8 @@ async def sync_meta_ads_readonly(
                                     or_(
                                         CampaignChangeLog.summary.ilike("%name updated%"),
                                         CampaignChangeLog.summary.ilike("%name changed%"),
+                                        CampaignChangeLog.summary.ilike("%renamed%"),
+                                        CampaignChangeLog.category.in_(["display_name", "name"]),
                                     ),
                                 )
                             )

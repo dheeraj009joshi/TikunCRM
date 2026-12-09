@@ -100,6 +100,15 @@ function fmtShortDate(iso?: string | null): string {
     return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
 }
 
+function fmtChangeWhen(iso?: string | null): string {
+    if (!iso) return ""
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ""
+    const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short" })
+    const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    return `${day} · ${time}`
+}
+
 function fmtCompactRange(startIso?: string | null, endIso?: string | null): string {
     const s = startIso ? new Date(startIso) : null
     const e = endIso ? new Date(endIso) : null
@@ -107,6 +116,68 @@ function fmtCompactRange(startIso?: string | null, endIso?: string | null): stri
     const sTxt = s && !Number.isNaN(s.getTime()) ? fmt(s) : "—"
     const eTxt = e && !Number.isNaN(e.getTime()) ? fmt(e) : "Now"
     return sTxt === eTxt ? sTxt : `${sTxt} → ${eTxt}`
+}
+
+function changeKindLabel(ch: CampaignDetailChangeItem): { label: string; cls: string } | null {
+    const cat = (ch.category || "").toLowerCase()
+    const sum = (ch.summary || "").toLowerCase()
+    const neu = (ch.new_value || "").toLowerCase()
+    const prev = (ch.previous_value || "").toLowerCase()
+    if (cat === "display_name" || cat === "name" || sum.includes("renamed")) {
+        return { label: "Renamed", cls: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" }
+    }
+    if (cat === "created" || sum.includes("created in meta") || sum.includes("created & launched")) {
+        return { label: "Created", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
+    }
+    if (cat === "status" && (neu.includes("inactive") || neu.includes("paused"))) {
+        return { label: "Paused", cls: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" }
+    }
+    if (
+        cat === "status" &&
+        neu.includes("active") &&
+        !neu.includes("inactive") &&
+        (prev.includes("inactive") || prev.includes("paused"))
+    ) {
+        return { label: "Relaunched", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
+    }
+    if (cat === "creative") return { label: "Creative", cls: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300" }
+    if (cat === "targeting" || cat === "audience") {
+        return { label: "Targeting", cls: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300" }
+    }
+    if (cat === "budget") return { label: "Budget", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
+    return null
+}
+
+function collectNameHistory(
+    publications: CampaignDetailPublicationItem[],
+    currentName: string
+): string[] {
+    const names: string[] = []
+    const seen = new Set<string>()
+    const push = (n?: string | null) => {
+        const t = (n || "").trim()
+        if (!t || seen.has(t.toLowerCase())) return
+        seen.add(t.toLowerCase())
+        names.push(t)
+    }
+    const sorted = [...publications].sort(
+        (a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
+    )
+    for (const pub of sorted) {
+        for (const ch of pub.changes || []) {
+            const cat = (ch.category || "").toLowerCase()
+            const sum = (ch.summary || "").toLowerCase()
+            if (cat === "display_name" || cat === "name" || sum.includes("renamed")) {
+                push(ch.previous_value)
+                push(ch.new_value)
+            }
+            if (cat === "created" || sum.includes("created in meta") || sum.includes("created & launched")) {
+                push(ch.new_value)
+            }
+        }
+    }
+    push(currentName)
+    return names
 }
 
 function cleanVal(val?: string | null): string | null {
@@ -124,12 +195,22 @@ function cleanVal(val?: string | null): string | null {
 
 function isGoLiveStatus(pub: CampaignDetailPublicationItem): boolean {
     const titleLower = (pub.title || "").toLowerCase()
-    if (titleLower.includes("went live") || titleLower.includes("relaunched")) return true
+    if (
+        titleLower.includes("went live") ||
+        titleLower.includes("relaunched") ||
+        titleLower.includes("relaunch") ||
+        titleLower.includes("created & launched") ||
+        titleLower.includes("created as")
+    ) {
+        return true
+    }
     // Title like "Status: Inactive → Active" / "Paused → Active"
     if (/(?:inactive|paused|unknown)\s*(?:→|->)\s*active/.test(titleLower)) return true
     const changes = pub.changes || []
     return changes.some((c) => {
-        if ((c.category || "").toLowerCase() !== "status") return false
+        const cat = (c.category || "").toLowerCase()
+        if (cat === "created") return true
+        if (cat !== "status") return false
         const neu = (c.new_value || "").toLowerCase()
         const prev = (c.previous_value || "").toLowerCase()
         return (
@@ -161,13 +242,15 @@ function hasMeaningfulDeliveryChange(pub: CampaignDetailPublicationItem): boolea
         titleLower.includes("budget") ||
         titleLower.includes("targeting") ||
         titleLower.includes("went live") ||
-        titleLower.includes("relaunch")
+        titleLower.includes("created") ||
+        titleLower.includes("relaunch") ||
+        titleLower.includes("renamed")
     ) {
         return true
     }
     const cats = (pub.changes || []).map((c) => (c.category || "").toLowerCase())
     return cats.some((c) =>
-        ["creative", "budget", "targeting", "audience", "offer"].includes(c)
+        ["creative", "budget", "targeting", "audience", "offer", "display_name", "name", "created"].includes(c)
     )
 }
 
@@ -198,6 +281,12 @@ function primaryCategoryOf(pub: CampaignDetailPublicationItem): { label: string;
 
     // Real delivery changes win over a later pause that was attached to the same pub.
     // Otherwise "Creative + later Paused" looks like $X was spent while paused.
+    if (cats.includes("display_name") || cats.includes("name") || titleLower.includes("renamed")) {
+        return { label: "Renamed", key: "other", cls: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" }
+    }
+    if (cats.includes("created") || titleLower.includes("created & launched") || titleLower.includes("created as")) {
+        return { label: "Created", key: "publications", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
+    }
     if (cats.includes("creative") || titleLower.includes("creative")) {
         return { label: "Creative", key: "creative", cls: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300" }
     }
@@ -212,7 +301,7 @@ function primaryCategoryOf(pub: CampaignDetailPublicationItem): { label: string;
     }
     if (isGoLiveStatus(pub)) {
         return {
-            label: titleLower.includes("relaunch") ? "Relaunch" : "Went live",
+            label: titleLower.includes("relaunch") ? "Relaunch" : titleLower.includes("created") ? "Created" : "Went live",
             key: "publications",
             cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300",
         }
@@ -479,6 +568,14 @@ export function CampaignDetailPanel({
         return annotatedPubs.filter((x) => x.cat.key === eventFilter)
     }, [annotatedPubs, eventFilter])
 
+    const nameHistory = React.useMemo(
+        () => collectNameHistory(publications, campaignName),
+        [publications, campaignName]
+    )
+    const priorNames = nameHistory.filter(
+        (n) => n.trim().toLowerCase() !== (campaignName || "").trim().toLowerCase()
+    )
+
     const showMetaCard = metaLeads !== undefined
     const visibleCreatives = showAllCreatives ? creatives : creatives.slice(0, 2)
 
@@ -487,20 +584,34 @@ export function CampaignDetailPanel({
             {/* 1. Clean Top Header */}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                    <h3 className="text-base font-bold text-foreground tracking-tight">{campaignName}</h3>
-                    <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                            isActive
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
-                                : "bg-slate-100 text-slate-600 border border-slate-200"
-                        }`}
-                    >
-                        <span className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-500" : "bg-slate-400"}`} />
-                        {metaStatus || (isActive ? "Active" : "Paused")}
-                    </span>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <h3 className="text-base font-bold text-foreground tracking-tight">{campaignName}</h3>
+                            <span
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                    isActive
+                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                        : "bg-slate-100 text-slate-600 border border-slate-200"
+                                }`}
+                            >
+                                <span className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-500" : "bg-slate-400"}`} />
+                                {metaStatus || (isActive ? "Active" : "Paused")}
+                            </span>
+                        </div>
+                        {priorNames.length > 0 && (
+                            <div className="text-[11px] text-muted-foreground mt-1">
+                                Previously: {priorNames.join(" → ")}
+                            </div>
+                        )}
+                        {startedAt && (
+                            <div className="text-[11px] text-muted-foreground mt-0.5">
+                                First live in Meta: {fmtShortDate(startedAt)}
+                                {nameHistory[0] ? ` as “${nameHistory[0]}”` : ""}
+                            </div>
+                        )}
+                    </div>
                     <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
-                        {startedAt && <span>Since {fmtShortDate(startedAt)}</span>}
-                        {frequency != null && <span>· Freq {frequency}</span>}
+                        {frequency != null && <span>Freq {frequency}</span>}
                         {cpc != null && <span>· CPC {fmtMoney(cpc, currencySymbol, fxRate)}</span>}
                         {cpm != null && <span>· CPM {fmtMoney(cpm, currencySymbol, fxRate)}</span>}
                         {metaCampaignId && <span className="font-mono text-[10px] opacity-70">ID {metaCampaignId}</span>}
@@ -775,17 +886,35 @@ export function CampaignDetailPanel({
                                                 )}
                                             </div>
 
-                                            {/* Per-change before → after details */}
+                                            {/* Per-change before → after details (each with Meta event time) */}
                                             {changes.length > 0 && (
-                                                <div className="space-y-1">
-                                                    {changes.map((ch) => {
+                                                <div className="space-y-1.5">
+                                                    {[...changes]
+                                                        .sort((a, b) => {
+                                                            const ta = a.effective_at ? new Date(a.effective_at).getTime() : 0
+                                                            const tb = b.effective_at ? new Date(b.effective_at).getTime() : 0
+                                                            return ta - tb
+                                                        })
+                                                        .map((ch) => {
                                                         const prevT = cleanVal(ch.previous_value)
                                                         const newT = cleanVal(ch.new_value)
+                                                        const kind = changeKindLabel(ch)
+                                                        const when = fmtChangeWhen(ch.effective_at)
                                                         const showReason =
                                                             ch.reason &&
                                                             !ch.reason.toLowerCase().startsWith("synced from meta")
                                                         return (
                                                             <div key={ch.change_log_id} className="text-xs text-muted-foreground flex flex-wrap items-center gap-1.5">
+                                                                {when && (
+                                                                    <span className="tabular-nums text-[10px] text-muted-foreground/90 shrink-0 w-[7.5rem]">
+                                                                        {when}
+                                                                    </span>
+                                                                )}
+                                                                {kind && (
+                                                                    <Badge variant="outline" className={`text-[9px] h-4 px-1.5 ${kind.cls}`}>
+                                                                        {kind.label}
+                                                                    </Badge>
+                                                                )}
                                                                 <span>{ch.summary}</span>
                                                                 {(prevT || newT) && (
                                                                     <span className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">
