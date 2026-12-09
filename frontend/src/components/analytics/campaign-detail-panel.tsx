@@ -20,6 +20,8 @@ import { Badge } from "@/components/ui/badge"
 import type {
     CreativeItemResponse,
     DailyMetricPoint,
+    VideoAssetDailyPoint,
+    VideoAssetResponse,
 } from "@/services/meta-campaigns-service"
 
 export interface CampaignDetailChangeItem {
@@ -78,6 +80,7 @@ export interface CampaignDetailPanelProps {
     costPerSale?: number | null
     dailySeries?: DailyMetricPoint[]
     creatives?: CreativeItemResponse[]
+    videos?: VideoAssetResponse[]
     publications: CampaignDetailPublicationItem[]
     currencySymbol?: string
     fxRate?: number
@@ -110,6 +113,97 @@ function fmtChangeWhen(iso?: string | null): string {
     const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short" })
     const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     return `${day} · ${time}`
+}
+
+function isoDay(iso?: string | null): string | null {
+    if (!iso) return null
+    return iso.slice(0, 10)
+}
+
+interface PeriodVideo {
+    video_id: string
+    video_name: string
+    video_url?: string | null
+    thumbnail_url?: string | null
+    spend: number
+    impressions: number
+    clicks: number
+    meta_leads: number
+    daily: VideoAssetDailyPoint[]
+}
+
+function collectVideos(creatives: CreativeItemResponse[], extra: VideoAssetResponse[] = []): PeriodVideo[] {
+    const byId = new Map<string, PeriodVideo>()
+    const sources = [
+        ...creatives.flatMap((cr) => cr.videos || []),
+        ...extra,
+    ]
+    for (const video of sources) {
+        if (!video.video_id) continue
+        const current = byId.get(video.video_id)
+        if (!current) {
+            byId.set(video.video_id, {
+                video_id: video.video_id,
+                video_name: video.video_name || video.video_id,
+                video_url: video.video_url,
+                thumbnail_url: video.thumbnail_url,
+                spend: video.spend_usd || 0,
+                impressions: video.impressions || 0,
+                clicks: video.clicks || 0,
+                meta_leads: video.meta_leads || 0,
+                daily: [...(video.daily || [])],
+            })
+            continue
+        }
+        current.spend += video.spend_usd || 0
+        current.impressions += video.impressions || 0
+        current.clicks += video.clicks || 0
+        current.meta_leads += video.meta_leads || 0
+        current.daily = current.daily.concat(video.daily || [])
+        if (!current.thumbnail_url && video.thumbnail_url) current.thumbnail_url = video.thumbnail_url
+        if (!current.video_url && video.video_url) current.video_url = video.video_url
+    }
+    return [...byId.values()].sort((a, b) => b.spend - a.spend || a.video_name.localeCompare(b.video_name))
+}
+
+function videoWindowShift(current: PeriodVideo[], older: PeriodVideo[] | null): {
+    started: PeriodVideo[]
+    stopped: PeriodVideo[]
+    kept: PeriodVideo[]
+    isLaunch: boolean
+} {
+    if (!older) {
+        return { started: current, stopped: [], kept: [], isLaunch: true }
+    }
+    const olderIds = new Set(older.map((video) => video.video_id))
+    const currentIds = new Set(current.map((video) => video.video_id))
+    return {
+        started: current.filter((video) => !olderIds.has(video.video_id)),
+        stopped: older.filter((video) => !currentIds.has(video.video_id)),
+        kept: current.filter((video) => olderIds.has(video.video_id)),
+        isLaunch: false,
+    }
+}
+
+function videosInWindow(videos: PeriodVideo[], startIso?: string | null, endIso?: string | null): PeriodVideo[] {
+    const start = isoDay(startIso)
+    const end = isoDay(endIso)
+    if (!start) return videos
+    return videos
+        .map((video) => {
+            const days = video.daily.filter((d) => d.date >= start && (!end || d.date < end))
+            if (days.length === 0) return null
+            return {
+                ...video,
+                spend: days.reduce((sum, d) => sum + (d.spend_usd || 0), 0),
+                impressions: days.reduce((sum, d) => sum + (d.impressions || 0), 0),
+                clicks: days.reduce((sum, d) => sum + (d.clicks || 0), 0),
+                meta_leads: days.reduce((sum, d) => sum + (d.meta_leads || 0), 0),
+                daily: days,
+            }
+        })
+        .filter((video): video is PeriodVideo => video !== null)
+        .sort((a, b) => b.spend - a.spend)
 }
 
 function fmtCompactRange(startIso?: string | null, endIso?: string | null): string {
@@ -536,6 +630,7 @@ export function CampaignDetailPanel({
     costPerSale,
     dailySeries = [],
     creatives = [],
+    videos = [],
     publications = [],
     currencySymbol = "$",
     fxRate = 1.0,
@@ -543,6 +638,15 @@ export function CampaignDetailPanel({
 }: CampaignDetailPanelProps) {
     const [eventFilter, setEventFilter] = React.useState<EventFilter>("all")
     const [showAllCreatives, setShowAllCreatives] = React.useState(false)
+    const [selectedVideoId, setSelectedVideoId] = React.useState("all")
+    const deliveredVideos = React.useMemo(
+        () => collectVideos(creatives, videos),
+        [creatives, videos]
+    )
+    const visibleVideos =
+        selectedVideoId === "all"
+            ? deliveredVideos
+            : deliveredVideos.filter((video) => video.video_id === selectedVideoId)
 
     // Assign clean sequential launch numbers ("Pub #1, #2...") only to real launches/pushes,
     // keeping routine edits (like campaign renames) labeled cleanly as "Edit"
@@ -719,6 +823,86 @@ export function CampaignDetailPanel({
                 />
             )}
 
+            {deliveredVideos.length > 0 && (
+                <div className="rounded-xl border bg-background px-4 py-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold">
+                            <Video className="h-4 w-4 text-purple-600" />
+                            <span>Videos in this ad ({deliveredVideos.length})</span>
+                        </div>
+                        <select
+                            value={selectedVideoId}
+                            onChange={(e) => setSelectedVideoId(e.target.value)}
+                            className="h-8 max-w-[280px] rounded-md border bg-background px-2 text-xs"
+                            aria-label="Filter by video"
+                        >
+                            <option value="all">All videos</option>
+                            {deliveredVideos.map((video) => (
+                                <option key={video.video_id} value={video.video_id}>
+                                    {video.video_name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                            <thead>
+                                <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                                    <th className="py-1.5 pr-3 font-medium">Video</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right">Spend</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right">Impr</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right">Clicks</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right">Leads</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right">CPL</th>
+                                    <th className="py-1.5 font-medium" />
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {visibleVideos.map((video) => {
+                                    const cpl = video.meta_leads > 0 ? video.spend / video.meta_leads : null
+                                    return (
+                                        <tr key={video.video_id} className="border-t">
+                                            <td className="py-2 pr-3">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <div className="relative h-9 w-9 rounded bg-slate-900 shrink-0 overflow-hidden">
+                                                        {video.thumbnail_url ? (
+                                                            // eslint-disable-next-line @next/next/no-img-element
+                                                            <img src={video.thumbnail_url} alt="" className="h-full w-full object-cover" />
+                                                        ) : (
+                                                            <Film className="h-4 w-4 text-slate-400 m-2.5" />
+                                                        )}
+                                                    </div>
+                                                    <span className="truncate font-medium max-w-[220px]" title={video.video_name}>
+                                                        {video.video_name}
+                                                    </span>
+                                                </div>
+                                            </td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">{fmtMoney(video.spend, currencySymbol, fxRate)}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">{video.impressions.toLocaleString()}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">{video.clicks.toLocaleString()}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">{video.meta_leads}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums">{cpl !== null ? fmtMoney(cpl, currencySymbol, fxRate) : "—"}</td>
+                                            <td className="py-2 text-right">
+                                                {video.video_url && (
+                                                    <a
+                                                        href={video.video_url}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-1 text-[11px] font-medium text-blue-700"
+                                                    >
+                                                        <Play className="h-3 w-3 fill-current" /> Watch
+                                                    </a>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    )
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
             {/* 4. Sleek Horizontal Ads & Video Creatives Strip */}
             {creatives.length > 0 && (
                 <div className="rounded-xl border bg-background px-4 py-3 space-y-2.5">
@@ -836,17 +1020,29 @@ export function CampaignDetailPanel({
                                 null
                             const thumbUrl = pub.creative_thumbnail_url || null
                             const adName = pub.creative_ad_name || null
-                            const olderVideo =
-                                filteredPubs[idx + 1]?.pub.creative_video_url ||
-                                filteredPubs[idx + 1]?.pub.changes?.find((c) => c.video_url)?.video_url ||
-                                null
-                            const videoNote = !videoUrl
-                                ? null
-                                : !olderVideo
-                                  ? "Video running at launch"
-                                  : olderVideo === videoUrl
-                                    ? "Same video kept running"
-                                    : "New video this period"
+                            const periodVideos = videosInWindow(
+                                visibleVideos,
+                                pub.published_at,
+                                pub.effective_end_at
+                            )
+                            const olderPub = annotatedPubs[annotatedPubs.findIndex((item) => item.pub.publication_id === pub.publication_id) + 1]?.pub
+                            const olderVideos = olderPub
+                                ? videosInWindow(visibleVideos, olderPub.published_at, olderPub.effective_end_at)
+                                : null
+                            const shift = videoWindowShift(periodVideos, olderVideos)
+                            const shiftLine = !olderPub
+                                ? periodVideos.length > 0
+                                    ? `Videos running at launch: ${periodVideos.map((video) => video.video_name).join(", ")}`
+                                    : null
+                                : [
+                                      shift.started.length > 0 ? `Started: ${shift.started.map((video) => video.video_name).join(", ")}` : null,
+                                      shift.stopped.length > 0 ? `Stopped: ${shift.stopped.map((video) => video.video_name).join(", ")}` : null,
+                                      shift.kept.length > 0 && shift.started.length === 0 && shift.stopped.length === 0
+                                          ? "Same videos kept running"
+                                          : shift.kept.length > 0
+                                            ? `Still running: ${shift.kept.map((video) => video.video_name).join(", ")}`
+                                            : null,
+                                  ].filter(Boolean).join(" · ") || null
                             const periodLabel = fmtCompactRange(pub.published_at, pub.effective_end_at)
                             const isNewest = idx === 0
                             return (
@@ -895,8 +1091,67 @@ export function CampaignDetailPanel({
                                                 </span>
                                             </div>
 
-                                            {/* Creative running during this publication window */}
-                                            {(videoUrl || thumbUrl || adName) && (
+                                            {/* Every video Meta delivered during this publication window */}
+                                            {periodVideos.length > 0 || shift.stopped.length > 0 ? (
+                                                <div className="space-y-1.5 max-w-lg">
+                                                    {shiftLine && (
+                                                        <div className="text-[10px] leading-snug text-muted-foreground">{shiftLine}</div>
+                                                    )}
+                                                    {periodVideos.map((video) => {
+                                                        const status = !olderPub
+                                                            ? "At launch"
+                                                            : shift.started.some((item) => item.video_id === video.video_id)
+                                                              ? "New this period"
+                                                              : "Kept running"
+                                                        return (
+                                                        <div key={video.video_id} className="flex items-center gap-2.5 rounded-lg border bg-muted/20 px-2 py-1.5">
+                                                            <div className="relative h-11 w-16 rounded overflow-hidden bg-slate-900 shrink-0">
+                                                                {video.thumbnail_url ? (
+                                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                                    <img src={video.thumbnail_url} alt="" className="h-full w-full object-cover" />
+                                                                ) : (
+                                                                    <div className="h-full w-full flex items-center justify-center text-slate-400">
+                                                                        <Film className="h-4 w-4" />
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                    <span className="text-[11px] font-medium text-foreground truncate">{video.video_name}</span>
+                                                                    <span className="shrink-0 rounded border px-1 py-0 text-[9px] text-muted-foreground">{status}</span>
+                                                                </div>
+                                                                <div className="text-[10px] text-muted-foreground tabular-nums">
+                                                                    {fmtMoney(video.spend, currencySymbol, fxRate)} spend · {video.impressions.toLocaleString()} impr · {video.clicks.toLocaleString()} clicks · {video.meta_leads} leads
+                                                                </div>
+                                                            </div>
+                                                            {video.video_url && (
+                                                                <a
+                                                                    href={video.video_url}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-1 text-[11px] font-medium text-blue-700 shrink-0"
+                                                                >
+                                                                    <Play className="h-3 w-3 fill-current" /> Watch
+                                                                </a>
+                                                            )}
+                                                        </div>
+                                                        )
+                                                    })}
+                                                    {shift.stopped.map((video) => (
+                                                        <div key={video.video_id} className="flex items-center gap-2.5 rounded-lg border border-dashed bg-muted/10 px-2 py-1.5 opacity-80">
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                    <span className="text-[11px] font-medium text-foreground truncate">{video.video_name}</span>
+                                                                    <span className="shrink-0 rounded border px-1 py-0 text-[9px] text-muted-foreground">Stopped</span>
+                                                                </div>
+                                                                <div className="text-[10px] text-muted-foreground tabular-nums">
+                                                                    Previous window: {fmtMoney(video.spend, currencySymbol, fxRate)} spend · {video.impressions.toLocaleString()} impr · {video.clicks.toLocaleString()} clicks · {video.meta_leads} leads
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ) : (videoUrl || thumbUrl || adName) && (
                                                 <div className="flex items-center gap-2.5 rounded-lg border bg-muted/20 px-2 py-1.5 max-w-md">
                                                     <div className="relative h-11 w-16 rounded overflow-hidden bg-slate-900 shrink-0">
                                                         {thumbUrl ? (
@@ -922,7 +1177,7 @@ export function CampaignDetailPanel({
                                                             {adName || "Ad creative"}
                                                         </div>
                                                         <div className="text-[10px] text-muted-foreground">
-                                                            {videoNote || "Video for this period"}
+                                                            Video for this period
                                                         </div>
                                                     </div>
                                                     {videoUrl && (

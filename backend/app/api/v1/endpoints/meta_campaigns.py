@@ -90,6 +90,26 @@ class EnrichedCampaignRow(CampaignMatrixRow):
     daily_series: List[DailyMetricPoint] = Field(default_factory=list)
 
 
+class VideoAssetDailyPoint(BaseModel):
+    date: str
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+
+
+class VideoAssetResponse(BaseModel):
+    video_id: str
+    video_name: str
+    thumbnail_url: Optional[str] = None
+    video_url: Optional[str] = None
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+    daily: List[VideoAssetDailyPoint] = Field(default_factory=list)
+
+
 class CreativeItemResponse(BaseModel):
     id: str
     meta_ad_id: str
@@ -126,6 +146,7 @@ class CreativeItemResponse(BaseModel):
     video_plays_3s: int = 0
     meta_updated_time: Optional[datetime] = None
     last_synced_at: Optional[datetime] = None
+    videos: List[VideoAssetResponse] = Field(default_factory=list)
 
 
 class AdSetSummaryResponse(BaseModel):
@@ -379,10 +400,61 @@ async def get_campaigns_analysis(
         bcat = _infer_brand_category(cname)
         if cr.campaign_mapping_id:
             creatives_count_by_cm[cr.campaign_mapping_id] += 1
-            if cr.is_video:
-                video_count_by_cm[cr.campaign_mapping_id] += 1
 
         metrics = _sum_creative_daily(cr)
+        videos_out: List[VideoAssetResponse] = []
+        for slot in (cr.video_assets or {}).values():
+            if not isinstance(slot, dict):
+                continue
+            daily_pts_v: List[VideoAssetDailyPoint] = []
+            sp_v = impr_v = clicks_v = leads_v = 0
+            for day_key, vals in (slot.get("daily") or {}).items():
+                try:
+                    d = date.fromisoformat(str(day_key)[:10])
+                except Exception:
+                    continue
+                if d < eff_from or d > eff_to:
+                    continue
+                vals = vals or {}
+                spend_d = float(vals.get("spend_usd") or 0)
+                impr_d = int(vals.get("impressions") or 0)
+                clicks_d = int(vals.get("clicks") or 0)
+                leads_d = int(vals.get("meta_leads") or 0)
+                sp_v += spend_d
+                impr_v += impr_d
+                clicks_v += clicks_d
+                leads_v += leads_d
+                daily_pts_v.append(
+                    VideoAssetDailyPoint(
+                        date=d.isoformat(),
+                        spend_usd=round(spend_d, 2),
+                        impressions=impr_d,
+                        clicks=clicks_d,
+                        meta_leads=leads_d,
+                    )
+                )
+            if not daily_pts_v:
+                continue
+            daily_pts_v.sort(key=lambda p: p.date)
+            videos_out.append(
+                VideoAssetResponse(
+                    video_id=str(slot.get("video_id") or ""),
+                    video_name=str(slot.get("video_name") or slot.get("video_id") or "Video"),
+                    thumbnail_url=slot.get("thumbnail_url"),
+                    video_url=slot.get("video_url"),
+                    spend_usd=round(sp_v, 2),
+                    impressions=impr_v,
+                    clicks=clicks_v,
+                    meta_leads=leads_v,
+                    daily=daily_pts_v,
+                )
+            )
+        videos_out.sort(key=lambda v: v.spend_usd, reverse=True)
+        if cr.campaign_mapping_id:
+            if videos_out:
+                video_count_by_cm[cr.campaign_mapping_id] += len(videos_out)
+            elif cr.is_video:
+                video_count_by_cm[cr.campaign_mapping_id] += 1
         sp_u = float(metrics["spend_usd"])
         m_l = int(metrics["meta_leads"])
         m_cpl = round(sp_u / m_l, 2) if (sp_u > 0 and m_l > 0) else None
@@ -423,6 +495,7 @@ async def get_campaigns_analysis(
                 video_plays_3s=int(metrics["video_plays_3s"]),
                 meta_updated_time=cr.meta_updated_time,
                 last_synced_at=cr.last_synced_at,
+                videos=videos_out,
             )
         )
 

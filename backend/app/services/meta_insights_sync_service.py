@@ -308,6 +308,120 @@ def _parse_meta_dt(raw: Optional[str]) -> Optional[datetime]:
         return None
 
 
+async def sync_meta_video_assets(
+    db: AsyncSession,
+    client: httpx.AsyncClient,
+    *,
+    acct_id: str,
+    fx_rate: float,
+    since_d: date,
+    until_d: date,
+) -> int:
+    """Pull every video Meta delivered inside each ad, day by day.
+
+    One ad can rotate several videos. The ad creative only stores the current
+    primary file, so delivery history has to come from the video_asset breakdown.
+    """
+    from sqlalchemy.orm.attributes import flag_modified
+
+    rows = await _meta_get_paginated(
+        client,
+        f"{acct_id}/insights",
+        {
+            "level": "ad",
+            "breakdowns": "video_asset",
+            "time_increment": 1,
+            "time_range": json.dumps({"since": since_d.isoformat(), "until": until_d.isoformat()}),
+            "fields": "ad_id,ad_name,campaign_id,date_start,spend,impressions,clicks,actions",
+            "limit": 500,
+        },
+        max_pages=40,
+    )
+    if not rows:
+        return 0
+
+    creatives = list(
+        (
+            await db.execute(
+                select(MetaAdCreative).where(MetaAdCreative.meta_ad_account_id == acct_id)
+            )
+        ).scalars().all()
+    )
+    by_ad = {c.meta_ad_id: c for c in creatives}
+    # video_id -> daily date -> metrics, grouped per ad
+    grouped: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = defaultdict(lambda: defaultdict(dict))
+    names: Dict[str, Dict[str, Dict[str, Optional[str]]]] = defaultdict(dict)
+
+    for ins in rows:
+        ad_id = str(ins.get("ad_id") or "")
+        asset = ins.get("video_asset") or {}
+        if isinstance(asset, str):
+            try:
+                asset = json.loads(asset)
+            except Exception:
+                asset = {}
+        if not isinstance(asset, dict):
+            continue
+        video_id = str(asset.get("video_id") or "").strip()
+        day = str(ins.get("date_start") or "")[:10]
+        if not ad_id or not video_id or len(day) != 10:
+            continue
+        try:
+            day_d = date.fromisoformat(day)
+        except Exception:
+            continue
+        if day_d < since_d or day_d > until_d:
+            continue
+        spend = round(float(ins.get("spend") or 0) * fx_rate, 2)
+        grouped[ad_id][video_id][day] = {
+            "spend_usd": spend,
+            "impressions": int(float(ins.get("impressions") or 0)),
+            "clicks": int(float(ins.get("clicks") or 0)),
+            "meta_leads": _extract_meta_leads(ins.get("actions")),
+        }
+        names[ad_id][video_id] = {
+            "video_name": (asset.get("video_name") or video_id).strip(),
+            "thumbnail_url": asset.get("thumbnail_url"),
+        }
+
+    updated = 0
+    for ad_id, videos in grouped.items():
+        rec = by_ad.get(ad_id)
+        if rec is None:
+            continue
+        assets = dict(rec.video_assets or {})
+        for video_id, daily in videos.items():
+            slot = dict(assets.get(video_id) or {})
+            old_daily = dict(slot.get("daily") or {})
+            # Replace only the days in this sync window so a short sync
+            # does not erase older video history.
+            for key in list(old_daily.keys()):
+                try:
+                    key_d = date.fromisoformat(str(key)[:10])
+                except Exception:
+                    continue
+                if since_d <= key_d <= until_d:
+                    old_daily.pop(key, None)
+            old_daily.update(daily)
+            meta = names[ad_id].get(video_id) or {}
+            slot.update(
+                {
+                    "video_id": video_id,
+                    "video_name": meta.get("video_name") or slot.get("video_name") or video_id,
+                    "thumbnail_url": meta.get("thumbnail_url") or slot.get("thumbnail_url"),
+                    "video_url": _watch_url(video_id),
+                    "daily": old_daily,
+                }
+            )
+            assets[video_id] = slot
+        rec.video_assets = assets
+        flag_modified(rec, "video_assets")
+        if assets:
+            rec.is_video = True
+        updated += 1
+    return updated
+
+
 def _extract_meta_leads(actions: Optional[List[Dict[str, Any]]]) -> int:
     """Extract lead count from Meta insights `actions` array without double counting."""
     if not actions:
@@ -1451,6 +1565,19 @@ async def sync_meta_ads_readonly(
 
                         acct_report["creatives_upserted"] += 1
                         summary["creatives_upserted"] += 1
+
+                # Every video that actually delivered inside each ad, not only the
+                # current primary creative file.
+                video_rows = await sync_meta_video_assets(
+                    db,
+                    client,
+                    acct_id=acct_id,
+                    fx_rate=fx_rate,
+                    since_d=acct_since,
+                    until_d=acct_today,
+                )
+                acct_report["video_assets_updated"] = video_rows
+                summary["video_assets_updated"] = summary.get("video_assets_updated", 0) + video_rows
 
                 # 5. Account Activities -> Auto-grouped Publications & Change Logs
                 if include_activities and mapping_by_meta_cid:

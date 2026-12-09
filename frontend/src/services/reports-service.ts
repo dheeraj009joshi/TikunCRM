@@ -504,6 +504,17 @@ export interface CampaignMatrixRow {
     stores_sold?: CampaignStoreSoldRow[];
     customers?: CampaignCustomerRow[];
     publications?: CampaignPublicationMatrixRow[];
+    videos?: {
+        video_id: string;
+        video_name: string;
+        thumbnail_url?: string | null;
+        video_url?: string | null;
+        spend_usd: number;
+        impressions: number;
+        clicks: number;
+        meta_leads: number;
+        daily: { date: string; spend_usd: number; impressions: number; clicks: number; meta_leads: number }[];
+    }[];
     change_history?: CampaignChangeMatrixRow[];
     change_leads_map?: Record<string, CampaignChangeLeadSummary>;
 }

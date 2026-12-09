@@ -2608,6 +2608,7 @@ export function LeadsAnalysisTab({
                                                                     sold={row.converted}
                                                                     costPerSale={row.cost_per_sale}
                                                                     publications={row.publications ?? []}
+                                                                    videos={row.videos ?? []}
                                                                     footerSlot={
                                                                         row.customers && row.customers.length > 0 ? (() => {
                                                                             const isCustOpen = expandedCampaignCustomers.has(row.campaign_name)

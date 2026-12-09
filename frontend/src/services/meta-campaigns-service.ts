@@ -81,6 +81,26 @@ export interface EnrichedCampaignRow {
     daily_series: DailyMetricPoint[]
 }
 
+export interface VideoAssetDailyPoint {
+    date: string
+    spend_usd: number
+    impressions: number
+    clicks: number
+    meta_leads: number
+}
+
+export interface VideoAssetResponse {
+    video_id: string
+    video_name: string
+    thumbnail_url?: string | null
+    video_url?: string | null
+    spend_usd: number
+    impressions: number
+    clicks: number
+    meta_leads: number
+    daily: VideoAssetDailyPoint[]
+}
+
 export interface CreativeItemResponse {
     id: string
     meta_ad_id: string
@@ -117,6 +137,7 @@ export interface CreativeItemResponse {
     video_plays_3s: number
     meta_updated_time?: string | null
     last_synced_at?: string | null
+    videos?: VideoAssetResponse[]
 }
 
 export interface AdSetSummaryResponse {

@@ -374,6 +374,26 @@ class CampaignOptionBrief(BaseModel):
     is_active: bool = True
 
 
+class CampaignVideoDailyPoint(BaseModel):
+    date: str
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+
+
+class CampaignVideoAssetRow(BaseModel):
+    video_id: str
+    video_name: str
+    thumbnail_url: Optional[str] = None
+    video_url: Optional[str] = None
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+    daily: List[CampaignVideoDailyPoint] = []
+
+
 class CampaignMatrixRow(BaseModel):
     campaign_mapping_id: Optional[str] = None
     campaign_name: str
@@ -418,6 +438,7 @@ class CampaignMatrixRow(BaseModel):
     stores_sold: List[CampaignStoreSoldRow] = []
     customers: List[CampaignCustomerRow] = []
     publications: List[CampaignPublicationMatrixRow] = []
+    videos: List[CampaignVideoAssetRow] = []
     change_history: List[CampaignChangeMatrixRow] = []
     change_leads_map: Dict[str, CampaignChangeLeadSummary] = {}
 
@@ -2200,6 +2221,76 @@ async def build_lead_cohort_analysis(
         c_clicks = _sum_in_window(clicks_by_mapping.get(c_mid, {})) if c_mid else 0
         c_reach = _sum_in_window(reach_by_mapping.get(c_mid, {})) if c_mid else 0
 
+        video_rows: List[CampaignVideoAssetRow] = []
+        if c_mid:
+            merged_videos: Dict[str, Dict[str, Any]] = {}
+            for cr in creatives_by_mapping.get(c_mid, []):
+                for slot in (getattr(cr, "video_assets", None) or {}).values():
+                    if not isinstance(slot, dict):
+                        continue
+                    video_id = str(slot.get("video_id") or "").strip()
+                    if not video_id:
+                        continue
+                    bucket = merged_videos.setdefault(
+                        video_id,
+                        {
+                            "video_id": video_id,
+                            "video_name": slot.get("video_name") or video_id,
+                            "thumbnail_url": slot.get("thumbnail_url"),
+                            "video_url": slot.get("video_url"),
+                            "daily": {},
+                        },
+                    )
+                    if not bucket.get("thumbnail_url") and slot.get("thumbnail_url"):
+                        bucket["thumbnail_url"] = slot.get("thumbnail_url")
+                    if not bucket.get("video_url") and slot.get("video_url"):
+                        bucket["video_url"] = slot.get("video_url")
+                    for day_key, vals in (slot.get("daily") or {}).items():
+                        try:
+                            day_d = date.fromisoformat(str(day_key)[:10])
+                        except Exception:
+                            continue
+                        if win_from_d is not None and day_d < win_from_d:
+                            continue
+                        if win_to_d is not None and day_d > win_to_d:
+                            continue
+                        vals = vals or {}
+                        point = bucket["daily"].setdefault(
+                            day_d.isoformat(),
+                            {"spend_usd": 0.0, "impressions": 0, "clicks": 0, "meta_leads": 0},
+                        )
+                        point["spend_usd"] += float(vals.get("spend_usd") or 0)
+                        point["impressions"] += int(vals.get("impressions") or 0)
+                        point["clicks"] += int(vals.get("clicks") or 0)
+                        point["meta_leads"] += int(vals.get("meta_leads") or 0)
+            for bucket in merged_videos.values():
+                daily_pts = [
+                    CampaignVideoDailyPoint(
+                        date=day_key,
+                        spend_usd=round(vals["spend_usd"], 2),
+                        impressions=vals["impressions"],
+                        clicks=vals["clicks"],
+                        meta_leads=vals["meta_leads"],
+                    )
+                    for day_key, vals in sorted(bucket["daily"].items())
+                ]
+                if not daily_pts:
+                    continue
+                video_rows.append(
+                    CampaignVideoAssetRow(
+                        video_id=bucket["video_id"],
+                        video_name=str(bucket["video_name"] or bucket["video_id"]),
+                        thumbnail_url=bucket.get("thumbnail_url"),
+                        video_url=bucket.get("video_url"),
+                        spend_usd=round(sum(p.spend_usd for p in daily_pts), 2),
+                        impressions=sum(p.impressions for p in daily_pts),
+                        clicks=sum(p.clicks for p in daily_pts),
+                        meta_leads=sum(p.meta_leads for p in daily_pts),
+                        daily=daily_pts,
+                    )
+                )
+            video_rows.sort(key=lambda row: row.spend_usd, reverse=True)
+
         c_cpl = round(c_total_spend / n, 2) if (c_total_spend > 0 and n > 0) else None
         c_meta_cpl = round(c_total_spend / c_meta_leads, 2) if (c_total_spend > 0 and c_meta_leads > 0) else None
         c_cost_per_appt = round(c_total_spend / appt_n, 2) if (c_total_spend > 0 and appt_n > 0) else None
@@ -2250,6 +2341,7 @@ async def build_lead_cohort_analysis(
                 stores_sold=stores_sold_rows,
                 customers=cust_rows,
                 publications=publications_by_mapping.get(c_mid, []) if c_mid else [],
+                videos=video_rows,
                 change_history=change_history_by_mapping.get(c_mid, []) if c_mid else [],
                 change_leads_map=change_leads_map_by_mapping.get(c_mid, {}) if c_mid else {},
             )
