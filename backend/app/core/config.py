@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     meta_access_token: str = ""
     meta_ad_account_ids: str = ""
     meta_inr_to_usd_rate: float = 0.0118
-    meta_sync_interval_minutes: int = 20
+    meta_sync_interval_minutes: int = 15
     meta_lead_poll_interval_minutes: int = 3
     meta_verify_token: str = "tikuncrm_meta_webhook_verify"
 

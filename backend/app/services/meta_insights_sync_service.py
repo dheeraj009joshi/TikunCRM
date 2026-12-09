@@ -461,6 +461,60 @@ def _match_campaign_mapping(
     return None
 
 
+def _is_meta_active_status(status: Optional[str]) -> bool:
+    return (status or "").strip().upper() == "ACTIVE"
+
+
+async def _ensure_go_live_publication(
+    db: AsyncSession,
+    *,
+    mapping: CampaignMapping,
+    pubs_by_cm: Dict[UUID, List[CampaignPublication]],
+    effective_at: datetime,
+    previous_status: Optional[str],
+    new_status: str,
+) -> bool:
+    """Create a 'Campaign went live' publication when Meta status flips to ACTIVE."""
+    # Avoid duplicate go-live rows within ±30 minutes
+    for p in pubs_by_cm.get(mapping.id, []):
+        title = (p.title or "").lower()
+        if "went live" in title or "campaign went live" in title:
+            if abs((effective_at - p.published_at).total_seconds()) <= 1800:
+                return False
+
+    next_num = max((p.publication_number for p in pubs_by_cm.get(mapping.id, [])), default=0) + 1
+    prev_label = (previous_status or "Unknown").replace("_", " ").title()
+    pub = CampaignPublication(
+        campaign_mapping_id=mapping.id,
+        publication_number=next_num,
+        title="Campaign went live",
+        notes="Synced from Meta Ads Manager when effective_status became ACTIVE",
+        published_at=effective_at,
+    )
+    db.add(pub)
+    await db.flush()
+    pubs_by_cm.setdefault(mapping.id, []).append(pub)
+
+    raw_key = f"meta:go_live:{mapping.meta_campaign_id}:{effective_at.isoformat()}"
+    ev_key = hashlib.sha256(raw_key.encode()).hexdigest()[:48]
+    db.add(
+        CampaignChangeLog(
+            campaign_mapping_id=mapping.id,
+            publication_id=pub.id,
+            category="status",
+            scope="external",
+            summary=f"Campaign went live: {mapping.display_name}"[:255],
+            previous_value=prev_label,
+            new_value="Active",
+            reason="Synced from Meta Ads Manager (status → ACTIVE)",
+            effective_at=effective_at,
+            is_manual=False,
+            meta_event_key=ev_key,
+        )
+    )
+    return True
+
+
 async def sync_meta_ads_readonly(
     db: AsyncSession,
     *,
@@ -556,6 +610,20 @@ async def sync_meta_ads_readonly(
 
                 mapping_by_meta_cid: Dict[str, CampaignMapping] = {}
                 meta_camp_name_by_id: Dict[str, str] = {}
+                go_live_events: List[Tuple[CampaignMapping, Optional[str], str, datetime]] = []
+
+                # Prefer a sync source that already hosts Meta-mapped campaigns for auto-create
+                default_sync_source_id = next(
+                    (m.sync_source_id for m in all_mappings if m.meta_campaign_id),
+                    None,
+                )
+                if default_sync_source_id is None and all_mappings:
+                    default_sync_source_id = all_mappings[0].sync_source_id
+                default_dealership_id = next(
+                    (m.dealership_id for m in all_mappings if m.dealership_id),
+                    None,
+                )
+
                 for c in campaigns_raw:
                     mcid = str(c.get("id") or "")
                     mname = (c.get("name") or "").strip()
@@ -563,17 +631,63 @@ async def sync_meta_ads_readonly(
                         continue
                     meta_camp_name_by_id[mcid] = mname
                     matched = _match_campaign_mapping(mcid, mname, all_mappings)
+                    new_status = (c.get("effective_status") or c.get("status") or "").strip()
+                    meta_start = _parse_meta_dt(c.get("start_time"))
+                    meta_updated = _parse_meta_dt(c.get("updated_time")) or now
+                    auto_created = False
+
+                    # Auto-create a CRM mapping when a Meta campaign is ACTIVE but not yet
+                    # mapped — so go-live is visible within one sync cycle (~15 min), not
+                    # only after the first lead arrives.
+                    if (
+                        matched is None
+                        and _is_meta_active_status(new_status)
+                        and default_sync_source_id
+                        and mname
+                    ):
+                        matched = CampaignMapping(
+                            sync_source_id=default_sync_source_id,
+                            match_pattern=mname,
+                            match_type="exact",
+                            display_name=mname,
+                            dealership_id=default_dealership_id,
+                            priority=100,
+                            is_active=True,
+                            is_auto_mapped=True,
+                            meta_campaign_id=mcid,
+                            meta_ad_account_id=acct_id,
+                            meta_ad_account_name=acct_name,
+                            meta_status=new_status,
+                            started_at=meta_start or now,
+                            language="es",
+                        )
+                        db.add(matched)
+                        await db.flush()
+                        all_mappings.append(matched)
+                        auto_created = True
+                        logger.info(
+                            "Auto-mapped new live Meta campaign %s (%s) → mapping %s",
+                            mname,
+                            mcid,
+                            matched.id,
+                        )
+                        go_live_events.append(
+                            (matched, None, new_status, meta_start or meta_updated)
+                        )
+
                     if not matched:
                         continue
+
                     mapping_by_meta_cid[mcid] = matched
                     acct_report["campaigns_matched"] += 1
                     summary["campaigns_matched"] += 1
 
+                    prev_status = None if auto_created else matched.meta_status
                     # Update Meta metadata on CampaignMapping (strictly non-destructive to CRM display_name)
                     matched.meta_campaign_id = mcid
                     matched.meta_ad_account_id = acct_id
                     matched.meta_ad_account_name = acct_name
-                    matched.meta_status = c.get("effective_status") or c.get("status")
+                    matched.meta_status = new_status or matched.meta_status
                     matched.meta_last_synced_at = now
 
                     # Update daily/lifetime budget in USD if Meta reports it
@@ -588,8 +702,22 @@ async def sync_meta_ads_readonly(
                         matched.budget_amount = Decimal(str(round(raw_minor * fx_rate, 2)))
                         matched.currency = "USD"
 
-                    if not matched.started_at and c.get("start_time"):
-                        matched.started_at = _parse_meta_dt(c.get("start_time"))
+                    # Prefer earliest real start: Meta start_time OR existing started_at
+                    # (never overwrite an earlier CRM start with a later Meta restart date)
+                    if meta_start:
+                        if matched.started_at is None or meta_start < matched.started_at:
+                            matched.started_at = meta_start
+
+                    # Detect go-live (paused/inactive → ACTIVE) for already-mapped campaigns
+                    if (
+                        not auto_created
+                        and _is_meta_active_status(new_status)
+                        and not _is_meta_active_status(prev_status)
+                        and prev_status is not None
+                    ):
+                        go_live_events.append(
+                            (matched, prev_status, new_status, meta_updated)
+                        )
 
                 # 3. Daily Campaign Insights (spend, impressions, reach, clicks, ctr, cpc, cpm, meta_leads)
                 insights_raw = await _meta_get_paginated(
@@ -683,6 +811,56 @@ async def sync_meta_ads_readonly(
 
                     acct_report["spend_rows_upserted"] += 1
                     summary["spend_rows_upserted"] += 1
+
+                # Backfill started_at from earliest Meta spend when CRM start is missing
+                # or later than reality (e.g. Meta start_time was reset on a rename/restart).
+                if matched_mapping_ids:
+                    first_spend_rows = (
+                        await db.execute(
+                            select(
+                                CampaignSpendEntry.campaign_mapping_id,
+                                func.min(CampaignSpendEntry.spend_date),
+                            )
+                            .where(CampaignSpendEntry.campaign_mapping_id.in_(matched_mapping_ids))
+                            .group_by(CampaignSpendEntry.campaign_mapping_id)
+                        )
+                    ).all()
+                    first_spend_by_cm = {cm_id: sp_d for cm_id, sp_d in first_spend_rows}
+                    for cm in mapping_by_meta_cid.values():
+                        first_d = first_spend_by_cm.get(cm.id)
+                        if not first_d:
+                            continue
+                        first_dt = datetime(
+                            first_d.year, first_d.month, first_d.day, tzinfo=timezone.utc
+                        )
+                        if cm.started_at is None or first_dt < cm.started_at:
+                            cm.started_at = first_dt
+
+                # Go-live publications: record when Meta flips to ACTIVE (or auto-maps a live campaign)
+                if go_live_events and matched_mapping_ids:
+                    pubs_for_live: Dict[UUID, List[CampaignPublication]] = defaultdict(list)
+                    live_pubs = (
+                        await db.execute(
+                            select(CampaignPublication)
+                            .where(CampaignPublication.campaign_mapping_id.in_(matched_mapping_ids))
+                            .order_by(CampaignPublication.published_at.asc())
+                        )
+                    ).scalars().all()
+                    for p in live_pubs:
+                        pubs_for_live[p.campaign_mapping_id].append(p)
+                    for mapping, prev_st, new_st, eff_at in go_live_events:
+                        created = await _ensure_go_live_publication(
+                            db,
+                            mapping=mapping,
+                            pubs_by_cm=pubs_for_live,
+                            effective_at=eff_at,
+                            previous_status=prev_st,
+                            new_status=new_st,
+                        )
+                        if created:
+                            summary["publications_created"] += 1
+                            summary["changes_logged"] += 1
+                            acct_report["changes_logged"] += 1
 
                 # 4. Ad Sets + Ads & Video/Image Creatives
                 if include_creatives:

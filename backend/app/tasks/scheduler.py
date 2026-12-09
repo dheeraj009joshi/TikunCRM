@@ -147,13 +147,15 @@ def setup_scheduler():
         misfire_grace_time=3 * 60 * 60,
     )
 
-    # Meta Ads read-only metrics, creatives & activities sync (every 20 min when configured)
+    # Meta Ads read-only metrics, creatives & activities sync (every 15 min when configured)
+    # Meta Insights refresh ~every 15 minutes; we poll on the same cadence so go-live
+    # / budget / creative changes land in TikunCRM without waiting for the first lead.
     from app.tasks.meta_ads_sync import run_meta_ads_sync, run_meta_leads_fallback_poll
     from app.core.config import settings as _sched_settings
     scheduler.add_job(
         run_meta_ads_sync,
         trigger=IntervalTrigger(
-            minutes=max(10, int(_sched_settings.meta_sync_interval_minutes or 20)),
+            minutes=max(10, int(_sched_settings.meta_sync_interval_minutes or 15)),
             start_date=datetime.now() + timedelta(minutes=1),
         ),
         id="meta_ads_readonly_sync",

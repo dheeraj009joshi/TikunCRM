@@ -201,7 +201,7 @@ class CampaignSettingsResponse(BaseModel):
     pages_connected: List[Dict[str, str]] = Field(default_factory=list)
     webhook_url: str = ""
     verify_token: str = ""
-    metrics_interval_minutes: int = 20
+    metrics_interval_minutes: int = 15
     leads_poll_interval_minutes: int = 3
 
 
@@ -627,7 +627,7 @@ async def get_super_admin_campaign_settings(
         pages_connected=pages_list,
         webhook_url=webhook_url,
         verify_token=settings.meta_verify_token,
-        metrics_interval_minutes=int(settings.meta_sync_interval_minutes or 20),
+        metrics_interval_minutes=int(settings.meta_sync_interval_minutes or 15),
         leads_poll_interval_minutes=int(settings.meta_lead_poll_interval_minutes or 3),
     )
 

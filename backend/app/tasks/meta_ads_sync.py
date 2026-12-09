@@ -11,7 +11,12 @@ logger = logging.getLogger(__name__)
 
 
 async def run_meta_ads_sync():
-    """Scheduled periodic read-only sync of Meta Ads metrics (last 3 days) + creatives + activities."""
+    """Scheduled periodic read-only sync of Meta Ads metrics + creatives + activities.
+
+    Runs every ~15 minutes (META_SYNC_INTERVAL_MINUTES) so campaigns that go live
+    in Meta Ads Manager are pulled into TikunCRM on Meta's Insights refresh cadence,
+    not only when the first lead arrives.
+    """
     if not (settings.meta_access_token or "").strip() or not settings.meta_ad_account_ids_list:
         return
     try:
@@ -23,7 +28,7 @@ async def run_meta_ads_sync():
                 return
             result = await sync_meta_ads_readonly(
                 db,
-                days_back=3,
+                days_back=7,
                 include_creatives=True,
                 include_activities=True,
             )
