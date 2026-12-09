@@ -332,7 +332,11 @@ async def sync_meta_video_assets(
             "breakdowns": "video_asset",
             "time_increment": 1,
             "time_range": json.dumps({"since": since_d.isoformat(), "until": until_d.isoformat()}),
-            "fields": "ad_id,ad_name,campaign_id,date_start,spend,impressions,clicks,actions",
+            "fields": (
+                "ad_id,ad_name,campaign_id,date_start,spend,impressions,clicks,actions,"
+                "video_p25_watched_actions,video_p50_watched_actions,"
+                "video_p75_watched_actions,video_p100_watched_actions"
+            ),
             "limit": 500,
         },
         max_pages=40,
@@ -378,6 +382,11 @@ async def sync_meta_video_assets(
             "impressions": int(float(ins.get("impressions") or 0)),
             "clicks": int(float(ins.get("clicks") or 0)),
             "meta_leads": _extract_meta_leads(ins.get("actions")),
+            "plays_3s": _extract_video_3s_views(ins.get("actions")),
+            "plays_p25": _action_count(ins.get("video_p25_watched_actions")),
+            "plays_p50": _action_count(ins.get("video_p50_watched_actions")),
+            "plays_p75": _action_count(ins.get("video_p75_watched_actions")),
+            "plays_p100": _action_count(ins.get("video_p100_watched_actions")),
         }
         names[ad_id][video_id] = {
             "video_name": (asset.get("video_name") or video_id).strip(),
@@ -420,6 +429,242 @@ async def sync_meta_video_assets(
             rec.is_video = True
         updated += 1
     return updated
+
+
+def _placement_label(platform: str, position: str) -> str:
+    names = {
+        ("facebook", "facebook_reels"): "Facebook Reels",
+        ("facebook", "facebook_reels_overlay"): "Facebook Reels overlay",
+        ("facebook", "facebook_stories"): "Facebook Stories",
+        ("facebook", "feed"): "Facebook Feed",
+        ("facebook", "instream_video"): "Facebook in-stream",
+        ("facebook", "marketplace"): "Facebook Marketplace",
+        ("facebook", "search"): "Facebook Search",
+        ("instagram", "feed"): "Instagram Feed",
+        ("instagram", "instagram_reels"): "Instagram Reels",
+        ("instagram", "instagram_stories"): "Instagram Stories",
+        ("instagram", "instagram_explore"): "Instagram Explore",
+        ("instagram", "instagram_explore_grid_home"): "Instagram Explore",
+        ("audience_network", "an_classic"): "Audience Network",
+        ("audience_network", "rewarded_video"): "Audience Network rewarded",
+        ("messenger", "messenger_inbox"): "Messenger inbox",
+        ("messenger", "messenger_stories"): "Messenger Stories",
+    }
+    found = names.get((platform, position))
+    if found:
+        return found
+    platform_name = (platform or "Placement").replace("_", " ").title()
+    position_name = (position or "").replace("_", " ").title()
+    if position_name.lower().startswith(platform_name.lower()):
+        return position_name
+    return f"{platform_name} {position_name}".strip()
+
+
+async def sync_meta_placements(
+    db: AsyncSession,
+    client: httpx.AsyncClient,
+    *,
+    acct_id: str,
+    fx_rate: float,
+    since_d: date,
+    until_d: date,
+) -> int:
+    """Pull spend, impressions, clicks, and leads by placement for each ad."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    rows = await _meta_get_paginated(
+        client,
+        f"{acct_id}/insights",
+        {
+            "level": "ad",
+            "breakdowns": "publisher_platform,platform_position",
+            "time_increment": 1,
+            "time_range": json.dumps({"since": since_d.isoformat(), "until": until_d.isoformat()}),
+            "fields": "ad_id,date_start,spend,impressions,clicks,actions",
+            "limit": 500,
+        },
+        max_pages=40,
+    )
+    if not rows:
+        return 0
+
+    creatives = list(
+        (
+            await db.execute(
+                select(MetaAdCreative).where(MetaAdCreative.meta_ad_account_id == acct_id)
+            )
+        ).scalars().all()
+    )
+    by_ad = {c.meta_ad_id: c for c in creatives}
+    grouped: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = defaultdict(lambda: defaultdict(dict))
+    labels: Dict[str, Dict[str, Dict[str, str]]] = defaultdict(dict)
+
+    for ins in rows:
+        ad_id = str(ins.get("ad_id") or "")
+        platform = str(ins.get("publisher_platform") or "").strip()
+        position = str(ins.get("platform_position") or "").strip()
+        day = str(ins.get("date_start") or "")[:10]
+        if not ad_id or not platform or not position or len(day) != 10:
+            continue
+        try:
+            day_d = date.fromisoformat(day)
+        except Exception:
+            continue
+        if day_d < since_d or day_d > until_d:
+            continue
+        key = f"{platform}|{position}"
+        grouped[ad_id][key][day] = {
+            "spend_usd": round(float(ins.get("spend") or 0) * fx_rate, 2),
+            "impressions": int(float(ins.get("impressions") or 0)),
+            "clicks": int(float(ins.get("clicks") or 0)),
+            "meta_leads": _extract_meta_leads(ins.get("actions")),
+        }
+        labels[ad_id][key] = {
+            "publisher_platform": platform,
+            "platform_position": position,
+            "label": _placement_label(platform, position),
+        }
+
+    updated = 0
+    for ad_id, slots in grouped.items():
+        rec = by_ad.get(ad_id)
+        if rec is None:
+            continue
+        stored = dict(rec.placement_metrics or {})
+        for key, daily in slots.items():
+            slot = dict(stored.get(key) or {})
+            old_daily = dict(slot.get("daily") or {})
+            for day_key in list(old_daily.keys()):
+                try:
+                    key_d = date.fromisoformat(str(day_key)[:10])
+                except Exception:
+                    continue
+                if since_d <= key_d <= until_d:
+                    old_daily.pop(day_key, None)
+            old_daily.update(daily)
+            meta = labels[ad_id].get(key) or {}
+            slot.update(
+                {
+                    "publisher_platform": meta.get("publisher_platform") or slot.get("publisher_platform"),
+                    "platform_position": meta.get("platform_position") or slot.get("platform_position"),
+                    "label": meta.get("label") or slot.get("label") or key,
+                    "daily": old_daily,
+                }
+            )
+            stored[key] = slot
+        rec.placement_metrics = stored
+        flag_modified(rec, "placement_metrics")
+        updated += 1
+    return updated
+
+
+async def sync_meta_ad_rankings(
+    db: AsyncSession,
+    client: httpx.AsyncClient,
+    *,
+    acct_id: str,
+) -> int:
+    """Store Meta's current quality, engagement, and conversion rankings."""
+    rows = await _meta_get_paginated(
+        client,
+        f"{acct_id}/insights",
+        {
+            "level": "ad",
+            "date_preset": "maximum",
+            "fields": "ad_id,quality_ranking,engagement_rate_ranking,conversion_rate_ranking",
+            "limit": 500,
+        },
+        max_pages=20,
+    )
+    if not rows:
+        return 0
+    creatives = list(
+        (
+            await db.execute(
+                select(MetaAdCreative).where(MetaAdCreative.meta_ad_account_id == acct_id)
+            )
+        ).scalars().all()
+    )
+    by_ad = {c.meta_ad_id: c for c in creatives}
+    updated = 0
+    for row in rows:
+        rec = by_ad.get(str(row.get("ad_id") or ""))
+        if rec is None:
+            continue
+        rec.quality_ranking = row.get("quality_ranking") or None
+        rec.engagement_rate_ranking = row.get("engagement_rate_ranking") or None
+        rec.conversion_rate_ranking = row.get("conversion_rate_ranking") or None
+        updated += 1
+    return updated
+
+
+async def sync_meta_ad_watch(
+    db: AsyncSession,
+    client: httpx.AsyncClient,
+    *,
+    acct_id: str,
+    since_d: date,
+    until_d: date,
+) -> int:
+    """Merge ThruPlays and average watch time onto each ad's daily metrics.
+
+    Meta only returns these for the whole ad, not for each video inside it.
+    """
+    from sqlalchemy.orm.attributes import flag_modified
+
+    rows = await _meta_get_paginated(
+        client,
+        f"{acct_id}/insights",
+        {
+            "level": "ad",
+            "time_increment": 1,
+            "time_range": json.dumps({"since": since_d.isoformat(), "until": until_d.isoformat()}),
+            "fields": "ad_id,date_start,actions,video_thruplay_watched_actions,video_avg_time_watched_actions",
+            "limit": 500,
+        },
+        max_pages=40,
+    )
+    if not rows:
+        return 0
+    creatives = list(
+        (
+            await db.execute(
+                select(MetaAdCreative).where(MetaAdCreative.meta_ad_account_id == acct_id)
+            )
+        ).scalars().all()
+    )
+    by_ad = {c.meta_ad_id: c for c in creatives}
+    touched = set()
+    for row in rows:
+        ad_id = str(row.get("ad_id") or "")
+        day = str(row.get("date_start") or "")[:10]
+        rec = by_ad.get(ad_id)
+        if rec is None or len(day) != 10:
+            continue
+        daily = dict(rec.daily_metrics or {})
+        slot = dict(daily.get(day) or {})
+        slot["thru_plays"] = _action_count(row.get("video_thruplay_watched_actions"))
+        slot["video_plays_3s"] = _extract_video_3s_views(row.get("actions")) or int(slot.get("video_plays_3s") or 0)
+        if row.get("video_avg_time_watched_actions"):
+            slot["avg_watch_seconds"] = _action_count(row.get("video_avg_time_watched_actions"))
+        daily[day] = slot
+        rec.daily_metrics = daily
+        touched.add(ad_id)
+    for ad_id in touched:
+        flag_modified(by_ad[ad_id], "daily_metrics")
+    return len(touched)
+
+
+def _action_count(actions: Optional[List[Dict[str, Any]]]) -> int:
+    if not actions:
+        return 0
+    total = 0
+    for action in actions:
+        try:
+            total += int(float(action.get("value", 0) or 0))
+        except Exception:
+            continue
+    return total
 
 
 def _extract_meta_leads(actions: Optional[List[Dict[str, Any]]]) -> int:
@@ -1433,7 +1678,10 @@ async def sync_meta_ads_readonly(
                             "time_range": json.dumps(
                                 {"since": acct_since.isoformat(), "until": acct_today.isoformat()}
                             ),
-                            "fields": "ad_id,date_start,spend,impressions,reach,clicks,ctr,cpc,cpm,actions",
+                            "fields": (
+                                "ad_id,date_start,spend,impressions,reach,clicks,ctr,cpc,cpm,actions,"
+                                "video_thruplay_watched_actions,video_avg_time_watched_actions"
+                            ),
                             "limit": 500,
                         },
                     )
@@ -1456,6 +1704,12 @@ async def sync_meta_ads_readonly(
                             "clicks": day_clicks,
                             "meta_leads": day_leads,
                             "video_plays_3s": day_v3s,
+                            "thru_plays": _action_count(r.get("video_thruplay_watched_actions")),
+                            "avg_watch_seconds": (
+                                _action_count(r.get("video_avg_time_watched_actions"))
+                                if r.get("video_avg_time_watched_actions")
+                                else None
+                            ),
                             "ctr": round(float(r.get("ctr") or 0), 4) if r.get("ctr") else None,
                             "cpc": round(float(r.get("cpc") or 0) * fx_rate, 4) if r.get("cpc") else None,
                             "cpm": round(float(r.get("cpm") or 0) * fx_rate, 4) if r.get("cpm") else None,
@@ -1578,6 +1832,27 @@ async def sync_meta_ads_readonly(
                 )
                 acct_report["video_assets_updated"] = video_rows
                 summary["video_assets_updated"] = summary.get("video_assets_updated", 0) + video_rows
+                placement_rows = await sync_meta_placements(
+                    db,
+                    client,
+                    acct_id=acct_id,
+                    fx_rate=fx_rate,
+                    since_d=acct_since,
+                    until_d=acct_today,
+                )
+                ranking_rows = await sync_meta_ad_rankings(db, client, acct_id=acct_id)
+                watch_rows = await sync_meta_ad_watch(
+                    db,
+                    client,
+                    acct_id=acct_id,
+                    since_d=acct_since,
+                    until_d=acct_today,
+                )
+                acct_report["placements_updated"] = placement_rows
+                acct_report["rankings_updated"] = ranking_rows
+                acct_report["ad_watch_updated"] = watch_rows
+                summary["placements_updated"] = summary.get("placements_updated", 0) + placement_rows
+                summary["rankings_updated"] = summary.get("rankings_updated", 0) + ranking_rows
 
                 # 5. Account Activities -> Auto-grouped Publications & Change Logs
                 if include_activities and mapping_by_meta_cid:

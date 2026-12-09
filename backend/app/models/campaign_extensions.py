@@ -236,6 +236,13 @@ class MetaAdCreative(Base):
     video_assets: Mapped[Dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
+    # publisher_platform + platform_position, with per-day delivery.
+    placement_metrics: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    quality_ranking: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    engagement_rate_ranking: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    conversion_rate_ranking: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     meta_updated_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

@@ -513,7 +513,40 @@ export interface CampaignMatrixRow {
         impressions: number;
         clicks: number;
         meta_leads: number;
+        plays_3s?: number;
+        plays_p25?: number;
+        plays_p50?: number;
+        plays_p75?: number;
+        plays_p100?: number;
+        daily: {
+            date: string;
+            spend_usd: number;
+            impressions: number;
+            clicks: number;
+            meta_leads: number;
+            plays_3s?: number;
+            plays_p25?: number;
+            plays_p50?: number;
+            plays_p75?: number;
+            plays_p100?: number;
+        }[];
+    }[];
+    placements?: {
+        key: string;
+        label: string;
+        spend_usd: number;
+        impressions: number;
+        clicks: number;
+        meta_leads: number;
         daily: { date: string; spend_usd: number; impressions: number; clicks: number; meta_leads: number }[];
+    }[];
+    ad_rankings?: {
+        ad_name: string;
+        quality_ranking?: string | null;
+        engagement_rate_ranking?: string | null;
+        conversion_rate_ranking?: string | null;
+        thru_plays?: number;
+        avg_watch_seconds?: number | null;
     }[];
     change_history?: CampaignChangeMatrixRow[];
     change_leads_map?: Record<string, CampaignChangeLeadSummary>;

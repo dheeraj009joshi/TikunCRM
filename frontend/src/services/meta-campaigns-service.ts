@@ -87,6 +87,11 @@ export interface VideoAssetDailyPoint {
     impressions: number
     clicks: number
     meta_leads: number
+    plays_3s?: number
+    plays_p25?: number
+    plays_p50?: number
+    plays_p75?: number
+    plays_p100?: number
 }
 
 export interface VideoAssetResponse {
@@ -98,7 +103,32 @@ export interface VideoAssetResponse {
     impressions: number
     clicks: number
     meta_leads: number
+    plays_3s?: number
+    plays_p25?: number
+    plays_p50?: number
+    plays_p75?: number
+    plays_p100?: number
     daily: VideoAssetDailyPoint[]
+}
+
+export interface PlacementDailyPoint {
+    date: string
+    spend_usd: number
+    impressions: number
+    clicks: number
+    meta_leads: number
+}
+
+export interface PlacementResponse {
+    key: string
+    label: string
+    publisher_platform?: string | null
+    platform_position?: string | null
+    spend_usd: number
+    impressions: number
+    clicks: number
+    meta_leads: number
+    daily: PlacementDailyPoint[]
 }
 
 export interface CreativeItemResponse {
@@ -135,9 +165,15 @@ export interface CreativeItemResponse {
     meta_leads: number
     meta_cpl?: number | null
     video_plays_3s: number
+    thru_plays?: number
+    avg_watch_seconds?: number | null
+    quality_ranking?: string | null
+    engagement_rate_ranking?: string | null
+    conversion_rate_ranking?: string | null
     meta_updated_time?: string | null
     last_synced_at?: string | null
     videos?: VideoAssetResponse[]
+    placements?: PlacementResponse[]
 }
 
 export interface AdSetSummaryResponse {

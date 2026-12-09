@@ -96,6 +96,11 @@ class VideoAssetDailyPoint(BaseModel):
     impressions: int = 0
     clicks: int = 0
     meta_leads: int = 0
+    plays_3s: int = 0
+    plays_p25: int = 0
+    plays_p50: int = 0
+    plays_p75: int = 0
+    plays_p100: int = 0
 
 
 class VideoAssetResponse(BaseModel):
@@ -107,7 +112,32 @@ class VideoAssetResponse(BaseModel):
     impressions: int = 0
     clicks: int = 0
     meta_leads: int = 0
+    plays_3s: int = 0
+    plays_p25: int = 0
+    plays_p50: int = 0
+    plays_p75: int = 0
+    plays_p100: int = 0
     daily: List[VideoAssetDailyPoint] = Field(default_factory=list)
+
+
+class PlacementDailyPoint(BaseModel):
+    date: str
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+
+
+class PlacementResponse(BaseModel):
+    key: str
+    label: str
+    publisher_platform: Optional[str] = None
+    platform_position: Optional[str] = None
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+    daily: List[PlacementDailyPoint] = Field(default_factory=list)
 
 
 class CreativeItemResponse(BaseModel):
@@ -144,9 +174,15 @@ class CreativeItemResponse(BaseModel):
     meta_leads: int = 0
     meta_cpl: Optional[float] = None
     video_plays_3s: int = 0
+    thru_plays: int = 0
+    avg_watch_seconds: Optional[float] = None
+    quality_ranking: Optional[str] = None
+    engagement_rate_ranking: Optional[str] = None
+    conversion_rate_ranking: Optional[str] = None
     meta_updated_time: Optional[datetime] = None
     last_synced_at: Optional[datetime] = None
     videos: List[VideoAssetResponse] = Field(default_factory=list)
+    placements: List[PlacementResponse] = Field(default_factory=list)
 
 
 class AdSetSummaryResponse(BaseModel):
@@ -338,7 +374,9 @@ async def get_campaigns_analysis(
         """Sum daily_metrics for the selected analytics range (MTD / this month / custom)."""
         daily = cr.daily_metrics or {}
         if daily:
-            sp = impr = reach = clicks = leads = v3s = 0.0
+            sp = impr = reach = clicks = leads = v3s = thru = 0.0
+            watch_weighted = 0.0
+            watch_weight = 0
             matched = False
             for day_key, vals in daily.items():
                 try:
@@ -348,12 +386,18 @@ async def get_campaigns_analysis(
                 if d < eff_from or d > eff_to:
                     continue
                 matched = True
-                sp += float((vals or {}).get("spend_usd") or 0)
-                impr += int((vals or {}).get("impressions") or 0)
-                reach += int((vals or {}).get("reach") or 0)
-                clicks += int((vals or {}).get("clicks") or 0)
-                leads += int((vals or {}).get("meta_leads") or 0)
-                v3s += int((vals or {}).get("video_plays_3s") or 0)
+                vals = vals or {}
+                sp += float(vals.get("spend_usd") or 0)
+                impr += int(vals.get("impressions") or 0)
+                reach += int(vals.get("reach") or 0)
+                clicks += int(vals.get("clicks") or 0)
+                leads += int(vals.get("meta_leads") or 0)
+                day_v3s = int(vals.get("video_plays_3s") or 0)
+                v3s += day_v3s
+                thru += int(vals.get("thru_plays") or 0)
+                if vals.get("avg_watch_seconds") is not None and day_v3s > 0:
+                    watch_weighted += float(vals.get("avg_watch_seconds") or 0) * day_v3s
+                    watch_weight += day_v3s
             if matched or daily:
                 ctr = round((clicks / impr) * 100, 4) if impr > 0 else None
                 cpc = round(sp / clicks, 4) if clicks > 0 else None
@@ -365,6 +409,8 @@ async def get_campaigns_analysis(
                     "clicks": int(clicks),
                     "meta_leads": int(leads),
                     "video_plays_3s": int(v3s),
+                    "thru_plays": int(thru),
+                    "avg_watch_seconds": round(watch_weighted / watch_weight, 1) if watch_weight else None,
                     "ctr": ctr,
                     "cpc": cpc,
                     "cpm": cpm,
@@ -377,6 +423,8 @@ async def get_campaigns_analysis(
             "clicks": 0,
             "meta_leads": 0,
             "video_plays_3s": 0,
+            "thru_plays": 0,
+            "avg_watch_seconds": None,
             "ctr": None,
             "cpc": None,
             "cpm": None,
@@ -408,6 +456,7 @@ async def get_campaigns_analysis(
                 continue
             daily_pts_v: List[VideoAssetDailyPoint] = []
             sp_v = impr_v = clicks_v = leads_v = 0
+            p3 = p25 = p50 = p75 = p100 = 0
             for day_key, vals in (slot.get("daily") or {}).items():
                 try:
                     d = date.fromisoformat(str(day_key)[:10])
@@ -420,10 +469,20 @@ async def get_campaigns_analysis(
                 impr_d = int(vals.get("impressions") or 0)
                 clicks_d = int(vals.get("clicks") or 0)
                 leads_d = int(vals.get("meta_leads") or 0)
+                p3_d = int(vals.get("plays_3s") or 0)
+                p25_d = int(vals.get("plays_p25") or 0)
+                p50_d = int(vals.get("plays_p50") or 0)
+                p75_d = int(vals.get("plays_p75") or 0)
+                p100_d = int(vals.get("plays_p100") or 0)
                 sp_v += spend_d
                 impr_v += impr_d
                 clicks_v += clicks_d
                 leads_v += leads_d
+                p3 += p3_d
+                p25 += p25_d
+                p50 += p50_d
+                p75 += p75_d
+                p100 += p100_d
                 daily_pts_v.append(
                     VideoAssetDailyPoint(
                         date=d.isoformat(),
@@ -431,6 +490,11 @@ async def get_campaigns_analysis(
                         impressions=impr_d,
                         clicks=clicks_d,
                         meta_leads=leads_d,
+                        plays_3s=p3_d,
+                        plays_p25=p25_d,
+                        plays_p50=p50_d,
+                        plays_p75=p75_d,
+                        plays_p100=p100_d,
                     )
                 )
             if not daily_pts_v:
@@ -446,9 +510,62 @@ async def get_campaigns_analysis(
                     impressions=impr_v,
                     clicks=clicks_v,
                     meta_leads=leads_v,
+                    plays_3s=p3,
+                    plays_p25=p25,
+                    plays_p50=p50,
+                    plays_p75=p75,
+                    plays_p100=p100,
                     daily=daily_pts_v,
                 )
             )
+        placements_out: List[PlacementResponse] = []
+        for key, slot in (cr.placement_metrics or {}).items():
+            if not isinstance(slot, dict):
+                continue
+            daily_pts_p: List[PlacementDailyPoint] = []
+            sp_p = impr_p = clicks_p = leads_p = 0
+            for day_key, vals in (slot.get("daily") or {}).items():
+                try:
+                    d = date.fromisoformat(str(day_key)[:10])
+                except Exception:
+                    continue
+                if d < eff_from or d > eff_to:
+                    continue
+                vals = vals or {}
+                spend_d = float(vals.get("spend_usd") or 0)
+                impr_d = int(vals.get("impressions") or 0)
+                clicks_d = int(vals.get("clicks") or 0)
+                leads_d = int(vals.get("meta_leads") or 0)
+                sp_p += spend_d
+                impr_p += impr_d
+                clicks_p += clicks_d
+                leads_p += leads_d
+                daily_pts_p.append(
+                    PlacementDailyPoint(
+                        date=d.isoformat(),
+                        spend_usd=round(spend_d, 2),
+                        impressions=impr_d,
+                        clicks=clicks_d,
+                        meta_leads=leads_d,
+                    )
+                )
+            if not daily_pts_p:
+                continue
+            daily_pts_p.sort(key=lambda p: p.date)
+            placements_out.append(
+                PlacementResponse(
+                    key=str(key),
+                    label=str(slot.get("label") or key),
+                    publisher_platform=slot.get("publisher_platform"),
+                    platform_position=slot.get("platform_position"),
+                    spend_usd=round(sp_p, 2),
+                    impressions=impr_p,
+                    clicks=clicks_p,
+                    meta_leads=leads_p,
+                    daily=daily_pts_p,
+                )
+            )
+        placements_out.sort(key=lambda p: p.spend_usd, reverse=True)
         videos_out.sort(key=lambda v: v.spend_usd, reverse=True)
         if cr.campaign_mapping_id:
             if videos_out:
@@ -493,9 +610,15 @@ async def get_campaigns_analysis(
                 meta_leads=m_l,
                 meta_cpl=m_cpl,
                 video_plays_3s=int(metrics["video_plays_3s"]),
+                thru_plays=int(metrics.get("thru_plays") or 0),
+                avg_watch_seconds=metrics.get("avg_watch_seconds"),
+                quality_ranking=cr.quality_ranking,
+                engagement_rate_ranking=cr.engagement_rate_ranking,
+                conversion_rate_ranking=cr.conversion_rate_ranking,
                 meta_updated_time=cr.meta_updated_time,
                 last_synced_at=cr.last_synced_at,
                 videos=videos_out,
+                placements=placements_out,
             )
         )
 

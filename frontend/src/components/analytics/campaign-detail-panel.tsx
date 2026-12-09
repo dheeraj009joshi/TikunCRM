@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge"
 import type {
     CreativeItemResponse,
     DailyMetricPoint,
+    PlacementResponse,
     VideoAssetDailyPoint,
     VideoAssetResponse,
 } from "@/services/meta-campaigns-service"
@@ -81,6 +82,15 @@ export interface CampaignDetailPanelProps {
     dailySeries?: DailyMetricPoint[]
     creatives?: CreativeItemResponse[]
     videos?: VideoAssetResponse[]
+    placements?: PlacementResponse[]
+    rankings?: {
+        ad_name: string
+        quality_ranking?: string | null
+        engagement_rate_ranking?: string | null
+        conversion_rate_ranking?: string | null
+        thru_plays?: number
+        avg_watch_seconds?: number | null
+    }[]
     publications: CampaignDetailPublicationItem[]
     currencySymbol?: string
     fxRate?: number
@@ -120,7 +130,15 @@ function isoDay(iso?: string | null): string | null {
     return iso.slice(0, 10)
 }
 
-interface PeriodVideo {
+interface WatchCounts {
+    plays_3s: number
+    plays_p25: number
+    plays_p50: number
+    plays_p75: number
+    plays_p100: number
+}
+
+interface PeriodVideo extends WatchCounts {
     video_id: string
     video_name: string
     video_url?: string | null
@@ -130,6 +148,53 @@ interface PeriodVideo {
     clicks: number
     meta_leads: number
     daily: VideoAssetDailyPoint[]
+}
+
+function watchFrom(source: Partial<WatchCounts> | undefined): WatchCounts {
+    return {
+        plays_3s: source?.plays_3s || 0,
+        plays_p25: source?.plays_p25 || 0,
+        plays_p50: source?.plays_p50 || 0,
+        plays_p75: source?.plays_p75 || 0,
+        plays_p100: source?.plays_p100 || 0,
+    }
+}
+
+function addWatch(target: WatchCounts, source: Partial<WatchCounts> | undefined) {
+    target.plays_3s += source?.plays_3s || 0
+    target.plays_p25 += source?.plays_p25 || 0
+    target.plays_p50 += source?.plays_p50 || 0
+    target.plays_p75 += source?.plays_p75 || 0
+    target.plays_p100 += source?.plays_p100 || 0
+}
+
+function sumWatch(days: VideoAssetDailyPoint[]): WatchCounts {
+    const total = watchFrom(undefined)
+    for (const day of days) addWatch(total, day)
+    return total
+}
+
+function rate(part: number, whole: number): number | null {
+    if (!whole) return null
+    return part / whole
+}
+
+function fmtRate(value: number | null): string {
+    if (value === null || Number.isNaN(value)) return "—"
+    return `${Math.round(value * 100)}%`
+}
+
+function rankingLabel(value?: string | null): string {
+    const labels: Record<string, string> = {
+        ABOVE_AVERAGE: "Above average",
+        AVERAGE: "Average",
+        BELOW_AVERAGE_35: "Below average",
+        BELOW_AVERAGE_20: "Below average",
+        BELOW_AVERAGE_10: "Below average",
+        UNKNOWN: "Not enough delivery",
+    }
+    if (!value) return "Not enough delivery"
+    return labels[value] || value.replaceAll("_", " ").toLowerCase()
 }
 
 function collectVideos(creatives: CreativeItemResponse[], extra: VideoAssetResponse[] = []): PeriodVideo[] {
@@ -147,19 +212,21 @@ function collectVideos(creatives: CreativeItemResponse[], extra: VideoAssetRespo
                 video_name: video.video_name || video.video_id,
                 video_url: video.video_url,
                 thumbnail_url: video.thumbnail_url,
-                spend: video.spend_usd || 0,
-                impressions: video.impressions || 0,
-                clicks: video.clicks || 0,
-                meta_leads: video.meta_leads || 0,
-                daily: [...(video.daily || [])],
-            })
-            continue
-        }
-        current.spend += video.spend_usd || 0
-        current.impressions += video.impressions || 0
-        current.clicks += video.clicks || 0
-        current.meta_leads += video.meta_leads || 0
-        current.daily = current.daily.concat(video.daily || [])
+                    spend: video.spend_usd || 0,
+                    impressions: video.impressions || 0,
+                    clicks: video.clicks || 0,
+                    meta_leads: video.meta_leads || 0,
+                    ...watchFrom(video),
+                    daily: [...(video.daily || [])],
+                })
+                continue
+            }
+            current.spend += video.spend_usd || 0
+            current.impressions += video.impressions || 0
+            current.clicks += video.clicks || 0
+            current.meta_leads += video.meta_leads || 0
+            addWatch(current, video)
+            current.daily = current.daily.concat(video.daily || [])
         if (!current.thumbnail_url && video.thumbnail_url) current.thumbnail_url = video.thumbnail_url
         if (!current.video_url && video.video_url) current.video_url = video.video_url
     }
@@ -199,6 +266,7 @@ function videosInWindow(videos: PeriodVideo[], startIso?: string | null, endIso?
                 impressions: days.reduce((sum, d) => sum + (d.impressions || 0), 0),
                 clicks: days.reduce((sum, d) => sum + (d.clicks || 0), 0),
                 meta_leads: days.reduce((sum, d) => sum + (d.meta_leads || 0), 0),
+                ...sumWatch(days),
                 daily: days,
             }
         })
@@ -631,6 +699,8 @@ export function CampaignDetailPanel({
     dailySeries = [],
     creatives = [],
     videos = [],
+    placements = [],
+    rankings = [],
     publications = [],
     currencySymbol = "$",
     fxRate = 1.0,
@@ -643,6 +713,35 @@ export function CampaignDetailPanel({
         () => collectVideos(creatives, videos),
         [creatives, videos]
     )
+    const placementRows = React.useMemo(() => {
+        const source = placements.length > 0 ? placements : creatives.flatMap((cr) => cr.placements || [])
+        const byKey = new Map<string, PlacementResponse>()
+        for (const place of source) {
+            const current = byKey.get(place.key)
+            if (!current) {
+                byKey.set(place.key, { ...place, daily: [...(place.daily || [])] })
+                continue
+            }
+            current.spend_usd += place.spend_usd || 0
+            current.impressions += place.impressions || 0
+            current.clicks += place.clicks || 0
+            current.meta_leads += place.meta_leads || 0
+            current.daily = current.daily.concat(place.daily || [])
+        }
+        return [...byKey.values()].sort((a, b) => b.spend_usd - a.spend_usd)
+    }, [creatives, placements])
+    const rankingRows = rankings.length > 0
+        ? rankings
+        : creatives
+            .filter((cr) => cr.quality_ranking || cr.engagement_rate_ranking || cr.conversion_rate_ranking || cr.thru_plays || cr.avg_watch_seconds)
+            .map((cr) => ({
+                ad_name: cr.ad_name,
+                quality_ranking: cr.quality_ranking,
+                engagement_rate_ranking: cr.engagement_rate_ranking,
+                conversion_rate_ranking: cr.conversion_rate_ranking,
+                thru_plays: cr.thru_plays || 0,
+                avg_watch_seconds: cr.avg_watch_seconds,
+            }))
     const visibleVideos =
         selectedVideoId === "all"
             ? deliveredVideos
@@ -823,7 +922,7 @@ export function CampaignDetailPanel({
                 />
             )}
 
-            {deliveredVideos.length > 0 && (
+            {(deliveredVideos.length > 0 || placementRows.length > 0 || rankingRows.length > 0) && (
                 <div className="rounded-xl border bg-background px-4 py-3 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-xs font-semibold">
@@ -844,6 +943,24 @@ export function CampaignDetailPanel({
                             ))}
                         </select>
                     </div>
+                    {rankingRows.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                            {rankingRows.map((rank) => (
+                                <div key={rank.ad_name} className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                    <span className="rounded-md border px-1.5 py-0.5">Quality {rankingLabel(rank.quality_ranking)}</span>
+                                    <span className="rounded-md border px-1.5 py-0.5">Engagement {rankingLabel(rank.engagement_rate_ranking)}</span>
+                                    <span className="rounded-md border px-1.5 py-0.5">Conversion {rankingLabel(rank.conversion_rate_ranking)}</span>
+                                    {(rank.thru_plays || rank.avg_watch_seconds) ? (
+                                        <span className="text-muted-foreground">
+                                            Ad watch {rank.avg_watch_seconds ? `${rank.avg_watch_seconds}s avg` : ""}
+                                            {rank.thru_plays ? `${rank.avg_watch_seconds ? " · " : ""}${rank.thru_plays.toLocaleString()} ThruPlays` : ""}
+                                        </span>
+                                    ) : null}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    {deliveredVideos.length > 0 && (
                     <div className="overflow-x-auto">
                         <table className="w-full text-xs">
                             <thead>
@@ -851,6 +968,9 @@ export function CampaignDetailPanel({
                                     <th className="py-1.5 pr-3 font-medium">Video</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">Spend</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">Impr</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right" title="3-second views divided by impressions">Hook</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right" title="Watched at least half, among people who watched 3 seconds">Hold</th>
+                                    <th className="py-1.5 pr-3 font-medium text-right" title="Watched to the end, among people who watched 3 seconds">Complete</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">Clicks</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">Leads</th>
                                     <th className="py-1.5 pr-3 font-medium text-right">CPL</th>
@@ -879,6 +999,15 @@ export function CampaignDetailPanel({
                                             </td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{fmtMoney(video.spend, currencySymbol, fxRate)}</td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{video.impressions.toLocaleString()}</td>
+                                            <td className="py-2 pr-3 text-right tabular-nums" title={`${video.plays_3s.toLocaleString()} 3-second views`}>
+                                                {fmtRate(rate(video.plays_3s, video.impressions))}
+                                            </td>
+                                            <td className="py-2 pr-3 text-right tabular-nums" title={`${video.plays_p50.toLocaleString()} watched halfway`}>
+                                                {fmtRate(rate(video.plays_p50, video.plays_3s))}
+                                            </td>
+                                            <td className="py-2 pr-3 text-right tabular-nums" title={`${video.plays_p100.toLocaleString()} watched to the end`}>
+                                                {fmtRate(rate(video.plays_p100, video.plays_3s))}
+                                            </td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{video.clicks.toLocaleString()}</td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{video.meta_leads}</td>
                                             <td className="py-2 pr-3 text-right tabular-nums">{cpl !== null ? fmtMoney(cpl, currencySymbol, fxRate) : "—"}</td>
@@ -900,6 +1029,41 @@ export function CampaignDetailPanel({
                             </tbody>
                         </table>
                     </div>
+                    )}
+                    {placementRows.length > 0 && (
+                        <div className="space-y-1.5">
+                            <div className="text-[11px] font-semibold">Where this ad spent</div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead>
+                                        <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                                            <th className="py-1.5 pr-3 font-medium">Placement</th>
+                                            <th className="py-1.5 pr-3 font-medium text-right">Spend</th>
+                                            <th className="py-1.5 pr-3 font-medium text-right">Impr</th>
+                                            <th className="py-1.5 pr-3 font-medium text-right">Clicks</th>
+                                            <th className="py-1.5 pr-3 font-medium text-right">Leads</th>
+                                            <th className="py-1.5 font-medium text-right">CPL</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {placementRows.map((place) => {
+                                            const cpl = place.meta_leads > 0 ? place.spend_usd / place.meta_leads : null
+                                            return (
+                                                <tr key={place.key} className="border-t">
+                                                    <td className="py-1.5 pr-3 font-medium">{place.label}</td>
+                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{fmtMoney(place.spend_usd, currencySymbol, fxRate)}</td>
+                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{place.impressions.toLocaleString()}</td>
+                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{place.clicks.toLocaleString()}</td>
+                                                    <td className="py-1.5 pr-3 text-right tabular-nums">{place.meta_leads}</td>
+                                                    <td className="py-1.5 text-right tabular-nums">{cpl !== null ? fmtMoney(cpl, currencySymbol, fxRate) : "—"}</td>
+                                                </tr>
+                                            )
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -1121,7 +1285,7 @@ export function CampaignDetailPanel({
                                                                     <span className="shrink-0 rounded border px-1 py-0 text-[9px] text-muted-foreground">{status}</span>
                                                                 </div>
                                                                 <div className="text-[10px] text-muted-foreground tabular-nums">
-                                                                    {fmtMoney(video.spend, currencySymbol, fxRate)} spend · {video.impressions.toLocaleString()} impr · {video.clicks.toLocaleString()} clicks · {video.meta_leads} leads
+                                                                    {fmtMoney(video.spend, currencySymbol, fxRate)} spend · {video.impressions.toLocaleString()} impr · {fmtRate(rate(video.plays_3s, video.impressions))} hook · {video.clicks.toLocaleString()} clicks · {video.meta_leads} leads
                                                                 </div>
                                                             </div>
                                                             {video.video_url && (
@@ -1192,6 +1356,30 @@ export function CampaignDetailPanel({
                                                     )}
                                                 </div>
                                             )}
+
+                                            {placementRows.length > 0 && (() => {
+                                                const start = isoDay(pub.published_at)
+                                                const end = isoDay(pub.effective_end_at)
+                                                const rows = placementRows
+                                                    .map((place) => {
+                                                        const days = (place.daily || []).filter((day) => day.date >= (start || "") && (!end || day.date < end))
+                                                        if (days.length === 0) return null
+                                                        return {
+                                                            key: place.key,
+                                                            label: place.label,
+                                                            spend: days.reduce((sum, day) => sum + (day.spend_usd || 0), 0),
+                                                            meta_leads: days.reduce((sum, day) => sum + (day.meta_leads || 0), 0),
+                                                        }
+                                                    })
+                                                    .filter((row): row is { key: string; label: string; spend: number; meta_leads: number } => row !== null && row.spend > 0)
+                                                    .sort((a, b) => b.spend - a.spend)
+                                                if (rows.length === 0) return null
+                                                return (
+                                                    <div className="text-[10px] text-muted-foreground">
+                                                        Placements: {rows.map((row) => `${row.label} ${fmtMoney(row.spend, currencySymbol, fxRate)} · ${row.meta_leads} leads`).join("  ·  ")}
+                                                    </div>
+                                                )
+                                            })()}
 
                                             {/* Per-change before → after details (each with Meta event time) */}
                                             {changes.length > 0 && (

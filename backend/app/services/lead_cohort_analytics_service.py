@@ -380,6 +380,11 @@ class CampaignVideoDailyPoint(BaseModel):
     impressions: int = 0
     clicks: int = 0
     meta_leads: int = 0
+    plays_3s: int = 0
+    plays_p25: int = 0
+    plays_p50: int = 0
+    plays_p75: int = 0
+    plays_p100: int = 0
 
 
 class CampaignVideoAssetRow(BaseModel):
@@ -391,7 +396,39 @@ class CampaignVideoAssetRow(BaseModel):
     impressions: int = 0
     clicks: int = 0
     meta_leads: int = 0
+    plays_3s: int = 0
+    plays_p25: int = 0
+    plays_p50: int = 0
+    plays_p75: int = 0
+    plays_p100: int = 0
     daily: List[CampaignVideoDailyPoint] = []
+
+
+class CampaignPlacementDailyPoint(BaseModel):
+    date: str
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+
+
+class CampaignPlacementRow(BaseModel):
+    key: str
+    label: str
+    spend_usd: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    meta_leads: int = 0
+    daily: List[CampaignPlacementDailyPoint] = []
+
+
+class CampaignAdRankingRow(BaseModel):
+    ad_name: str
+    quality_ranking: Optional[str] = None
+    engagement_rate_ranking: Optional[str] = None
+    conversion_rate_ranking: Optional[str] = None
+    thru_plays: int = 0
+    avg_watch_seconds: Optional[float] = None
 
 
 class CampaignMatrixRow(BaseModel):
@@ -439,6 +476,8 @@ class CampaignMatrixRow(BaseModel):
     customers: List[CampaignCustomerRow] = []
     publications: List[CampaignPublicationMatrixRow] = []
     videos: List[CampaignVideoAssetRow] = []
+    placements: List[CampaignPlacementRow] = []
+    ad_rankings: List[CampaignAdRankingRow] = []
     change_history: List[CampaignChangeMatrixRow] = []
     change_leads_map: Dict[str, CampaignChangeLeadSummary] = {}
 
@@ -2257,12 +2296,27 @@ async def build_lead_cohort_analysis(
                         vals = vals or {}
                         point = bucket["daily"].setdefault(
                             day_d.isoformat(),
-                            {"spend_usd": 0.0, "impressions": 0, "clicks": 0, "meta_leads": 0},
+                            {
+                                "spend_usd": 0.0,
+                                "impressions": 0,
+                                "clicks": 0,
+                                "meta_leads": 0,
+                                "plays_3s": 0,
+                                "plays_p25": 0,
+                                "plays_p50": 0,
+                                "plays_p75": 0,
+                                "plays_p100": 0,
+                            },
                         )
                         point["spend_usd"] += float(vals.get("spend_usd") or 0)
                         point["impressions"] += int(vals.get("impressions") or 0)
                         point["clicks"] += int(vals.get("clicks") or 0)
                         point["meta_leads"] += int(vals.get("meta_leads") or 0)
+                        point["plays_3s"] += int(vals.get("plays_3s") or 0)
+                        point["plays_p25"] += int(vals.get("plays_p25") or 0)
+                        point["plays_p50"] += int(vals.get("plays_p50") or 0)
+                        point["plays_p75"] += int(vals.get("plays_p75") or 0)
+                        point["plays_p100"] += int(vals.get("plays_p100") or 0)
             for bucket in merged_videos.values():
                 daily_pts = [
                     CampaignVideoDailyPoint(
@@ -2271,6 +2325,11 @@ async def build_lead_cohort_analysis(
                         impressions=vals["impressions"],
                         clicks=vals["clicks"],
                         meta_leads=vals["meta_leads"],
+                        plays_3s=vals["plays_3s"],
+                        plays_p25=vals["plays_p25"],
+                        plays_p50=vals["plays_p50"],
+                        plays_p75=vals["plays_p75"],
+                        plays_p100=vals["plays_p100"],
                     )
                     for day_key, vals in sorted(bucket["daily"].items())
                 ]
@@ -2286,10 +2345,100 @@ async def build_lead_cohort_analysis(
                         impressions=sum(p.impressions for p in daily_pts),
                         clicks=sum(p.clicks for p in daily_pts),
                         meta_leads=sum(p.meta_leads for p in daily_pts),
+                        plays_3s=sum(p.plays_3s for p in daily_pts),
+                        plays_p25=sum(p.plays_p25 for p in daily_pts),
+                        plays_p50=sum(p.plays_p50 for p in daily_pts),
+                        plays_p75=sum(p.plays_p75 for p in daily_pts),
+                        plays_p100=sum(p.plays_p100 for p in daily_pts),
                         daily=daily_pts,
                     )
                 )
             video_rows.sort(key=lambda row: row.spend_usd, reverse=True)
+
+        placement_rows: List[CampaignPlacementRow] = []
+        ranking_rows: List[CampaignAdRankingRow] = []
+        if c_mid:
+            merged_places: Dict[str, Dict[str, Any]] = {}
+            for cr in creatives_by_mapping.get(c_mid, []):
+                thru_total = 0
+                watch_weighted = 0.0
+                watch_weight = 0
+                for day_key, vals in (cr.daily_metrics or {}).items():
+                    try:
+                        day_d = date.fromisoformat(str(day_key)[:10])
+                    except Exception:
+                        continue
+                    if win_from_d is not None and day_d < win_from_d:
+                        continue
+                    if win_to_d is not None and day_d > win_to_d:
+                        continue
+                    vals = vals or {}
+                    plays = int(vals.get("video_plays_3s") or 0)
+                    thru_total += int(vals.get("thru_plays") or 0)
+                    if vals.get("avg_watch_seconds") is not None and plays > 0:
+                        watch_weighted += float(vals.get("avg_watch_seconds") or 0) * plays
+                        watch_weight += plays
+                if cr.quality_ranking or cr.engagement_rate_ranking or cr.conversion_rate_ranking or thru_total:
+                    ranking_rows.append(
+                        CampaignAdRankingRow(
+                            ad_name=cr.ad_name,
+                            quality_ranking=cr.quality_ranking,
+                            engagement_rate_ranking=cr.engagement_rate_ranking,
+                            conversion_rate_ranking=cr.conversion_rate_ranking,
+                            thru_plays=thru_total,
+                            avg_watch_seconds=round(watch_weighted / watch_weight, 1) if watch_weight else None,
+                        )
+                    )
+                for key, slot in (getattr(cr, "placement_metrics", None) or {}).items():
+                    if not isinstance(slot, dict):
+                        continue
+                    bucket = merged_places.setdefault(
+                        str(key),
+                        {"key": str(key), "label": slot.get("label") or str(key), "daily": {}},
+                    )
+                    for day_key, vals in (slot.get("daily") or {}).items():
+                        try:
+                            day_d = date.fromisoformat(str(day_key)[:10])
+                        except Exception:
+                            continue
+                        if win_from_d is not None and day_d < win_from_d:
+                            continue
+                        if win_to_d is not None and day_d > win_to_d:
+                            continue
+                        vals = vals or {}
+                        point = bucket["daily"].setdefault(
+                            day_d.isoformat(),
+                            {"spend_usd": 0.0, "impressions": 0, "clicks": 0, "meta_leads": 0},
+                        )
+                        point["spend_usd"] += float(vals.get("spend_usd") or 0)
+                        point["impressions"] += int(vals.get("impressions") or 0)
+                        point["clicks"] += int(vals.get("clicks") or 0)
+                        point["meta_leads"] += int(vals.get("meta_leads") or 0)
+            for bucket in merged_places.values():
+                daily_pts = [
+                    CampaignPlacementDailyPoint(
+                        date=day_key,
+                        spend_usd=round(vals["spend_usd"], 2),
+                        impressions=vals["impressions"],
+                        clicks=vals["clicks"],
+                        meta_leads=vals["meta_leads"],
+                    )
+                    for day_key, vals in sorted(bucket["daily"].items())
+                ]
+                if not daily_pts:
+                    continue
+                placement_rows.append(
+                    CampaignPlacementRow(
+                        key=bucket["key"],
+                        label=str(bucket["label"]),
+                        spend_usd=round(sum(p.spend_usd for p in daily_pts), 2),
+                        impressions=sum(p.impressions for p in daily_pts),
+                        clicks=sum(p.clicks for p in daily_pts),
+                        meta_leads=sum(p.meta_leads for p in daily_pts),
+                        daily=daily_pts,
+                    )
+                )
+            placement_rows.sort(key=lambda row: row.spend_usd, reverse=True)
 
         c_cpl = round(c_total_spend / n, 2) if (c_total_spend > 0 and n > 0) else None
         c_meta_cpl = round(c_total_spend / c_meta_leads, 2) if (c_total_spend > 0 and c_meta_leads > 0) else None
@@ -2342,6 +2491,8 @@ async def build_lead_cohort_analysis(
                 customers=cust_rows,
                 publications=publications_by_mapping.get(c_mid, []) if c_mid else [],
                 videos=video_rows,
+                placements=placement_rows,
+                ad_rankings=ranking_rows,
                 change_history=change_history_by_mapping.get(c_mid, []) if c_mid else [],
                 change_leads_map=change_leads_map_by_mapping.get(c_mid, {}) if c_mid else {},
             )
