@@ -11,7 +11,8 @@ Direct Meta (Facebook) Lead Ads Ingestion Service.
        reopens Lost -> New (leaves Interested & other stages untouched), notifies repeat interest
      - Same campaign -> stars lead, updates last_inbound_at, reopens Lost -> New
   4. Brand-new person -> creates Customer + Lead, matches CampaignMapping (meta_campaign_id first,
-     then pattern/display_name), applies campaign language, sends push/email/SMS notifications.
+     then pattern/display_name), detects Instant Form language (en/es) from Meta form locale /
+     field keys / form copy (falls back to campaign mapping), sends push/email/SMS notifications.
 """
 from __future__ import annotations
 
@@ -55,6 +56,106 @@ logger = logging.getLogger(__name__)
 # In-process cache for Page access tokens (refreshed every 30 min from /me/accounts)
 _page_tokens_cache: Tuple[float, Dict[str, Dict[str, str]]] = (0.0, {})
 _PAGE_TOKENS_TTL = 1800
+
+# Form language cache: form_id -> {"language": "en"|"es", "locale": str|None, "source": str, "ts": float}
+_form_lang_cache: Dict[str, Dict[str, Any]] = {}
+_FORM_LANG_TTL = 3600
+
+# Standard Instant Form field keys Meta uses when the form locale is Spanish vs English
+_ES_FIELD_KEYS = {
+    "nombre_completo",
+    "nombre",
+    "apellido",
+    "número_de_teléfono",
+    "numero_de_telefono",
+    "telefono",
+    "teléfono",
+    "correo_electrónico",
+    "correo_electronico",
+    "correo",
+    "código_postal",
+    "codigo_postal",
+    "código_zip",
+    "ciudad",
+}
+_EN_FIELD_KEYS = {
+    "full_name",
+    "first_name",
+    "last_name",
+    "phone_number",
+    "phone",
+    "email",
+    "zip_code",
+    "postal_code",
+    "city",
+    "work_email",
+    "work_phone_number",
+}
+
+_ES_TEXT_MARKERS = (
+    "gracias",
+    "estás",
+    "estas",
+    "estamos",
+    "listo",
+    "lista",
+    "déjanos",
+    "dejanos",
+    "llamaremos",
+    "llámamos",
+    "llamamos",
+    "contactaremos",
+    "contactarnos",
+    "aprobar",
+    "aprueben",
+    "crédito",
+    "credito",
+    "sin licencia",
+    "seguro social",
+    "concesionario",
+    "vehículo",
+    "vehiculo",
+    "asesor",
+    "español",
+    "espanol",
+    "completa este formulario",
+    "completa nuestro formulario",
+    "completar el formulario",
+    "formulario de contacto",
+    "emocionados",
+    "ayudarte",
+    "por favor",
+    "lo contactaremos",
+    "te contactará",
+    "te contactara",
+    "próximo",
+    "proximo",
+    "financiamiento",
+    "podemos",
+    "información",
+    "informacion",
+    "llama ahora",
+    "llamar",
+    "hola",
+)
+_EN_TEXT_MARKERS = (
+    "thank you",
+    "you're all set",
+    "you are all set",
+    "we will contact",
+    "we'll contact",
+    "contact you soon",
+    "call now",
+    "your next",
+    "waiting",
+    "perfect",
+    "get one step closer",
+    "driving home",
+    "find your",
+    "view website",
+    "leave your information",
+    "we’ll contact",
+)
 
 
 async def get_assigned_pages(force_refresh: bool = False) -> Dict[str, Dict[str, str]]:
@@ -101,6 +202,226 @@ def _flatten_field_data(field_data: Optional[List[Dict[str, Any]]]) -> Dict[str,
             if val:
                 flat[key] = val
     return flat
+
+
+def _normalize_key(value: Optional[str]) -> str:
+    return (value or "").strip().lower().replace(" ", "_")
+
+
+def _score_text_language(text: str) -> Tuple[int, int]:
+    """Return (spanish_score, english_score) from Instant Form copy."""
+    low = (text or "").lower()
+    if not low.strip():
+        return 0, 0
+    es = sum(1 for m in _ES_TEXT_MARKERS if m in low)
+    en = sum(1 for m in _EN_TEXT_MARKERS if m in low)
+    # Accented Spanish characters are a strong signal in form copy
+    if any(ch in low for ch in "áéíóúñü¿¡"):
+        es += 2
+    return es, en
+
+
+def _score_field_keys(keys: List[str]) -> Tuple[int, int]:
+    """
+    Score Instant Form field keys.
+    Spanish keys (nombre_completo, …) are decisive.
+    English keys are Meta's default even on Spanish-copy forms, so they do not
+    add English weight by themselves — copy/locale decide those cases.
+    """
+    es = 0
+    for raw in keys:
+        key = _normalize_key(raw)
+        if not key or key in {"phone_number_verified"}:
+            continue
+        if key in _ES_FIELD_KEYS or any(
+            k in key for k in ("nombre", "apellido", "teléfono", "telefono", "correo", "código", "codigo", "número", "numero")
+        ):
+            es += 3
+    return es, 0
+
+
+def detect_language_from_field_data(field_data: Optional[List[Dict[str, Any]]]) -> Optional[str]:
+    """
+    Infer 'en' / 'es' from lead field_data keys alone.
+    Spanish Instant Forms often emit nombre_completo / número_de_teléfono.
+    Returns None when keys are ambiguous (common English keys used on Spanish-copy forms).
+    """
+    keys = [(item.get("name") or "") for item in (field_data or [])]
+    es, en = _score_field_keys(keys)
+    if es > en and es > 0:
+        return "es"
+    if en > es and es == 0 and en > 0:
+        # English keys alone are weak — Meta often keeps English keys on Spanish forms
+        return None
+    return None
+
+
+def detect_language_from_form_payload(form: Dict[str, Any]) -> Tuple[str, str]:
+    """
+    Detect Instant Form language from Meta form definition.
+
+    Priority signals (validated against live Carvamonos / Ford / Toyota forms):
+    1. locale (es_* / en_*)
+    2. Question field keys (nombre_completo vs full_name)
+    3. Form copy: headline, thank-you, context card (many Spanish forms keep locale=en_US)
+    """
+    locale = str(form.get("locale") or "").strip()
+    locale_low = locale.lower().replace("-", "_")
+    es = 0
+    en = 0
+    source_bits: List[str] = []
+
+    if locale_low.startswith("es"):
+        es += 5
+        source_bits.append(f"locale:{locale}")
+    elif locale_low.startswith("en"):
+        en += 1  # weak — many Spanish-audience forms still report en_US
+        source_bits.append(f"locale:{locale}")
+
+    questions = form.get("questions") or []
+    q_keys = [str(q.get("key") or "") for q in questions]
+    q_labels = [str(q.get("label") or "") for q in questions if q.get("label")]
+    key_es, key_en = _score_field_keys(q_keys)
+    if key_es or key_en:
+        es += key_es
+        en += key_en
+        source_bits.append("question_keys")
+
+    label_es, label_en = 0, 0
+    for label in q_labels:
+        a, b = _score_text_language(label)
+        label_es += a
+        label_en += b
+    if label_es or label_en:
+        es += label_es
+        en += label_en
+        source_bits.append("question_labels")
+
+    copy_parts: List[str] = []
+    headline = form.get("question_page_custom_headline")
+    if headline:
+        copy_parts.append(str(headline))
+    thank = form.get("thank_you_page") or {}
+    for k in ("title", "body", "short_message", "button_text"):
+        if thank.get(k):
+            copy_parts.append(str(thank[k]))
+    ctx = form.get("context_card") or {}
+    if ctx.get("title"):
+        copy_parts.append(str(ctx["title"]))
+    content = ctx.get("content")
+    if isinstance(content, list):
+        copy_parts.extend(str(c) for c in content if c)
+    elif content:
+        copy_parts.append(str(content))
+    privacy = form.get("privacy_policy") or {}
+    if privacy.get("link_text"):
+        copy_parts.append(str(privacy["link_text"]))
+
+    copy_es, copy_en = 0, 0
+    for part in copy_parts:
+        a, b = _score_text_language(part)
+        copy_es += a
+        copy_en += b
+    if copy_es or copy_en:
+        # Form intro / thank-you copy is the best signal when locale stays en_US
+        es += copy_es * 2
+        en += copy_en * 2
+        source_bits.append("form_copy")
+
+    form_name = str(form.get("name") or "")
+    name_low = form_name.lower()
+    if any(tok in name_low for tok in ("spanish", "español", "espanol", "es_la", "es-la")):
+        es += 2
+        source_bits.append("form_name")
+    elif any(tok in name_low for tok in ("english", "en_us", "en-us")):
+        en += 2
+        source_bits.append("form_name")
+
+    if es > en:
+        return "es", "+".join(source_bits) or "scores"
+    if en > es:
+        return "en", "+".join(source_bits) or "scores"
+    # Tie / no signal: prefer Meta locale, else Spanish (dealership default)
+    if locale_low.startswith("en"):
+        return "en", "locale_fallback"
+    return "es", "default_es"
+
+
+async def fetch_meta_form_language(
+    form_id: Optional[str],
+    access_token: Optional[str],
+    *,
+    field_data: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Resolve Instant Form language for a lead.
+    Returns {"language": "en"|"es", "locale": optional, "source": str}.
+    """
+    fid = str(form_id or "").strip()
+    now_ts = time.time()
+    if fid and fid in _form_lang_cache:
+        cached = _form_lang_cache[fid]
+        if now_ts - float(cached.get("ts") or 0) < _FORM_LANG_TTL:
+            return {
+                "language": cached["language"],
+                "locale": cached.get("locale"),
+                "source": cached.get("source") or "cache",
+            }
+
+    token = (access_token or settings.meta_access_token or "").strip()
+    form: Dict[str, Any] = {}
+    form_fields = (
+        "id,name,locale,questions,thank_you_page,context_card,question_page_custom_headline"
+    )
+    # Try provided token first, then each assigned Page token (form GET requires page privileges).
+    tokens_to_try: List[str] = []
+    if token:
+        tokens_to_try.append(token)
+    try:
+        pages = await get_assigned_pages()
+        for pinfo in pages.values():
+            ptok = (pinfo.get("access_token") or "").strip()
+            if ptok and ptok not in tokens_to_try:
+                tokens_to_try.append(ptok)
+    except Exception:
+        pass
+
+    if fid and tokens_to_try:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                last_err = ""
+                for tok in tokens_to_try:
+                    resp = await client.get(
+                        f"{META_GRAPH_BASE}/{fid}",
+                        params={"fields": form_fields, "access_token": tok},
+                    )
+                    if resp.status_code == 200:
+                        form = resp.json() or {}
+                        break
+                    last_err = resp.text[:200]
+                if not form:
+                    logger.warning(
+                        "Meta GET form %s failed after %d token(s): %s",
+                        fid,
+                        len(tokens_to_try),
+                        last_err,
+                    )
+        except Exception:
+            logger.exception("Failed fetching Meta form %s for language detection", fid)
+
+    if form:
+        language, source = detect_language_from_form_payload(form)
+        locale = form.get("locale")
+        result = {"language": language, "locale": locale, "source": source, "form_name": form.get("name")}
+        if fid:
+            _form_lang_cache[fid] = {**result, "ts": now_ts}
+        return result
+
+    # Fallback: field_data keys only (Spanish keys are decisive; English keys alone are not)
+    from_fields = detect_language_from_field_data(field_data)
+    if from_fields:
+        return {"language": from_fields, "locale": None, "source": "field_data_keys"}
+    return {"language": "es", "locale": None, "source": "default_es"}
 
 
 def _extract_contact_fields(flat: Dict[str, str]) -> Dict[str, Optional[str]]:
@@ -167,6 +488,7 @@ async def ingest_meta_lead_payload(
     *,
     page_id: Optional[str] = None,
     page_name: Optional[str] = None,
+    page_access_token: Optional[str] = None,
     all_mappings: Optional[List[CampaignMapping]] = None,
     default_dealership_id: Optional[UUID] = None,
 ) -> Dict[str, Any]:
@@ -204,6 +526,16 @@ async def ingest_meta_lead_payload(
         default_dealership_id = await _resolve_default_dealership_id(db)
     target_dealership_id = (matched_mapping.dealership_id if matched_mapping else None) or default_dealership_id
 
+    # Detect Instant Form language (en/es) from Meta form locale, field keys, and form copy.
+    # Prefer form detection over campaign_mapping.language (mappings historically default to es).
+    lang_info = await fetch_meta_form_language(
+        raw_lead.get("form_id"),
+        page_access_token,
+        field_data=raw_lead.get("field_data"),
+    )
+    detected_language = lang_info.get("language") if lang_info.get("language") in ("en", "es") else None
+    lead_language = detected_language or (matched_mapping.language if matched_mapping else None) or "es"
+
     # Build meta_data preserving all form answers & Meta attribution
     campaign_display = matched_mapping.display_name if matched_mapping else (raw_cname or "Meta Ads")
     meta_data: Dict[str, Any] = {
@@ -219,11 +551,22 @@ async def ingest_meta_lead_payload(
         "meta_page_id": page_id,
         "meta_page_name": page_name,
         "meta_platform": raw_lead.get("platform"),
+        "meta_form_locale": lang_info.get("locale"),
+        "meta_form_language": lead_language,
+        "meta_form_language_source": lang_info.get("source"),
     }
+    if lang_info.get("form_name"):
+        meta_data["meta_form_name"] = lang_info["form_name"]
     if contact["postal_code"]:
         meta_data["postal_code"] = contact["postal_code"]
     # Store custom form Q&As cleanly
-    standard_keys = {"full_name", "first_name", "last_name", "phone_number", "phone", "email", "zip_code", "postal_code", "phone_number_verified"}
+    standard_keys = {
+        "full_name", "first_name", "last_name", "phone_number", "phone", "email",
+        "zip_code", "postal_code", "phone_number_verified",
+        "nombre_completo", "nombre", "apellido", "número_de_teléfono", "numero_de_telefono",
+        "telefono", "teléfono", "correo_electrónico", "correo_electronico", "correo",
+        "código_postal", "codigo_postal",
+    }
     extra_answers = {k: v for k, v in flat.items() if k not in standard_keys}
     if extra_answers:
         meta_data["form_answers"] = extra_answers
@@ -239,8 +582,8 @@ async def ingest_meta_lead_payload(
                 ver = await ensure_current_version(db, matched_mapping)
                 existing_exact.campaign_version_id = ver.id
             matched_mapping.leads_matched += 1
-        if matched_mapping and not existing_exact.language:
-            existing_exact.language = matched_mapping.language
+        if not existing_exact.language and lead_language:
+            existing_exact.language = lead_language
         if not existing_exact.source_campaign_raw and raw_cname:
             existing_exact.source_campaign_raw = raw_cname
         if contact["postal_code"] and existing_exact.customer_id:
@@ -287,6 +630,9 @@ async def ingest_meta_lead_payload(
 
             if contact["postal_code"] and existing_lead.customer_id:
                 await _fill_missing_postal_codes(db, [(existing_lead.customer_id, contact["postal_code"])])
+            if lead_language and (not existing_lead.language or existing_lead.language != lead_language):
+                # Prefer Instant Form language on the latest submission
+                existing_lead.language = lead_language
 
             # Log repeat submission activity
             db.add(
@@ -302,6 +648,7 @@ async def ingest_meta_lead_payload(
                         "external_id": external_id,
                         "campaign_name": campaign_name,
                         "form_answers": extra_answers,
+                        "meta_form_language": lead_language,
                     },
                 )
             )
@@ -361,7 +708,7 @@ async def ingest_meta_lead_payload(
         campaign_mapping_id=matched_mapping.id if matched_mapping else None,
         campaign_version_id=ver_id,
         source_campaign_raw=raw_cname or None,
-        language=matched_mapping.language if matched_mapping else None,
+        language=lead_language,
         created_at=created_at,
     )
     db.add(new_lead)
@@ -450,6 +797,7 @@ async def process_meta_leadgen_webhook_event(
         raw_lead,
         page_id=page_id,
         page_name=page_info["name"] if page_info else None,
+        page_access_token=tok,
     )
     try:
         from app.services.campaign_settings_service import record_meta_leads_sync_status
@@ -521,6 +869,7 @@ async def poll_recent_meta_leads(
                             raw_lead,
                             page_id=pid,
                             page_name=pname,
+                            page_access_token=ptok,
                             all_mappings=all_mappings,
                             default_dealership_id=default_dealership_id,
                         )

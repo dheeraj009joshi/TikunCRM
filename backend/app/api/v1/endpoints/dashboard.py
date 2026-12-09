@@ -1,11 +1,11 @@
 """
 Dashboard Intelligence Endpoints
 """
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select, func, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
@@ -26,10 +26,6 @@ from app.models.user import User
 from app.models.activity import Activity
 from app.models.follow_up import FollowUp, FollowUpStatus
 from app.models.appointment import Appointment, AppointmentStatus
-from app.services.bdc_attention_service import claim_lead_for_call, drop_lead_from_snapshot, snapshot_view
-from app.services.bdc_work_queue_service import WorkQueueError, apply_disposition
-from app.tasks.bdc_attention import run_shared_bdc_attention
-
 router = APIRouter()
 
 _DASHBOARD_TTL = settings.dashboard_cache_ttl_seconds
@@ -149,43 +145,6 @@ class LeadsByStatus(BaseModel):
     status: str
     count: int
     percentage: float
-
-
-class BdcWorkQueueItem(BaseModel):
-    lead_id: UUID
-    rank: int
-    customer_name: str
-    phone: Optional[str] = None
-    store_name: Optional[str] = None
-    priority_band: str
-    priority_score: int
-    reason: str
-    why: Optional[str] = None
-    ask: Optional[str] = None
-    action: str
-    note_preview: Optional[str] = None
-    chips: List[str] = []
-    last_outcome: Optional[str] = None
-    attempts_today: int = 0
-
-
-class BdcWorkQueueResponse(BaseModel):
-    items: List[BdcWorkQueueItem]
-    ranked_by: str = "ai"
-    status: str = "empty"
-    generated_at: Optional[datetime] = None
-    scanned_count: int = 0
-    attention_count: int = 0
-    progress_done: int = 0
-    progress_total: int = 0
-    progress_label: Optional[str] = None
-    error: Optional[str] = None
-    model: Optional[str] = None
-
-
-class BdcWorkQueueDisposition(BaseModel):
-    outcome: Literal["no_answer", "voicemail", "spoke", "not_now"]
-    timezone: str = "America/New_York"
 
 
 @router.get("/super-admin/stats", response_model=SuperAdminStats)
@@ -767,63 +726,6 @@ async def get_bdc_stats(
     )
     await cache_set(cache_key, result.model_dump(mode="json"), _DASHBOARD_TTL)
     return result
-
-
-@router.get("/bdc/work-queue", response_model=BdcWorkQueueResponse)
-async def get_bdc_work_queue(
-    dealership_id: Optional[UUID] = None,
-    tz: str = "America/New_York",
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_role(UserRole.BDC)),
-) -> Any:
-    """Saved morning attention list. The model runs on the daily job or a manual recheck."""
-    payload = await snapshot_view(db, current_user, dealership_id)
-    return BdcWorkQueueResponse(**payload)
-
-
-@router.post("/bdc/work-queue/refresh", response_model=BdcWorkQueueResponse)
-async def refresh_bdc_work_queue(
-    background: BackgroundTasks,
-    dealership_id: Optional[UUID] = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_role(UserRole.BDC)),
-) -> Any:
-    """Recheck every lead once. Every BDC sees the list this builds."""
-    background.add_task(run_shared_bdc_attention)
-    payload = await snapshot_view(db, current_user, dealership_id)
-    payload["status"] = "running"
-    return BdcWorkQueueResponse(**payload)
-
-
-@router.post("/bdc/work-queue/{lead_id}/claim", response_model=BdcWorkQueueResponse)
-async def claim_bdc_work_queue_lead(
-    lead_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_role(UserRole.BDC)),
-) -> Any:
-    """Remove this lead from the shared list the moment a BDC starts the call."""
-    await claim_lead_for_call(db, current_user, lead_id)
-    payload = await snapshot_view(db, current_user, None)
-    return BdcWorkQueueResponse(**payload)
-
-
-@router.post("/bdc/work-queue/{lead_id}/disposition", response_model=BdcWorkQueueResponse)
-async def post_bdc_work_queue_disposition(
-    lead_id: UUID,
-    body: BdcWorkQueueDisposition,
-    dealership_id: Optional[UUID] = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.require_role(UserRole.BDC)),
-) -> Any:
-    """Log the call outcome, schedule the next touch, and return the new list."""
-    try:
-        await apply_disposition(db, current_user, lead_id, body.outcome, body.timezone)
-    except WorkQueueError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
-    await drop_lead_from_snapshot(db, lead_id)
-    await db.commit()
-    payload = await snapshot_view(db, current_user, dealership_id)
-    return BdcWorkQueueResponse(**payload)
 
 
 @router.get("/stats")

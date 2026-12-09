@@ -17,7 +17,6 @@ from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 logger = logging.getLogger(__name__)
@@ -134,19 +133,6 @@ def setup_scheduler():
         misfire_grace_time=3600,
     )
 
-    # BDC morning attention — 7:15 AM Eastern, before the 8 AM floor.
-    from app.tasks.bdc_attention import run_bdc_morning_attention
-    scheduler.add_job(
-        run_bdc_morning_attention,
-        trigger=CronTrigger(hour=7, minute=15, timezone="America/New_York"),
-        id="bdc_morning_attention",
-        name="BDC morning attention check (gpt-4o-mini)",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3 * 60 * 60,
-    )
-
     # Meta Ads read-only metrics, creatives & activities sync (every 15 min when configured)
     # Meta Insights refresh ~every 15 minutes; we poll on the same cadence so go-live
     # / budget / creative changes land in TikunCRM without waiting for the first lead.
@@ -214,7 +200,6 @@ def setup_scheduler():
     logger.info("  - Missed appointment detection (every 30 minutes)")
     logger.info("  - Partner lead routing retry (every 2 minutes)")
     logger.info("  - CRM search backfill (every 24 hours, Azure only)")
-    logger.info("  - BDC morning attention (7:15 AM America/New_York, gpt-4o-mini)")
     logger.info("  - Move call recordings off Twilio onto Azure (every 10 minutes)")
     logger.info("  - DISABLED: IMAP email sync, WhatsApp bulk, Auto WhatsApp worker")
 
