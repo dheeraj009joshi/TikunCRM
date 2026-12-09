@@ -144,6 +144,18 @@ async def _assert_can_view_mapping(
         )
 
 
+def _meta_owns_status(mapping: CampaignMapping) -> bool:
+    return bool((mapping.meta_campaign_id or "").strip() or (mapping.meta_status or "").strip())
+
+
+def _effective_mapping_active(mapping: CampaignMapping) -> bool:
+    """Meta effective_status wins for linked campaigns. Manual campaigns use is_active."""
+    status = (mapping.meta_status or "").strip()
+    if status:
+        return status.upper() == "ACTIVE"
+    return bool(mapping.is_active)
+
+
 def _user_display_name(user: Optional[User]) -> Optional[str]:
     if not user:
         return None
@@ -193,8 +205,12 @@ def _build_mapping_response(
         language=(m.language if m.language in ("es", "en") else "es"),
         dealership_id=m.dealership_id or (m.sync_source.default_dealership_id if m.sync_source else None),
         dealership_name=effective_dealership_name,
-        is_active=m.is_active,
+        is_active=_effective_mapping_active(m),
         is_auto_mapped=bool(getattr(m, "is_auto_mapped", False)),
+        meta_campaign_id=m.meta_campaign_id,
+        meta_status=m.meta_status,
+        meta_ad_account_name=m.meta_ad_account_name,
+        meta_last_synced_at=m.meta_last_synced_at,
         leads_matched=metrics.total_leads,
         updated_at=m.updated_at,
         started_at=m.started_at or metrics.first_lead_at,
@@ -480,18 +496,29 @@ async def get_campaign_analytics(
         default_daily_budget=daily_budget,
     )
     src = mapping.sync_source
-    is_receiving = bool(
-        mapping.is_active
-        and src is not None
-        and src.is_active
-        and not src.last_sync_error
-    )
-    if src is not None and src.last_sync_error:
-        status_label = "Error"
-    elif is_receiving:
-        status_label = "Receiving"
+    meta_status = (mapping.meta_status or "").strip()
+    if _meta_owns_status(mapping) and meta_status:
+        # Delivery status is Meta's, not the Google Sheet connector's.
+        is_receiving = meta_status.upper() == "ACTIVE"
+        if is_receiving:
+            status_label = "Active"
+        elif meta_status.upper() in {"PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED"}:
+            status_label = "Paused"
+        else:
+            status_label = meta_status.replace("_", " ").title()
     else:
-        status_label = "Paused"
+        is_receiving = bool(
+            mapping.is_active
+            and src is not None
+            and src.is_active
+            and not src.last_sync_error
+        )
+        if src is not None and src.last_sync_error:
+            status_label = "Error"
+        elif is_receiving:
+            status_label = "Receiving"
+        else:
+            status_label = "Paused"
 
     return CampaignDetailAnalyticsResponse(
         summary=CampaignMetricsBrief(**data["summary"]),
@@ -508,6 +535,8 @@ async def get_campaign_analytics(
             "sync_source_name": (src.display_name or src.name) if src else "Unknown",
             "last_synced_at": src.last_synced_at if src else None,
             "last_sync_error": src.last_sync_error if src else None,
+            "meta_status": mapping.meta_status,
+            "sheet_sync_active": bool(src.is_active) if src else False,
         },
     )
 
@@ -622,6 +651,11 @@ async def update_campaign_status(
     """Toggle campaign Active / Inactive (Super Admin & BDC)."""
     mapping = await _load_mapping(db, mapping_id)
     await _assert_can_view_mapping(db, current_user, mapping)
+    if _meta_owns_status(mapping):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This campaign's status comes from Meta Ads and updates on the next sync.",
+        )
     old_active = mapping.is_active
     mapping.is_active = status_in.is_active
     mapping.is_auto_mapped = False
@@ -724,7 +758,7 @@ async def update_campaign_advanced_settings(
         mapping.language = update_in.language
     if "dealership_id" in fields:
         mapping.dealership_id = update_in.dealership_id
-    if "is_active" in fields and update_in.is_active is not None:
+    if "is_active" in fields and update_in.is_active is not None and not _meta_owns_status(mapping):
         if mapping.is_active != update_in.is_active:
             created_logs.append(
                 _add_change_log(

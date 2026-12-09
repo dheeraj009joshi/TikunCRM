@@ -35,6 +35,7 @@ import {
     Video,
     X,
 } from "lucide-react"
+import { metaDeliveryStatus } from "@/lib/meta-campaign-status"
 import {
     Card,
     CardContent,
@@ -170,7 +171,7 @@ export function CampaignsAnalysisTab({
     // Filters (Meta Ads Manager style)
     const [viewTab, setViewTab] = React.useState<ViewTab>("campaigns")
     const [columnPreset, setColumnPreset] = React.useState<ColumnPreset>("overview")
-    const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("active")
+    const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all")
     const [selectedAccount, setSelectedAccount] = React.useState<string>("all")
     const [selectedBrand, setSelectedBrand] = React.useState<string>("all")
     const [searchQuery, setSearchQuery] = React.useState("")
@@ -394,7 +395,7 @@ export function CampaignsAnalysisTab({
 
     const activeFilterCount = React.useMemo(() => {
         let count = 0
-        if (statusFilter !== "active") count += 1
+        if (statusFilter !== "all") count += 1
         if (selectedAccount !== "all") count += 1
         if (selectedBrand !== "all") count += 1
         if (!includeReturning) count += 1
@@ -402,7 +403,7 @@ export function CampaignsAnalysisTab({
     }, [statusFilter, selectedAccount, selectedBrand, includeReturning])
 
     const resetFilters = () => {
-        setStatusFilter("active")
+        setStatusFilter("all")
         setSelectedAccount("all")
         setSelectedBrand("all")
         setSearchQuery("")
@@ -469,7 +470,15 @@ export function CampaignsAnalysisTab({
     const showCrmCols = columnPreset === "overview" || columnPreset === "crm" || columnPreset === "all"
 
     return (
-        <div className="space-y-4">
+        <div className="relative space-y-4">
+            {loading && data ? (
+                <div className="absolute inset-0 z-20 flex items-start justify-center pt-24 rounded-xl bg-background/50 backdrop-blur-[1px]">
+                    <div className="flex items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Updating campaigns…
+                    </div>
+                </div>
+            ) : null}
             {/* Compact 1-Line Analyst Toolbar (All filters tucked inside the Hamburger Filter menu) */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border bg-card px-4 py-2.5 shadow-sm">
                 <div className="flex items-center gap-2.5 flex-wrap">
@@ -554,9 +563,9 @@ export function CampaignsAnalysisTab({
                                 <div className="grid grid-cols-3 gap-1 rounded-lg border p-1 bg-muted/30">
                                     {(
                                         [
+                                            { key: "all", label: `All (${statusCounts.all})` },
                                             { key: "active", label: `Active (${statusCounts.active})` },
                                             { key: "inactive", label: `Paused (${statusCounts.inactive})` },
-                                            { key: "all", label: `All (${statusCounts.all})` },
                                         ] as const
                                     ).map((opt) => (
                                         <Button
@@ -698,13 +707,13 @@ export function CampaignsAnalysisTab({
             </div>
 
             {/* Active Filter Chips (only visible when user narrows beyond default) */}
-            {(statusFilter !== "active" || selectedBrand !== "all" || selectedAccount !== "all" || !includeReturning || searchQuery.trim()) && (
+            {(statusFilter !== "all" || selectedBrand !== "all" || selectedAccount !== "all" || !includeReturning || searchQuery.trim()) && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="text-[11px] text-muted-foreground mr-1">Active filters:</span>
-                    {statusFilter !== "active" && (
+                    {statusFilter !== "all" && (
                         <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
-                            Status: {statusFilter === "all" ? "All" : "Paused"}
-                            <button onClick={() => setStatusFilter("active")}><X className="h-3 w-3" /></button>
+                            Status: {statusFilter === "active" ? "Active" : "Paused"}
+                            <button onClick={() => setStatusFilter("all")}><X className="h-3 w-3" /></button>
                         </Badge>
                     )}
                     {selectedBrand !== "all" && (
@@ -1041,10 +1050,20 @@ export function CampaignsAnalysisTab({
                                                                     <div className="flex items-center gap-1.5 flex-wrap">
                                                                         <span
                                                                             className={`h-2 w-2 rounded-full shrink-0 ${row.is_active ? "bg-emerald-500" : "bg-slate-300"}`}
+                                                                            title={row.meta_status ? `Meta: ${row.meta_status}` : undefined}
                                                                         />
                                                                         <span className="font-medium text-sm truncate max-w-[220px]" title={row.campaign_name}>
                                                                             {row.campaign_name}
                                                                         </span>
+                                                                        {!row.is_active && (
+                                                                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-normal">
+                                                                                {metaDeliveryStatus({
+                                                                                    meta_status: row.meta_status,
+                                                                                    meta_campaign_id: row.meta_campaign_id,
+                                                                                    is_active: false,
+                                                                                }).label}
+                                                                            </Badge>
+                                                                        )}
                                                                         {row.brand_category && (
                                                                             <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">
                                                                                 {row.brand_category}

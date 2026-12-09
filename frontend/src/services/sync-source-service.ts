@@ -351,6 +351,10 @@ export interface DealershipCampaignMappingResponse {
     dealership_name?: string | null;
     is_active: boolean;
     is_auto_mapped?: boolean;
+    meta_campaign_id?: string | null;
+    meta_status?: string | null;
+    meta_ad_account_name?: string | null;
+    meta_last_synced_at?: string | null;
     leads_matched: number;
     updated_at?: string | null;
     // Optional advanced campaign settings
@@ -537,6 +541,8 @@ export interface CampaignLeadIntake {
     sync_source_name: string;
     last_synced_at?: string | null;
     last_sync_error?: string | null;
+    meta_status?: string | null;
+    sheet_sync_active?: boolean;
 }
 
 export interface CampaignDetailAnalytics {

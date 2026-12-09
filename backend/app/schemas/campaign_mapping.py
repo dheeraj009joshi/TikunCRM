@@ -206,6 +206,11 @@ class CampaignMappingForDealership(BaseModel):
     dealership_name: Optional[str] = None
     is_active: bool
     is_auto_mapped: bool = False
+    # Live delivery status from Meta Ads. Present when the campaign is linked.
+    meta_campaign_id: Optional[str] = None
+    meta_status: Optional[str] = None
+    meta_ad_account_name: Optional[str] = None
+    meta_last_synced_at: Optional[datetime] = None
     leads_matched: int
     updated_at: Optional[datetime] = None
     # Optional advanced campaign settings
@@ -488,6 +493,8 @@ class CampaignLeadIntake(BaseModel):
     sync_source_name: str = "Unknown"
     last_synced_at: Optional[datetime] = None
     last_sync_error: Optional[str] = None
+    meta_status: Optional[str] = None
+    sheet_sync_active: bool = False
 
 
 class CampaignDetailAnalyticsResponse(BaseModel):

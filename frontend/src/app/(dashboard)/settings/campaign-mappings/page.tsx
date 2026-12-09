@@ -56,6 +56,7 @@ import {
     TableRow,
 } from "@/components/ui/table"
 import { CampaignDisplayWithTargeting } from "@/components/campaigns/campaign-targeting-info"
+import { metaDeliveryStatus } from "@/lib/meta-campaign-status"
 import { useRole } from "@/hooks/use-role"
 import { useToast } from "@/hooks/use-toast"
 import {
@@ -632,23 +633,37 @@ export default function CampaignMappingsPage() {
                                                 </TableCell>
 
                                                 <TableCell>
-                                                    {canEdit ? (
-                                                        <div className="flex items-center gap-2">
-                                                            <Switch
-                                                                checked={m.is_active}
-                                                                disabled={togglingId === m.id}
-                                                                onCheckedChange={(checked) => handleToggleStatus(m, checked)}
-                                                                aria-label={`Toggle ${m.display_name} active`}
-                                                            />
-                                                            <span className="text-xs text-muted-foreground">
-                                                                {m.is_active ? "Active" : "Inactive"}
-                                                            </span>
-                                                        </div>
-                                                    ) : (
-                                                        <Badge variant={m.is_active ? "default" : "secondary"} className="text-xs">
-                                                            {m.is_active ? "Active" : "Inactive"}
-                                                        </Badge>
-                                                    )}
+                                                    {(() => {
+                                                        const delivery = metaDeliveryStatus(m)
+                                                        if (delivery.fromMeta || !canEdit) {
+                                                            return (
+                                                                <div className="flex flex-col gap-0.5">
+                                                                    <Badge
+                                                                        variant={delivery.active ? "default" : "secondary"}
+                                                                        className="w-fit text-xs"
+                                                                    >
+                                                                        {delivery.label}
+                                                                    </Badge>
+                                                                    {delivery.fromMeta && (
+                                                                        <span className="text-[10px] text-muted-foreground">From Meta</span>
+                                                                    )}
+                                                                </div>
+                                                            )
+                                                        }
+                                                        return (
+                                                            <div className="flex items-center gap-2">
+                                                                <Switch
+                                                                    checked={m.is_active}
+                                                                    disabled={togglingId === m.id}
+                                                                    onCheckedChange={(checked) => handleToggleStatus(m, checked)}
+                                                                    aria-label={`Toggle ${m.display_name} active`}
+                                                                />
+                                                                <span className="text-xs text-muted-foreground">
+                                                                    {m.is_active ? "Active" : "Inactive"}
+                                                                </span>
+                                                            </div>
+                                                        )
+                                                    })()}
                                                 </TableCell>
 
                                                 <TableCell>

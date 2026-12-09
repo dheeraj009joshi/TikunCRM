@@ -534,6 +534,8 @@ async def get_campaigns_analysis(
                 )
 
         row_dict = c.model_dump()
+        if cm and (cm.meta_status or "").strip():
+            row_dict["is_active"] = (cm.meta_status or "").strip().upper() == "ACTIVE"
         row_dict["total_spend"] = spend_val
         row_dict["spend_estimated"] = spend_est
         row_dict["cpl"] = round(spend_val / c.leads, 2) if (spend_val > 0 and c.leads > 0) else None
@@ -585,7 +587,7 @@ async def get_campaigns_analysis(
                 )
                 acct_map[cm.meta_ad_account_id] = a_sum
             a_sum.campaigns_count += 1
-            if c.is_active:
+            if row_dict["is_active"]:
                 a_sum.active_count += 1
             a_sum.spend_usd = round(a_sum.spend_usd + spend_val, 2)
 

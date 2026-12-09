@@ -443,10 +443,146 @@ def _extract_creative_fields(creative: Optional[Dict[str, Any]]) -> Dict[str, An
             if isinstance(cta, dict):
                 out["call_to_action"] = out["call_to_action"] or cta.get("type")
 
+    # object_story_spec.video_data.video_id is the file actually running in the ad.
+    # The top-level creative.video_id is often a later wrapper of that same upload.
+    if isinstance(oss, dict):
+        vd_for_id = oss.get("video_data") if isinstance(oss.get("video_data"), dict) else {}
+        if vd_for_id.get("video_id"):
+            out["video_id"] = str(vd_for_id.get("video_id"))
     if out["video_id"]:
         out["is_video"] = True
         out["video_url"] = f"https://www.facebook.com/watch/?v={out['video_id']}"
     return out
+
+
+def _creative_activity_asset_id(value: Any) -> Optional[str]:
+    """Last id in a Meta update_ad_creative old/new list (creative id or video id)."""
+    if isinstance(value, list) and value:
+        last = str(value[-1]).strip()
+        if last.isdigit() and len(last) >= 8:
+            return last
+    if isinstance(value, str) and value.strip().isdigit() and len(value.strip()) >= 8:
+        return value.strip()
+    return None
+
+
+def _watch_url(video_id: Optional[str]) -> Optional[str]:
+    vid = (video_id or "").strip()
+    if not vid:
+        return None
+    return f"https://www.facebook.com/watch/?v={vid}"
+
+
+def _creative_change_labels(old: Dict[str, Any], new: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+    """Human diff for a creative edit: video file and lead form, when they actually change."""
+    old_bits: List[str] = []
+    new_bits: List[str] = []
+    old_video = (old.get("video_id") or "").strip()
+    new_video = (new.get("video_id") or "").strip()
+    if old_video or new_video:
+        old_bits.append("Video: " + (old.get("video_title") or old_video or "previous"))
+        new_label = new.get("video_title") or new_video or old.get("video_title") or "same"
+        if old_video and new_video and old_video == new_video:
+            new_bits.append("Same video: " + (new.get("video_title") or old.get("video_title") or new_video))
+        else:
+            new_bits.append("Video: " + new_label)
+    old_form = (old.get("form_id") or "").strip()
+    new_form = (new.get("form_id") or "").strip()
+    if old_form and new_form and old_form != new_form:
+        old_bits.append("Lead form: " + (old.get("form_name") or old_form))
+        new_bits.append("Lead form: " + (new.get("form_name") or new_form))
+    if not old_bits and not new_bits:
+        return None, None
+    return (" · ".join(old_bits) or None), (" · ".join(new_bits) or None)
+
+
+async def _lead_form_name(
+    client: httpx.AsyncClient,
+    form_id: Optional[str],
+    cache: Dict[str, Dict[str, Any]],
+) -> Optional[str]:
+    if not form_id:
+        return None
+    key = f"form:{form_id}"
+    if key in cache:
+        return cache[key].get("form_name")
+    resp = await client.get(
+        f"{META_GRAPH_BASE}/{form_id}",
+        params={"fields": "name", "access_token": settings.meta_access_token},
+    )
+    name = None
+    if resp.status_code == 200:
+        name = (resp.json().get("name") or "").strip() or None
+    cache[key] = {"form_name": name}
+    return name
+
+
+async def _resolve_meta_creative_asset(
+    client: httpx.AsyncClient,
+    asset_id: Optional[str],
+    cache: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Resolve a Meta creative-or-video id to the file that actually plays."""
+    if not asset_id:
+        return {}
+    if asset_id in cache:
+        return cache[asset_id]
+    token = settings.meta_access_token
+    result: Dict[str, Any] = {"asset_id": asset_id}
+    resp = await client.get(
+        f"{META_GRAPH_BASE}/{asset_id}",
+        params={
+            "fields": "id,title,name,video_id,thumbnail_url,object_story_spec",
+            "access_token": token,
+        },
+    )
+    data = resp.json() if resp.status_code == 200 else {}
+    if resp.status_code == 200 and "error" not in data:
+        oss = data.get("object_story_spec") or {}
+        vd = oss.get("video_data") if isinstance(oss, dict) and isinstance(oss.get("video_data"), dict) else {}
+        video_id = str(vd.get("video_id") or data.get("video_id") or "").strip() or None
+        cta = vd.get("call_to_action") if isinstance(vd.get("call_to_action"), dict) else {}
+        cta_val = cta.get("value") if isinstance(cta.get("value"), dict) else {}
+        form_id = str(cta_val.get("lead_gen_form_id") or "").strip() or None
+        result.update(
+            {
+                "video_id": video_id,
+                "video_url": _watch_url(video_id),
+                "thumbnail_url": vd.get("image_url") or data.get("thumbnail_url"),
+                "title": (vd.get("title") or data.get("title") or data.get("name") or "").strip() or None,
+                "form_id": form_id,
+            }
+        )
+        if video_id:
+            vr = await client.get(
+                f"{META_GRAPH_BASE}/{video_id}",
+                params={"fields": "title,picture", "access_token": token},
+            )
+            vdata = vr.json() if vr.status_code == 200 else {}
+            if vr.status_code == 200 and "error" not in vdata:
+                if vdata.get("title"):
+                    result["video_title"] = str(vdata["title"]).strip()
+                if vdata.get("picture") and not result.get("thumbnail_url"):
+                    result["thumbnail_url"] = vdata.get("picture")
+        if form_id:
+            result["form_name"] = await _lead_form_name(client, form_id, cache)
+    else:
+        vr = await client.get(
+            f"{META_GRAPH_BASE}/{asset_id}",
+            params={"fields": "id,title,picture", "access_token": token},
+        )
+        vdata = vr.json() if vr.status_code == 200 else {}
+        if vr.status_code == 200 and "error" not in vdata and vdata.get("id"):
+            result.update(
+                {
+                    "video_id": asset_id,
+                    "video_url": _watch_url(asset_id),
+                    "video_title": (vdata.get("title") or "").strip() or None,
+                    "thumbnail_url": vdata.get("picture"),
+                }
+            )
+    cache[asset_id] = result
+    return result
 
 
 async def _meta_get_paginated(
@@ -505,6 +641,74 @@ def _match_campaign_mapping(
 
 def _is_meta_active_status(status: Optional[str]) -> bool:
     return (status or "").strip().upper() == "ACTIVE"
+
+
+async def refresh_meta_campaign_statuses(db: AsyncSession) -> Dict[str, Any]:
+    """Pull the Meta campaign list and copy effective_status onto each mapping.
+
+    Insights, creatives, and activities are left alone. Linked campaigns get
+    is_active from Meta so the CRM cannot keep a paused campaign marked Active.
+    """
+    token = (settings.meta_access_token or "").strip()
+    account_ids = settings.meta_ad_account_ids_list
+    if not token or not account_ids:
+        return {
+            "ok": False,
+            "configured": False,
+            "message": "META_ACCESS_TOKEN or META_AD_ACCOUNT_IDS is not configured.",
+            "updated": [],
+        }
+
+    all_mappings: List[CampaignMapping] = list(
+        (await db.execute(select(CampaignMapping))).scalars().all()
+    )
+    now = utc_now()
+    updated: List[Dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for acct_id in account_ids:
+            info_resp = await client.get(
+                f"{META_GRAPH_BASE}/{acct_id}",
+                params={"fields": "name", "access_token": token},
+            )
+            acct_name = acct_id
+            if info_resp.status_code == 200:
+                acct_name = (info_resp.json().get("name") or acct_id).strip()
+
+            campaigns_raw = await _meta_get_paginated(
+                client,
+                f"{acct_id}/campaigns",
+                {
+                    "fields": "id,name,status,effective_status",
+                    "limit": 200,
+                },
+            )
+            for c in campaigns_raw:
+                mcid = str(c.get("id") or "")
+                mname = (c.get("name") or "").strip()
+                if not mcid:
+                    continue
+                matched = _match_campaign_mapping(mcid, mname, all_mappings)
+                if not matched:
+                    continue
+                new_status = (c.get("effective_status") or c.get("status") or "").strip()
+                matched.meta_campaign_id = mcid
+                matched.meta_ad_account_id = acct_id
+                matched.meta_ad_account_name = acct_name
+                if new_status:
+                    matched.meta_status = new_status
+                    matched.is_active = _is_meta_active_status(new_status)
+                matched.meta_last_synced_at = now
+                updated.append(
+                    {
+                        "display_name": matched.display_name,
+                        "meta_status": matched.meta_status,
+                        "is_active": matched.is_active,
+                    }
+                )
+
+    await db.commit()
+    return {"ok": True, "configured": True, "updated": updated}
 
 
 async def _ensure_go_live_publication(
@@ -566,6 +770,138 @@ async def _ensure_go_live_publication(
         )
     )
     return True
+
+
+_GENERIC_CREATIVE_VALUES = {"previous ad creative", "updated ad creative", "previous creative", "new creative"}
+
+
+def _is_generated_creative_value(value: Optional[str]) -> bool:
+    text = (value or "").strip().lower()
+    if not text or text in _GENERIC_CREATIVE_VALUES:
+        return True
+    return text.startswith("lead form:") or text.startswith("video:") or text.startswith("same video:")
+
+
+async def refresh_creative_video_history(db: AsyncSession, *, days_back: int = 120) -> Dict[str, Any]:
+    """Re-read Meta creative edits and point each change at the video file that was live.
+
+    update_ad_creative stores the old and new creative ids. Those creatives can
+    share one video file and differ only by lead form, or they can be different
+    videos. Existing logs had been stamped with whatever video is on the ad now.
+    """
+    token = (settings.meta_access_token or "").strip()
+    account_ids = settings.meta_ad_account_ids_list
+    if not token or not account_ids:
+        return {"ok": False, "configured": False, "updated": 0}
+
+    logs = list(
+        (
+            await db.execute(
+                select(CampaignChangeLog).where(CampaignChangeLog.meta_event_key.is_not(None))
+            )
+        ).scalars().all()
+    )
+    logs_by_key = {lg.meta_event_key: lg for lg in logs if lg.meta_event_key}
+    creatives = list((await db.execute(select(MetaAdCreative))).scalars().all())
+    creatives_by_cid = {c.creative_id: c for c in creatives if c.creative_id}
+    creatives_by_ad = {c.meta_ad_id: c for c in creatives if c.meta_ad_id}
+
+    since_ts = int((utc_now() - timedelta(days=max(1, days_back))).timestamp())
+    updated = 0
+    asset_cache: Dict[str, Dict[str, Any]] = {}
+
+    async with httpx.AsyncClient(timeout=40.0) as client:
+        for acct_id in account_ids:
+            acts = await _meta_get_paginated(
+                client,
+                f"{acct_id}/activities",
+                {
+                    "fields": "event_type,event_time,object_id,object_name,extra_data",
+                    "since": since_ts,
+                    "limit": 200,
+                },
+                max_pages=25,
+            )
+            per_ad_old: Dict[str, str] = {}
+            per_ad_title: Dict[str, str] = {}
+            create_keys: Dict[str, str] = {}
+            for act in sorted(acts, key=lambda a: a.get("event_time") or ""):
+                etype = act.get("event_type") or ""
+                if etype not in {"update_ad_creative", "create_ad"}:
+                    continue
+                obj_id = str(act.get("object_id") or "")
+                raw_key = f"meta:{acct_id}:{etype}:{obj_id}:{act.get('event_time')}"
+                ev_key = hashlib.sha256(raw_key.encode()).hexdigest()[:48]
+                log = logs_by_key.get(ev_key)
+                extra_raw = act.get("extra_data")
+                extra_obj: Any = None
+                if extra_raw:
+                    try:
+                        extra_obj = json.loads(extra_raw) if isinstance(extra_raw, str) else extra_raw
+                    except Exception:
+                        extra_obj = None
+                old_v = extra_obj.get("old_value") if isinstance(extra_obj, dict) else None
+                new_v = extra_obj.get("new_value") if isinstance(extra_obj, dict) else None
+                if etype == "create_ad":
+                    if log:
+                        create_keys[obj_id] = ev_key
+                    continue
+                old_asset = await _resolve_meta_creative_asset(
+                    client, _creative_activity_asset_id(old_v), asset_cache
+                )
+                new_asset = await _resolve_meta_creative_asset(
+                    client, _creative_activity_asset_id(new_v), asset_cache
+                )
+                if obj_id not in per_ad_old and old_asset.get("video_url"):
+                    per_ad_old[obj_id] = old_asset["video_url"]
+                    launch_title = (old_asset.get("video_title") or old_asset.get("video_id") or "").strip()
+                    if launch_title:
+                        per_ad_title[obj_id] = launch_title
+                if not log:
+                    continue
+                video_url = new_asset.get("video_url") or old_asset.get("video_url")
+                label_prev, label_new = _creative_change_labels(old_asset, new_asset)
+                changed = False
+                if video_url and log.video_url != video_url:
+                    log.video_url = video_url
+                    changed = True
+                prev_now = (log.previous_value or "").strip()
+                new_now = (log.new_value or "").strip()
+                if label_prev and _is_generated_creative_value(prev_now):
+                    if log.previous_value != label_prev:
+                        log.previous_value = label_prev
+                        changed = True
+                if label_new and _is_generated_creative_value(new_now):
+                    if log.new_value != label_new:
+                        log.new_value = label_new
+                        changed = True
+                if changed:
+                    updated += 1
+                new_creative_id = _creative_activity_asset_id(new_v)
+                row = creatives_by_cid.get(new_creative_id) if new_creative_id else None
+                if row is None:
+                    row = creatives_by_ad.get(obj_id)
+                story_id = (new_asset.get("video_id") or "").strip()
+                if row is not None and story_id and row.video_id != story_id:
+                    row.video_id = story_id
+                    row.video_url = _watch_url(story_id)
+                    row.is_video = True
+
+            for ad_id, ev_key in create_keys.items():
+                log = logs_by_key.get(ev_key)
+                launch_video = per_ad_old.get(ad_id)
+                if not log:
+                    continue
+                if launch_video and log.video_url != launch_video:
+                    log.video_url = launch_video
+                    updated += 1
+                launch_title = per_ad_title.get(ad_id)
+                if launch_title and not (log.new_value or "").strip():
+                    log.new_value = f"Video: {launch_title}"
+                    updated += 1
+
+    await db.commit()
+    return {"ok": True, "configured": True, "updated": updated}
 
 
 async def sync_meta_ads_readonly(
@@ -753,6 +1089,10 @@ async def sync_meta_ads_readonly(
                     matched.meta_ad_account_name = acct_name
                     matched.meta_status = new_status or matched.meta_status
                     matched.meta_last_synced_at = now
+                    # Meta effective_status is the delivery status. A paused
+                    # campaign in Ads Manager must not stay Active in the CRM.
+                    if new_status:
+                        matched.is_active = _is_meta_active_status(new_status)
 
                     # Update daily/lifetime budget in USD if Meta reports it
                     if c.get("daily_budget"):
@@ -1181,6 +1521,11 @@ async def sync_meta_ads_readonly(
                     for p in ex_pubs:
                         pubs_by_cm[p.campaign_mapping_id].append(p)
 
+                    asset_cache: Dict[str, Dict[str, Any]] = {}
+                    create_logs_by_ad: Dict[str, CampaignChangeLog] = {}
+                    first_old_video_by_ad: Dict[str, str] = {}
+                    first_old_title_by_ad: Dict[str, str] = {}
+
                     for act in acts_sorted:
                         etype = act.get("event_type") or ""
                         if etype not in _TRACKED_ACTIVITY_EVENTS:
@@ -1282,8 +1627,37 @@ async def sync_meta_ads_readonly(
                             continue
 
                         cl_video_url: Optional[str] = None
-                        if category == "creative":
-                            cl_video_url = obj_to_video_url.get(obj_id) or cm_video_url.get(cm.id)
+                        if etype == "update_ad_creative":
+                            extra_obj: Any = None
+                            extra_raw = act.get("extra_data")
+                            if extra_raw:
+                                try:
+                                    extra_obj = json.loads(extra_raw) if isinstance(extra_raw, str) else extra_raw
+                                except Exception:
+                                    extra_obj = None
+                            old_v = extra_obj.get("old_value") if isinstance(extra_obj, dict) else None
+                            new_v = extra_obj.get("new_value") if isinstance(extra_obj, dict) else None
+                            old_asset = await _resolve_meta_creative_asset(
+                                client, _creative_activity_asset_id(old_v), asset_cache
+                            )
+                            new_asset = await _resolve_meta_creative_asset(
+                                client, _creative_activity_asset_id(new_v), asset_cache
+                            )
+                            label_prev, label_new = _creative_change_labels(old_asset, new_asset)
+                            if label_prev and _is_generated_creative_value(prev_val):
+                                prev_val = label_prev
+                            if label_new and _is_generated_creative_value(new_val):
+                                new_val = label_new
+                            cl_video_url = new_asset.get("video_url") or old_asset.get("video_url")
+                            if obj_id not in first_old_video_by_ad and old_asset.get("video_url"):
+                                first_old_video_by_ad[obj_id] = old_asset["video_url"]
+                                launch_title = (old_asset.get("video_title") or old_asset.get("video_id") or "").strip()
+                                if launch_title:
+                                    first_old_title_by_ad[obj_id] = launch_title
+                        elif etype == "create_ad":
+                            cl_video_url = None
+                        elif category == "creative":
+                            cl_video_url = obj_to_video_url.get(obj_id)
 
                         if is_rename and prev_val and new_val:
                             cl_summary = f'Renamed: "{prev_val}" → "{new_val}"'
@@ -1312,22 +1686,17 @@ async def sync_meta_ads_readonly(
                         )
                         db.add(cl)
                         existing_keys.add(ev_key)
+                        if etype == "create_ad":
+                            create_logs_by_ad[obj_id] = cl
                         acct_report["changes_logged"] += 1
                         summary["changes_logged"] += 1
 
-                    # Backfill missing video_url on existing creative/offer change logs
-                    if cm_video_url:
-                        missing_vid_logs = (
-                            await db.execute(
-                                select(CampaignChangeLog).where(
-                                    CampaignChangeLog.campaign_mapping_id.in_(list(cm_video_url.keys())),
-                                    CampaignChangeLog.category.in_(["creative", "offer"]),
-                                    CampaignChangeLog.video_url.is_(None),
-                                )
-                            )
-                        ).scalars().all()
-                        for mlog in missing_vid_logs:
-                            mlog.video_url = cm_video_url.get(mlog.campaign_mapping_id)
+                    for ad_id, created_log in create_logs_by_ad.items():
+                        if not created_log.video_url and first_old_video_by_ad.get(ad_id):
+                            created_log.video_url = first_old_video_by_ad[ad_id]
+                        launch_title = first_old_title_by_ad.get(ad_id)
+                        if launch_title and not (created_log.new_value or "").strip():
+                            created_log.new_value = f"Video: {launch_title}"
 
                     # Keep publication_number strictly chronological per campaign
                     for cm_id, plist in pubs_by_cm.items():

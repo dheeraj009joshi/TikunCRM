@@ -378,6 +378,7 @@ class CampaignMatrixRow(BaseModel):
     campaign_mapping_id: Optional[str] = None
     campaign_name: str
     is_active: bool = True
+    meta_status: Optional[str] = None
     started_at: Optional[datetime] = None
     brand_category: str = "General"
     targeting_message: Optional[str] = None
@@ -389,6 +390,11 @@ class CampaignMatrixRow(BaseModel):
     cpl: Optional[float] = None
     cost_per_appt: Optional[float] = None
     cost_per_sale: Optional[float] = None
+    meta_leads: int = 0
+    meta_cpl: Optional[float] = None
+    impressions: int = 0
+    clicks: int = 0
+    reach: int = 0
     leads: int
     share_pct: float
     worked: int
@@ -841,6 +847,7 @@ async def build_lead_cohort_analysis(
         CampaignMapping.id,
         CampaignMapping.display_name,
         CampaignMapping.is_active,
+        CampaignMapping.meta_status,
         CampaignMapping.targeting_message,
         CampaignMapping.started_at,
         CampaignMapping.ended_at,
@@ -858,25 +865,34 @@ async def build_lead_cohort_analysis(
         )
     m_res = await db.execute(all_mappings_q)
     campaign_is_active_by_name: Dict[str, bool] = {}
+    campaign_meta_status_by_name: Dict[str, str] = {}
     campaign_started_at_by_name: Dict[str, datetime] = {}
     mapping_budget_meta: Dict[UUID, Dict[str, Any]] = {}
-    for mid, dname, is_act, tmsg, started_at_val, ended_at_val, b_type, b_amt, curr in m_res.all():
+    for mid, dname, is_act, meta_status, tmsg, started_at_val, ended_at_val, b_type, b_amt, curr in m_res.all():
         clean_name = (dname or "").strip()
         if not clean_name:
             continue
+        meta_status_clean = (meta_status or "").strip()
+        # A linked Meta campaign follows effective_status. Manual campaigns
+        # keep the local Active switch.
+        effective_active = (
+            meta_status_clean.upper() == "ACTIVE" if meta_status_clean else bool(is_act)
+        )
         mapping_names[mid] = clean_name
         mapping_messages[mid] = tmsg
         mapping_budget_meta[mid] = {
             "started_at": started_at_val,
             "ended_at": ended_at_val,
-            "is_active": bool(is_act),
+            "is_active": effective_active,
             "budget_type": b_type,
             "budget_amount": float(b_amt) if b_amt is not None else None,
             "currency": curr or "USD",
         }
         if started_at_val and clean_name not in campaign_started_at_by_name:
             campaign_started_at_by_name[clean_name] = started_at_val
-        if is_act:
+        if meta_status_clean:
+            campaign_meta_status_by_name[clean_name] = meta_status_clean
+        if effective_active:
             active_mapping_ids.add(mid)
             campaign_is_active_by_name[clean_name] = True
         else:
@@ -1484,6 +1500,9 @@ async def build_lead_cohort_analysis(
     change_leads_map_by_mapping: Dict[UUID, Dict[str, CampaignChangeLeadSummary]] = defaultdict(dict)
     manual_spend_by_mapping: Dict[UUID, Dict[date, float]] = defaultdict(dict)
     meta_leads_by_mapping: Dict[UUID, Dict[date, int]] = defaultdict(dict)
+    impressions_by_mapping: Dict[UUID, Dict[date, int]] = defaultdict(dict)
+    clicks_by_mapping: Dict[UUID, Dict[date, int]] = defaultdict(dict)
+    reach_by_mapping: Dict[UUID, Dict[date, int]] = defaultdict(dict)
     budget_logs_by_mapping: Dict[UUID, List[CampaignChangeLog]] = defaultdict(list)
     if matrix_mapping_ids:
         # Load daily spend entries (prefer exact `meta_api` spend over manual overrides for the same date)
@@ -1495,6 +1514,9 @@ async def build_lead_cohort_analysis(
                     CampaignSpendEntry.source,
                     func.coalesce(func.sum(CampaignSpendEntry.amount), 0),
                     func.coalesce(func.sum(CampaignSpendEntry.meta_leads), 0),
+                    func.coalesce(func.sum(CampaignSpendEntry.impressions), 0),
+                    func.coalesce(func.sum(CampaignSpendEntry.clicks), 0),
+                    func.coalesce(func.sum(CampaignSpendEntry.reach), 0),
                 )
                 .where(CampaignSpendEntry.campaign_mapping_id.in_(matrix_mapping_ids))
                 .group_by(
@@ -1505,16 +1527,25 @@ async def build_lead_cohort_analysis(
             )
         ).all()
         meta_api_dates: Dict[UUID, Set[date]] = defaultdict(set)
-        for mid, sp_d, src, amt, m_leads in sp_rows:
+        for mid, sp_d, src, amt, m_leads, impr, clicks, reach in sp_rows:
             if src == "meta_api":
                 manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
                 meta_leads_by_mapping[mid][sp_d] = int(m_leads or 0)
+                impressions_by_mapping[mid][sp_d] = int(impr or 0)
+                clicks_by_mapping[mid][sp_d] = int(clicks or 0)
+                reach_by_mapping[mid][sp_d] = int(reach or 0)
                 meta_api_dates[mid].add(sp_d)
-        for mid, sp_d, src, amt, m_leads in sp_rows:
+        for mid, sp_d, src, amt, m_leads, impr, clicks, reach in sp_rows:
             if src != "meta_api" and sp_d not in meta_api_dates[mid]:
                 manual_spend_by_mapping[mid][sp_d] = float(amt or 0)
                 if mid not in meta_leads_by_mapping or sp_d not in meta_leads_by_mapping[mid]:
                     meta_leads_by_mapping[mid][sp_d] = int(m_leads or 0)
+                if mid not in impressions_by_mapping or sp_d not in impressions_by_mapping[mid]:
+                    impressions_by_mapping[mid][sp_d] = int(impr or 0)
+                if mid not in clicks_by_mapping or sp_d not in clicks_by_mapping[mid]:
+                    clicks_by_mapping[mid][sp_d] = int(clicks or 0)
+                if mid not in reach_by_mapping or sp_d not in reach_by_mapping[mid]:
+                    reach_by_mapping[mid][sp_d] = int(reach or 0)
 
         pub_res = await db.execute(
             select(CampaignPublication)
@@ -2005,9 +2036,9 @@ async def build_lead_cohort_analysis(
 
                 apply_publication_deltas(pub_metrics_asc, pub_numbers_asc)
 
-                # Resolve the creative/video live for each publication window (oldest → newest).
-                # Creative updates on a pub become the active creative going forward; earlier
-                # pubs keep the prior creative so every timeline row can show Watch/thumbnail.
+                # The video on a publication is the file Meta was delivering in that
+                # window. A later edit must not replace earlier windows with the ad's
+                # current video, and a same-named ad must not collapse two videos into one.
                 def _ad_name_from_summary(summary: Optional[str]) -> Optional[str]:
                     s = (summary or "").strip()
                     for prefix in (
@@ -2020,68 +2051,48 @@ async def build_lead_cohort_analysis(
                             return s[len(prefix):].strip() or None
                     return None
 
-                def _creative_meta_for(
-                    *,
-                    video_url: Optional[str],
-                    ad_name: Optional[str],
-                ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-                    crs = creatives_by_mapping.get(p_mid, [])
-                    by_name = creative_by_ad_name.get(p_mid, {})
-                    match: Optional[MetaAdCreative] = None
-                    if ad_name and ad_name.strip().lower() in by_name:
-                        match = by_name[ad_name.strip().lower()]
-                    if match is None and video_url:
-                        for cr in crs:
-                            cr_url = cr.video_url or (
-                                f"https://www.facebook.com/watch/?v={cr.video_id}" if cr.video_id else None
-                            )
-                            if cr_url and cr_url == video_url:
-                                match = cr
-                                break
-                    if match is None and crs:
-                        # Prefer an active video creative as campaign fallback
-                        vids = [c for c in crs if c.is_video or c.video_id or c.video_url]
-                        pool = vids or list(crs)
-                        active = [
-                            c for c in pool if (c.effective_status or c.status or "").upper() == "ACTIVE"
-                        ]
-                        match = active[0] if active else pool[0]
-                    if not match:
-                        return video_url, None, ad_name
-                    thumb = match.image_url or match.thumbnail_url
-                    v_url = (
-                        video_url
-                        or match.video_url
-                        or (f"https://www.facebook.com/watch/?v={match.video_id}" if match.video_id else None)
-                    )
-                    return v_url, thumb, (ad_name or match.ad_name)
+                def _video_id_from_url(url: Optional[str]) -> Optional[str]:
+                    if not url or "v=" not in url:
+                        return None
+                    return url.split("v=", 1)[1].split("&", 1)[0].strip() or None
+
+                creative_by_video: Dict[str, MetaAdCreative] = {}
+                for cr in creatives_by_mapping.get(p_mid, []):
+                    if cr.video_id:
+                        creative_by_video[str(cr.video_id)] = cr
 
                 pub_creative_asc: List[Tuple[Optional[str], Optional[str], Optional[str]]] = []
                 active_video: Optional[str] = None
                 active_thumb: Optional[str] = None
                 active_ad_name: Optional[str] = None
-                # Seed from oldest known campaign creative so Pub #1 still has a video
-                seed_v, seed_t, seed_n = _creative_meta_for(video_url=None, ad_name=None)
-                active_video, active_thumb, active_ad_name = seed_v, seed_t, seed_n
 
-                for idx, pub in enumerate(pubs_asc):
+                for pub in pubs_asc:
                     pub_changes_sorted = sorted(
                         changes_by_pub_id.get(pub.id, []),
                         key=lambda c: (c.effective_at or c.created_at),
                     )
                     for ch in pub_changes_sorted:
                         cat = (ch.category or "").lower()
-                        if cat not in {"creative", "offer", "created"} and not (ch.video_url or ""):
-                            continue
                         ad_nm = _ad_name_from_summary(ch.summary)
-                        v_url, thumb, nm = _creative_meta_for(
-                            video_url=ch.video_url,
-                            ad_name=ad_nm,
-                        )
-                        if v_url or thumb or nm:
-                            active_video = v_url or active_video
-                            active_thumb = thumb or active_thumb
-                            active_ad_name = nm or active_ad_name
+                        if ch.video_url:
+                            vid = _video_id_from_url(ch.video_url)
+                            match = creative_by_video.get(vid) if vid else None
+                            video_changed = active_video != ch.video_url
+                            active_video = ch.video_url
+                            named = None
+                            for piece in ((ch.new_value or "") + " · " + (ch.previous_value or "")).split("·"):
+                                piece = piece.strip()
+                                lower = piece.lower()
+                                if lower.startswith("same video:") or lower.startswith("video:"):
+                                    named = piece.split(":", 1)[1].strip() or None
+                                    break
+                            if match:
+                                active_thumb = match.image_url or match.thumbnail_url
+                            elif video_changed:
+                                active_thumb = None
+                            active_ad_name = named or ad_nm or (match.ad_name if match else active_ad_name)
+                        elif cat in {"creative", "offer"} and ad_nm:
+                            active_ad_name = ad_nm
                     pub_creative_asc.append((active_video, active_thumb, active_ad_name))
 
                 # Store newest first (Publication N, ..., Publication 1)
@@ -2173,7 +2184,24 @@ async def build_lead_cohort_analysis(
             c_total_spend = c_spend_info["total_spend"]
             c_spend_estimated = c_spend_info["spend_estimated"]
 
+        def _sum_in_window(values: Dict[date, int]) -> int:
+            total = 0
+            q_end = min(win_to_d, ref_today) if win_to_d is not None else ref_today
+            for sp_d, val in values.items():
+                if win_from_d is not None and sp_d < win_from_d:
+                    continue
+                if q_end is not None and sp_d > q_end:
+                    continue
+                total += int(val or 0)
+            return total
+
+        c_meta_leads = _sum_in_window(meta_leads_by_mapping.get(c_mid, {})) if c_mid else 0
+        c_impressions = _sum_in_window(impressions_by_mapping.get(c_mid, {})) if c_mid else 0
+        c_clicks = _sum_in_window(clicks_by_mapping.get(c_mid, {})) if c_mid else 0
+        c_reach = _sum_in_window(reach_by_mapping.get(c_mid, {})) if c_mid else 0
+
         c_cpl = round(c_total_spend / n, 2) if (c_total_spend > 0 and n > 0) else None
+        c_meta_cpl = round(c_total_spend / c_meta_leads, 2) if (c_total_spend > 0 and c_meta_leads > 0) else None
         c_cost_per_appt = round(c_total_spend / appt_n, 2) if (c_total_spend > 0 and appt_n > 0) else None
         c_cost_per_sale = round(c_total_spend / conv_n, 2) if (c_total_spend > 0 and conv_n > 0) else None
 
@@ -2182,6 +2210,7 @@ async def build_lead_cohort_analysis(
                 campaign_mapping_id=str(c_mid) if c_mid else None,
                 campaign_name=c_name,
                 is_active=campaign_is_active_by_name.get(c_name, True),
+                meta_status=campaign_meta_status_by_name.get(c_name),
                 started_at=campaign_started_at_by_name.get(c_name),
                 brand_category=_infer_brand_category(c_name),
                 targeting_message=campaign_messages.get(c_name),
@@ -2193,6 +2222,11 @@ async def build_lead_cohort_analysis(
                 cpl=c_cpl,
                 cost_per_appt=c_cost_per_appt,
                 cost_per_sale=c_cost_per_sale,
+                meta_leads=c_meta_leads,
+                meta_cpl=c_meta_cpl,
+                impressions=c_impressions,
+                clicks=c_clicks,
+                reach=c_reach,
                 leads=n,
                 share_pct=_pct(n, total_leads),
                 worked=cb["worked"],

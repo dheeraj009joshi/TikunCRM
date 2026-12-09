@@ -74,6 +74,7 @@ import {
 import { useRole } from "@/hooks/use-role"
 import { useToast } from "@/hooks/use-toast"
 import apiClient from "@/lib/api-client"
+import { metaDeliveryStatus } from "@/lib/meta-campaign-status"
 import { cn } from "@/lib/utils"
 import {
     CampaignChangeComparison,
@@ -638,11 +639,12 @@ export default function CampaignDetailPage() {
                 return
             }
             const pendingFile = settingsPendingVideoFile
+            const metaOwnsStatus = campaign ? metaDeliveryStatus(campaign).fromMeta : false
             const updated = await updateCampaignAdvancedSettings(campaignId, {
                 display_name: formDisplayName.trim(),
                 dealership_id: formDealershipId || null,
                 owner_name: formOwnerName.trim() || null,
-                is_active: formStatus === "active",
+                ...(metaOwnsStatus ? {} : { is_active: formStatus === "active" }),
                 language: formLanguage,
                 started_at: formStartDate ? `${formStartDate}T00:00:00Z` : null,
                 ended_at: formEndDate ? `${formEndDate}T23:59:59Z` : null,
@@ -914,19 +916,23 @@ export default function CampaignDetailPage() {
                         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
                             {activeTab === "settings" ? "Update campaign details" : campaign.display_name}
                         </h1>
-                        {activeTab !== "settings" && (
+                        {activeTab !== "settings" && (() => {
+                            const delivery = metaDeliveryStatus(campaign)
+                            return (
                             <Badge
                                 variant="outline"
                                 className={cn(
                                     "rounded-full border-0 px-2.5 py-0.5 text-xs font-medium",
-                                    campaign.is_active
+                                    delivery.active
                                         ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                                         : "bg-muted text-muted-foreground"
                                 )}
+                                title={delivery.fromMeta ? "Status from Meta Ads" : undefined}
                             >
-                                {campaign.is_active ? "Active" : "Inactive"}
+                                {delivery.label}
                             </Badge>
-                        )}
+                            )
+                        })()}
                     </div>
                     <p className="mt-1 text-sm text-muted-foreground">
                         {activeTab === "settings"
@@ -1347,7 +1353,7 @@ export default function CampaignDetailPage() {
                                                   : "bg-muted-foreground"
                                         )}
                                     />
-                                    {leadIntake?.status_label || (campaign.is_active ? "Receiving" : "Paused")}
+                                    {leadIntake?.status_label || metaDeliveryStatus(campaign).label}
                                 </Badge>
                             </CardHeader>
                             <CardContent className="space-y-2.5 text-sm">
@@ -1373,6 +1379,15 @@ export default function CampaignDetailPage() {
                                         </span>
                                     </span>
                                 </div>
+                                {metaDeliveryStatus(campaign).fromMeta && (
+                                    <p className="text-xs text-muted-foreground">
+                                        Delivery status comes from Meta
+                                        {campaign.meta_status ? `: ${metaDeliveryStatus(campaign).label}` : ""}.
+                                        {leadIntake?.sheet_sync_active === false
+                                            ? " The Google Sheet connector is off and does not pause the campaign."
+                                            : ""}
+                                    </p>
+                                )}
                                 {isSuperAdmin && (
                                     <Link
                                         href="/settings/sync-sources"
@@ -2166,6 +2181,19 @@ export default function CampaignDetailPage() {
                                 <div className="grid grid-cols-2 gap-3">
                                     <div className="space-y-1.5">
                                         <Label htmlFor="camp-status">Status</Label>
+                                        {metaDeliveryStatus(campaign).fromMeta ? (
+                                            <div className="space-y-1">
+                                                <div
+                                                    id="camp-status"
+                                                    className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm"
+                                                >
+                                                    {metaDeliveryStatus(campaign).label}
+                                                </div>
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Set by Meta Ads. It updates when campaigns sync.
+                                                </p>
+                                            </div>
+                                        ) : (
                                         <Select
                                             disabled={!canEdit}
                                             value={formStatus}
@@ -2179,6 +2207,7 @@ export default function CampaignDetailPage() {
                                                 <SelectItem value="inactive">Inactive</SelectItem>
                                             </SelectContent>
                                         </Select>
+                                        )}
                                     </div>
                                     <div className="space-y-1.5">
                                         <Label htmlFor="camp-lang">Lead language</Label>

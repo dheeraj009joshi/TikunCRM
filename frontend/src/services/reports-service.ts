@@ -464,6 +464,7 @@ export interface CampaignMatrixRow {
     campaign_mapping_id?: string | null;
     campaign_name: string;
     is_active?: boolean;
+    meta_status?: string | null;
     started_at?: string | null;
     brand_category?: string;
     targeting_message?: string | null;
@@ -475,6 +476,11 @@ export interface CampaignMatrixRow {
     cpl?: number | null;
     cost_per_appt?: number | null;
     cost_per_sale?: number | null;
+    meta_leads?: number;
+    meta_cpl?: number | null;
+    impressions?: number;
+    clicks?: number;
+    reach?: number;
     leads: number;
     share_pct: number;
     worked: number;

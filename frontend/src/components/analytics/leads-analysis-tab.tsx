@@ -89,6 +89,13 @@ import {
 import { Checkbox } from "@/components/ui/checkbox"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { AdvancedFiltersMenu, FilterField } from "@/components/ui/filter-bar"
+import {
+    SectionLoadingOverlay,
+    SectionTimeFilter,
+    formatSectionPeriod,
+    type SectionDateRange,
+} from "@/components/analytics/section-time-filter"
+import { metaDeliveryStatus } from "@/lib/meta-campaign-status"
 import { cn } from "@/lib/utils"
 import Link from "next/link"
 import {
@@ -953,7 +960,8 @@ export function LeadsAnalysisTab({
 
     const [campaigns, setCampaigns] = React.useState<string[]>([])
     const [selectedBrand, setSelectedBrand] = React.useState<string | null>(null)
-    const [campaignStatusFilter, setCampaignStatusFilter] = React.useState<"all" | "active" | "inactive">("all")
+    const [campaignStatusFilter, setCampaignStatusFilter] = React.useState<"all" | "active" | "inactive">("active")
+    const [campaignMetricMode, setCampaignMetricMode] = React.useState<"crm" | "meta">("crm")
     const [expandedCampaigns, setExpandedCampaigns] = React.useState<Set<string>>(new Set())
     const [expandedPublications, setExpandedPublications] = React.useState<Set<string>>(new Set())
     const [expandedPubLeads, setExpandedPubLeads] = React.useState<Set<string>>(new Set())
@@ -983,6 +991,16 @@ export function LeadsAnalysisTab({
     const [mapError, setMapError] = React.useState<string | null>(null)
     const [exportingPdf, setExportingPdf] = React.useState<boolean>(false)
     const cohortReportRef = React.useRef<HTMLDivElement | null>(null)
+
+    type SectionKey = "cohort" | "bdc" | "campaigns" | "partners"
+    const [sectionRanges, setSectionRanges] = React.useState<Record<SectionKey, SectionDateRange | null>>({
+        cohort: null,
+        bdc: null,
+        campaigns: null,
+        partners: null,
+    })
+    const [sectionData, setSectionData] = React.useState<Partial<Record<SectionKey, LeadCohortAnalysisResponse>>>({})
+    const [sectionLoading, setSectionLoading] = React.useState<Partial<Record<SectionKey, boolean>>>({})
 
     const handleDateModeChange = (mode: CohortDateMode) => {
         setDateMode(mode)
@@ -1045,6 +1063,10 @@ export function LeadsAnalysisTab({
         setError(null)
         setMapLoading(true)
         setMapError(null)
+        // Main refresh resets section overrides so they don't show stale ranges
+        setSectionRanges({ cohort: null, bdc: null, campaigns: null, partners: null })
+        setSectionData({})
+        setSectionLoading({})
         const cohortFilters = buildQueryFilters()
         const mapParams = {
             date_from: cohortFilters.date_from,
@@ -1112,16 +1134,65 @@ export function LeadsAnalysisTab({
         return "Selected period"
     }, [dateMode, singleDate, dateFrom, dateTo])
 
+    const fetchSectionData = React.useCallback(
+        async (key: SectionKey, range: SectionDateRange | null) => {
+            setSectionRanges((prev) => ({ ...prev, [key]: range }))
+            if (!range) {
+                setSectionData((prev) => {
+                    const next = { ...prev }
+                    delete next[key]
+                    return next
+                })
+                setSectionLoading((prev) => ({ ...prev, [key]: false }))
+                return
+            }
+            setSectionLoading((prev) => ({ ...prev, [key]: true }))
+            try {
+                const tz = dealershipTimezone || DEFAULT_TIMEZONE
+                const base = buildQueryFilters()
+                const date_from =
+                    range.mode === "single"
+                        ? getDayStartIsoInTimezone(range.singleDate, tz)
+                        : getDayStartIsoInTimezone(range.dateFrom, tz)
+                const date_to =
+                    range.mode === "single"
+                        ? getDayEndIsoInTimezone(range.singleDate, tz)
+                        : getDayEndIsoInTimezone(range.dateTo, tz)
+                const res = await ReportsService.getLeadsCohortAnalysis({
+                    ...base,
+                    date_from,
+                    date_to,
+                })
+                setSectionData((prev) => ({ ...prev, [key]: res }))
+            } catch {
+                setError("Failed to load section data for the selected time range")
+            } finally {
+                setSectionLoading((prev) => ({ ...prev, [key]: false }))
+            }
+        },
+        [buildQueryFilters, dealershipTimezone]
+    )
+
+    // Non-null when `data` is loaded (section overrides fall back to main response)
+    const cohortView = (sectionData.cohort || data)!
+    const bdcView = (sectionData.bdc || data)!
+    const campaignsView = (sectionData.campaigns || data)!
+    const partnersView = (sectionData.partners || data)!
+    const cohortPeriod = formatSectionPeriod(sectionRanges.cohort, periodLabel)
+    const bdcPeriod = formatSectionPeriod(sectionRanges.bdc, periodLabel)
+    const campaignsPeriod = formatSectionPeriod(sectionRanges.campaigns, periodLabel)
+    const partnersPeriod = formatSectionPeriod(sectionRanges.partners, periodLabel)
+
     const campaignStatusCounts = React.useMemo(() => {
-        const all = data?.campaigns || []
+        const all = (campaignsView || data)?.campaigns || []
         const active = all.filter((c) => c.is_active !== false).length
         const inactive = all.length - active
         return { all: all.length, active, inactive }
-    }, [data])
+    }, [campaignsView, data])
 
     const sortedCampaigns = React.useMemo(() => {
-        if (!data) return []
-        let list = [...data.campaigns]
+        if (!campaignsView) return []
+        let list = [...campaignsView.campaigns]
         if (campaignStatusFilter === "active") {
             list = list.filter((c) => c.is_active !== false)
         } else if (campaignStatusFilter === "inactive") {
@@ -1141,7 +1212,7 @@ export function LeadsAnalysisTab({
             return campaignSortAsc ? na - nb : nb - na
         })
         return list
-    }, [data, selectedBrand, campaignStatusFilter, campaignSort, campaignSortAsc])
+    }, [campaignsView, selectedBrand, campaignStatusFilter, campaignSort, campaignSortAsc])
 
     const toggleExpandCampaign = (name: string, newestPubId?: string | null) => {
         setExpandedCampaigns((prev) => {
@@ -1172,10 +1243,11 @@ export function LeadsAnalysisTab({
     }
 
     const availableBrands = React.useMemo(() => {
-        if (!data) return []
-        if (data.available_brands && data.available_brands.length > 0) return data.available_brands
-        return Array.from(new Set(data.campaigns.map((c) => c.brand_category || "General"))).sort()
-    }, [data])
+        const src = campaignsView || data
+        if (!src) return []
+        if (src.available_brands && src.available_brands.length > 0) return src.available_brands
+        return Array.from(new Set(src.campaigns.map((c) => c.brand_category || "General"))).sort()
+    }, [campaignsView, data])
 
     const toggleCampaignSort = (col: keyof CampaignMatrixRow) => {
         if (campaignSort === col) {
@@ -1187,8 +1259,9 @@ export function LeadsAnalysisTab({
     }
 
     const visibleBdcAgents = React.useMemo(() => {
-        if (!data) return []
-        const filtered = data.bdc_agents.filter(
+        const src = bdcView || data
+        if (!src) return []
+        const filtered = src.bdc_agents.filter(
             (b) => b.user_name.trim().toLowerCase() !== "dheeraj joshi"
         )
         if (showInactiveBdc) return filtered
@@ -1196,9 +1269,9 @@ export function LeadsAnalysisTab({
             (b) => b.leads_worked > 0 || b.calls_made > 0 || b.appts_scheduled > 0 || b.notes_added > 0
         )
         return active.length > 0 ? active : filtered
-    }, [data, showInactiveBdc])
+    }, [bdcView, data, showInactiveBdc])
 
-    const hiddenBdcCount = (data?.bdc_agents.length ?? 0) - visibleBdcAgents.length
+    const hiddenBdcCount = ((bdcView || data)?.bdc_agents.length ?? 0) - visibleBdcAgents.length
 
     const selectedStoreNames = React.useMemo(
         () =>
@@ -1503,17 +1576,19 @@ export function LeadsAnalysisTab({
                 <div className="flex items-center justify-center py-20">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                 </div>
-            ) : data ? (
+            ) : data && cohortView ? (
                 <>
-                    <div ref={cohortReportRef} className="space-y-6">
+                    <div ref={cohortReportRef} className="relative space-y-6">
+                    <SectionLoadingOverlay show={loading} label="Updating analysis…" />
                     {/* Section 1: Lead Cohort KPI Strip */}
-                    <div className="space-y-3">
+                    <div className="relative space-y-3">
+                        <SectionLoadingOverlay show={Boolean(sectionLoading.cohort)} label="Updating this section…" />
                         <div data-pdf-section className="space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <h2 className="text-lg font-semibold">Lead Cohort Overview</h2>
                                 <p className="text-xs text-muted-foreground">
-                                    Leads from {periodLabel}, midnight to midnight in {browserTimezone}.
+                                    Leads from {cohortPeriod}, midnight to midnight in {browserTimezone}.
                                     {includeReturning
                                         ? " Includes people who already existed and submitted again."
                                         : " Repeat submissions are not included."}
@@ -1521,21 +1596,29 @@ export function LeadsAnalysisTab({
                                         ? " Interested counts the current stage only."
                                         : " Interested counts anyone who was ever marked interested."}
                                     {" "}Dealership clock is {dealershipTimezone}.
+                                    {sectionRanges.cohort ? " · Section time filter active." : ""}
                                 </p>
                             </div>
-                            <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                            <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap justify-end">
+                                <SectionTimeFilter
+                                    value={sectionRanges.cohort}
+                                    onChange={(next) => fetchSectionData("cohort", next)}
+                                    mainPeriodLabel={periodLabel}
+                                    timezone={dealershipTimezone || DEFAULT_TIMEZONE}
+                                    loading={Boolean(sectionLoading.cohort)}
+                                />
                                 <span className="inline-flex items-center gap-1">
                                     <Clock className="h-3.5 w-3.5" />
                                     Median speed-to-lead:{" "}
                                     <strong className="text-foreground">
-                                        {formatMinutes(data.summary.median_speed_to_lead_minutes)}
+                                        {formatMinutes(cohortView.summary.median_speed_to_lead_minutes)}
                                     </strong>
                                 </span>
                                 <span>
                                     Avg days to appt:{" "}
                                     <strong className="text-foreground">
-                                        {data.summary.avg_days_to_appointment !== null && data.summary.avg_days_to_appointment !== undefined
-                                            ? `${data.summary.avg_days_to_appointment}d`
+                                        {cohortView.summary.avg_days_to_appointment !== null && cohortView.summary.avg_days_to_appointment !== undefined
+                                            ? `${cohortView.summary.avg_days_to_appointment}d`
                                             : "—"}
                                     </strong>
                                 </span>
@@ -1545,88 +1628,88 @@ export function LeadsAnalysisTab({
                         <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
                             <KpiTile
                                 title="Customers"
-                                value={data.summary.total_leads}
-                                pct={data.summary.total_leads > 0 ? 100 : 0}
-                                sub={`${data.summary.active_leads} active · ${data.summary.lost_leads} lost (${formatPct(data.summary.lost_pct)})`}
+                                value={cohortView.summary.total_leads}
+                                pct={cohortView.summary.total_leads > 0 ? 100 : 0}
+                                sub={`${cohortView.summary.active_leads} active · ${cohortView.summary.lost_leads} lost (${formatPct(cohortView.summary.lost_pct)})`}
                                 icon={Users}
                                 accent="primary"
                                 onClick={() => openDrill("total", "Customers")}
                             />
                             <KpiTile
                                 title="Worked / Contacted"
-                                value={data.summary.worked_leads}
-                                pct={data.summary.worked_pct}
-                                sub={`${data.summary.untouched_leads} untouched (${formatPct(data.summary.untouched_pct)})`}
+                                value={cohortView.summary.worked_leads}
+                                pct={cohortView.summary.worked_pct}
+                                sub={`${cohortView.summary.untouched_leads} untouched (${formatPct(cohortView.summary.untouched_pct)})`}
                                 icon={PhoneCall}
-                                accent={data.summary.untouched_pct > 15 ? "warn" : "good"}
+                                accent={cohortView.summary.untouched_pct > 15 ? "warn" : "good"}
                                 onClick={() => openDrill("worked", "Worked / Contacted")}
                             />
                             <KpiTile
                                 title="Interested / Engaged"
-                                value={data.summary.interested_leads}
-                                pct={data.summary.interested_pct}
-                                sub={`${formatPct(data.summary.interested_of_worked_pct)} of worked leads`}
+                                value={cohortView.summary.interested_leads}
+                                pct={cohortView.summary.interested_pct}
+                                sub={`${formatPct(cohortView.summary.interested_of_worked_pct)} of worked leads`}
                                 icon={TrendingUp}
                                 onClick={() => openDrill("interested", "Interested / Engaged")}
                             />
                             <KpiTile
                                 title="Stips Uploaded"
-                                value={data.summary.stips_leads}
-                                pct={data.summary.stips_pct}
-                                sub={`${formatPct(data.summary.stips_of_interested_pct)} of interested`}
+                                value={cohortView.summary.stips_leads}
+                                pct={cohortView.summary.stips_pct}
+                                sub={`${formatPct(cohortView.summary.stips_of_interested_pct)} of interested`}
                                 icon={FileCheck}
                                 onClick={() => openDrill("stips", "Stips Uploaded")}
                             />
                             <KpiTile
                                 title="Sent to Partner Store"
-                                value={data.summary.partner_sent_leads}
-                                pct={data.summary.partner_sent_pct}
+                                value={cohortView.summary.partner_sent_leads}
+                                pct={cohortView.summary.partner_sent_pct}
                                 sub="Connected to a partner dealership"
                                 icon={Store}
                                 onClick={() => openDrill("partner_sent", "Sent to Partner Store")}
                             />
                             <KpiTile
                                 title="Appointment Set"
-                                value={data.summary.appointment_set_leads}
-                                pct={data.summary.appointment_set_pct}
+                                value={cohortView.summary.appointment_set_leads}
+                                pct={cohortView.summary.appointment_set_pct}
                                 sub={`${data.appointments.total_appointments} total appts booked`}
                                 icon={CalendarCheck}
                                 onClick={() => openDrill("appt_set", "Appointment Set")}
                             />
                             <KpiTile
                                 title="Showed Up (Arrived)"
-                                value={data.summary.showed_up_leads}
-                                pct={data.summary.show_rate_pct}
-                                sub={`Show rate of appt set · ${formatPct(data.summary.showed_up_pct)} of leads`}
+                                value={cohortView.summary.showed_up_leads}
+                                pct={cohortView.summary.show_rate_pct}
+                                sub={`Show rate of appt set · ${formatPct(cohortView.summary.showed_up_pct)} of leads`}
                                 icon={UserCheck}
                                 accent="good"
                                 onClick={() => openDrill("showed_up", "Showed Up (Arrived)")}
                             />
                             <KpiTile
                                 title="No Show"
-                                value={data.summary.no_show_leads}
-                                pct={data.summary.no_show_pct}
+                                value={cohortView.summary.no_show_leads}
+                                pct={cohortView.summary.no_show_pct}
                                 sub="% of leads with appointment set"
                                 icon={AlertCircle}
-                                accent={data.summary.no_show_pct > 35 ? "warn" : "default"}
+                                accent={cohortView.summary.no_show_pct > 35 ? "warn" : "default"}
                                 onClick={() => openDrill("no_show", "No Show")}
                             />
                             <KpiTile
                                 title="Converted / Sold"
-                                value={data.summary.converted_leads}
-                                pct={data.summary.converted_pct}
-                                sub={`Close rate of showed up: ${formatPct(data.summary.close_rate_of_showed_pct)}`}
+                                value={cohortView.summary.converted_leads}
+                                pct={cohortView.summary.converted_pct}
+                                sub={`Close rate of showed up: ${formatPct(cohortView.summary.close_rate_of_showed_pct)}`}
                                 icon={CheckCircle2}
                                 accent="good"
                                 onClick={() => openDrill("converted", "Converted / Sold")}
                             />
                             <KpiTile
                                 title="Untouched Leads"
-                                value={data.summary.untouched_leads}
-                                pct={data.summary.untouched_pct}
+                                value={cohortView.summary.untouched_leads}
+                                pct={cohortView.summary.untouched_pct}
                                 sub="No call, note, or message yet"
                                 icon={AlertCircle}
-                                accent={data.summary.untouched_leads > 0 ? "bad" : "good"}
+                                accent={cohortView.summary.untouched_leads > 0 ? "bad" : "good"}
                                 onClick={() => openDrill("untouched", "Untouched Leads")}
                             />
                         </div>
@@ -1641,7 +1724,7 @@ export function LeadsAnalysisTab({
                                 </CardDescription>
                             </CardHeader>
                             <CardContent className="space-y-2.5">
-                                {data.funnel.map((step) => (
+                                {cohortView.funnel.map((step) => (
                                     <button
                                         key={step.key}
                                         type="button"
@@ -1692,9 +1775,9 @@ export function LeadsAnalysisTab({
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent>
-                                    {data.campaigns.length > 0 ? (
+                                    {cohortView.campaigns.length > 0 ? (
                                         <AnalyticsBarChart
-                                            data={data.campaigns.slice(0, 7).map((c) => ({
+                                            data={cohortView.campaigns.slice(0, 7).map((c) => ({
                                                 Campaign: c.campaign_name.length > 18 ? `${c.campaign_name.slice(0, 17)}…` : c.campaign_name,
                                                 Customers: c.leads,
                                                 "Appt Set": c.appt_set,
@@ -1718,7 +1801,7 @@ export function LeadsAnalysisTab({
                                     <CardDescription>Share of incoming customers across campaign brands</CardDescription>
                                 </CardHeader>
                                 <CardContent>
-                                    {data.campaigns.length > 0 ? (
+                                    {cohortView.campaigns.length > 0 ? (
                                         <AnalyticsDonutChart
                                             data={Object.entries(
                                                 data.campaigns.reduce<Record<string, number>>((acc, c) => {
@@ -1746,7 +1829,7 @@ export function LeadsAnalysisTab({
                                 </CardHeader>
                                 <CardContent>
                                     <AnalyticsDonutChart
-                                        data={data.stages.map((st) => ({
+                                        data={cohortView.stages.map((st) => ({
                                             name: st.display_name,
                                             value: st.count,
                                             color: st.color || undefined,
@@ -1816,7 +1899,8 @@ export function LeadsAnalysisTab({
                     </Card>
 
                     {/* Section 2: Team & BDC Productivity Matrix */}
-                    <Card data-pdf-section>
+                    <Card data-pdf-section className="relative">
+                        <SectionLoadingOverlay show={Boolean(sectionLoading.bdc)} label="Updating this section…" />
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div>
@@ -1828,9 +1912,18 @@ export function LeadsAnalysisTab({
                                         {bdcMode === "activity"
                                             ? "Calls, notes, and appointments each team member (BDC, managers, admins, salespersons) logged during this period. Sold is the cohort leads marked converted."
                                             : "Each team member's work on leads that arrived during this period. Sold is those cohort leads marked converted."}
+                                        {" "}Period: {bdcPeriod}
+                                        {sectionRanges.bdc ? " · Section time filter active." : ""}
                                     </CardDescription>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
+                                    <SectionTimeFilter
+                                        value={sectionRanges.bdc}
+                                        onChange={(next) => fetchSectionData("bdc", next)}
+                                        mainPeriodLabel={periodLabel}
+                                        timezone={dealershipTimezone || DEFAULT_TIMEZONE}
+                                        loading={Boolean(sectionLoading.bdc)}
+                                    />
                                     <div className="inline-flex rounded-md border bg-muted p-0.5 text-xs">
                                         <button
                                             type="button"
@@ -1983,59 +2076,59 @@ export function LeadsAnalysisTab({
                                                     </TableRow>
                                                 ))}
                                                 <TableRow className="bg-muted/60 font-semibold border-t-2">
-                                                    <TableCell>{data.bdc_totals.user_name}</TableCell>
+                                                    <TableCell>{bdcView.bdc_totals.user_name}</TableCell>
                                                     <TableCell className="text-right tabular-nums">
-                                                        {data.bdc_totals.leads_worked.toLocaleString()}
+                                                        {bdcView.bdc_totals.leads_worked.toLocaleString()}
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums">
-                                                        {data.bdc_totals.calls_made.toLocaleString()}
+                                                        {bdcView.bdc_totals.calls_made.toLocaleString()}
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
-                                                            count={data.bdc_totals.connected_calls}
-                                                            pct={data.bdc_totals.connect_rate_pct}
+                                                            count={bdcView.bdc_totals.connected_calls}
+                                                            pct={bdcView.bdc_totals.connect_rate_pct}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums text-xs">
-                                                        {formatDuration(data.bdc_totals.avg_call_duration_seconds)}
+                                                        {formatDuration(bdcView.bdc_totals.avg_call_duration_seconds)}
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums">
-                                                        {data.bdc_totals.notes_added.toLocaleString()}
+                                                        {bdcView.bdc_totals.notes_added.toLocaleString()}
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums text-xs">
-                                                        {data.bdc_totals.touches_total.toLocaleString()} ({data.bdc_totals.avg_touches_per_lead.toFixed(1)})
+                                                        {bdcView.bdc_totals.touches_total.toLocaleString()} ({bdcView.bdc_totals.avg_touches_per_lead.toFixed(1)})
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums text-xs">
-                                                        {formatMinutes(data.bdc_totals.median_speed_to_lead_minutes)}
+                                                        {formatMinutes(bdcView.bdc_totals.median_speed_to_lead_minutes)}
                                                     </TableCell>
                                                     <TableCell className="text-right tabular-nums">
-                                                        {data.bdc_totals.stips_leads.toLocaleString()}
+                                                        {bdcView.bdc_totals.stips_leads.toLocaleString()}
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
-                                                            count={data.bdc_totals.appts_scheduled}
-                                                            pct={data.bdc_totals.appt_set_rate_pct}
-                                                            tone={metricTone("appt_set", data.bdc_totals.appt_set_rate_pct, data.bdc_totals.leads_worked)}
+                                                            count={bdcView.bdc_totals.appts_scheduled}
+                                                            pct={bdcView.bdc_totals.appt_set_rate_pct}
+                                                            tone={metricTone("appt_set", bdcView.bdc_totals.appt_set_rate_pct, bdcView.bdc_totals.leads_worked)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
-                                                            count={data.bdc_totals.appts_arrived}
-                                                            pct={data.bdc_totals.show_rate_pct}
-                                                            tone={metricTone("showed", data.bdc_totals.show_rate_pct, data.bdc_totals.appts_scheduled)}
+                                                            count={bdcView.bdc_totals.appts_arrived}
+                                                            pct={bdcView.bdc_totals.show_rate_pct}
+                                                            tone={metricTone("showed", bdcView.bdc_totals.show_rate_pct, bdcView.bdc_totals.appts_scheduled)}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
-                                                            count={data.bdc_totals.appts_no_show}
-                                                            pct={data.bdc_totals.no_show_rate_pct}
+                                                            count={bdcView.bdc_totals.appts_no_show}
+                                                            pct={bdcView.bdc_totals.no_show_rate_pct}
                                                         />
                                                     </TableCell>
                                                     <TableCell className="text-right">
                                                         <CountWithPct
-                                                            count={data.bdc_totals.sold_leads}
-                                                            pct={data.bdc_totals.sold_rate_pct}
-                                                            tone={metricTone("sold", data.bdc_totals.sold_rate_pct, data.bdc_totals.leads_worked)}
+                                                            count={bdcView.bdc_totals.sold_leads}
+                                                            pct={bdcView.bdc_totals.sold_rate_pct}
+                                                            tone={metricTone("sold", bdcView.bdc_totals.sold_rate_pct, bdcView.bdc_totals.leads_worked)}
                                                         />
                                                     </TableCell>
                                                 </TableRow>
@@ -2048,7 +2141,8 @@ export function LeadsAnalysisTab({
                     </Card>
 
                     {/* Section 3: Campaign Performance Matrix */}
-                    <Card data-pdf-section>
+                    <Card data-pdf-section className="relative">
+                        <SectionLoadingOverlay show={Boolean(sectionLoading.campaigns)} label="Updating this section…" />
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
@@ -2058,18 +2152,54 @@ export function LeadsAnalysisTab({
                                     </CardTitle>
                                     <CardDescription className="mt-0.5">
                                         Expand a campaign to see each publication, its results, the changes in that push, and the leads.
+                                        {" "}Showing {campaignMetricMode === "meta" ? "Meta delivery" : "CRM funnel"} metrics.
+                                        {" "}Period: {campaignsPeriod}
+                                        {sectionRanges.campaigns ? " · Section time filter active." : ""}
                                     </CardDescription>
                                 </div>
-                                {campaigns.length > 0 && (
-                                    <Badge variant="secondary" className="gap-1">
-                                        {campaigns.length === 1 ? `Campaign: ${campaigns[0]}` : `${campaigns.length} campaigns`}
-                                        <button type="button" onClick={() => setCampaigns([])} aria-label="Clear campaign filter">
-                                            <X className="h-3 w-3" />
-                                        </button>
-                                    </Badge>
-                                )}
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <SectionTimeFilter
+                                        value={sectionRanges.campaigns}
+                                        onChange={(next) => fetchSectionData("campaigns", next)}
+                                        mainPeriodLabel={periodLabel}
+                                        timezone={dealershipTimezone || DEFAULT_TIMEZONE}
+                                        loading={Boolean(sectionLoading.campaigns)}
+                                    />
+                                    {campaigns.length > 0 && (
+                                        <Badge variant="secondary" className="gap-1">
+                                            {campaigns.length === 1 ? `Campaign: ${campaigns[0]}` : `${campaigns.length} campaigns`}
+                                            <button type="button" onClick={() => setCampaigns([])} aria-label="Clear campaign filter">
+                                                <X className="h-3 w-3" />
+                                            </button>
+                                        </Badge>
+                                    )}
+                                </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs text-muted-foreground mr-1">Metrics:</span>
+                                    {(
+                                        [
+                                            { key: "crm", label: "CRM" },
+                                            { key: "meta", label: "Meta" },
+                                        ] as const
+                                    ).map((opt) => (
+                                        <Button
+                                            key={opt.key}
+                                            type="button"
+                                            size="sm"
+                                            variant={campaignMetricMode === opt.key ? "default" : "outline"}
+                                            className="h-6 px-2.5 text-xs"
+                                            onClick={() => {
+                                                setCampaignMetricMode(opt.key)
+                                                setCampaignSort(opt.key === "meta" ? "total_spend" : "leads")
+                                                setCampaignSortAsc(false)
+                                            }}
+                                        >
+                                            {opt.label}
+                                        </Button>
+                                    ))}
+                                </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="text-xs text-muted-foreground mr-1">Status:</span>
                                     {(
@@ -2148,60 +2278,93 @@ export function LeadsAnalysisTab({
                                                     Campaign <ArrowUpDown className="h-3 w-3" />
                                                 </button>
                                             </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("leads")}>
-                                                    Leads <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("daily_budget")}>
-                                                    Budget <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("total_spend")}>
-                                                    Spend <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("cpl")}>
-                                                    CPL <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">Worked</TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("interested_pct")}>
-                                                    Interested <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("stips")}>
-                                                    Stips <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">Sent</TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("appt_set")}>
-                                                    Appt Set <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("show_rate_pct")}>
-                                                    Showed <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">No Show</TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">
-                                                <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("converted")}>
-                                                    Sold <ArrowUpDown className="h-3 w-3" />
-                                                </button>
-                                            </TableHead>
-                                            <TableHead className="text-right whitespace-nowrap">Lost</TableHead>
+                                            {campaignMetricMode === "meta" ? (
+                                                <>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("daily_budget")}>
+                                                            Budget <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("total_spend")}>
+                                                            Spend <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("impressions")}>
+                                                            Impr <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("reach")}>
+                                                            Reach <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("clicks")}>
+                                                            Clicks <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap" title="Clicks ÷ impressions">CTR</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap" title="Spend ÷ clicks">CPC</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap" title="Spend per 1,000 impressions">CPM</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap" title="Form fills reported by Meta">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("meta_leads")}>
+                                                            Meta Leads <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap" title="Spend ÷ Meta leads">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("meta_cpl")}>
+                                                            Meta CPL <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <TableHead className="text-right whitespace-nowrap" title="Unique leads in TikunCRM">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("leads")}>
+                                                            Leads <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">Worked</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("interested_pct")}>
+                                                            Interested <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("stips")}>
+                                                            Stips <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">Sent</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("appt_set")}>
+                                                            Appt Set <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("show_rate_pct")}>
+                                                            Showed <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">No Show</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("converted")}>
+                                                            Sold <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">Lost</TableHead>
+                                                </>
+                                            )}
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
                                         {sortedCampaigns.length === 0 ? (
-                                            <TableEmpty title="No leads in this period" description="Try expanding the date range or clearing filters." />
+                                            <TableEmpty
+                                                title={campaignStatusFilter === "active" ? "No active campaigns" : "No campaigns in this period"}
+                                                description="Try another status, a wider date range, or clear the brand filter."
+                                            />
                                         ) : (
                                             sortedCampaigns.map((row) => {
                                                 const isExpanded = expandedCampaigns.has(row.campaign_name)
@@ -2214,6 +2377,14 @@ export function LeadsAnalysisTab({
                                                         return iso.slice(0, 10)
                                                     }
                                                 }
+                                                const impressions = row.impressions ?? 0
+                                                const clicks = row.clicks ?? 0
+                                                const reach = row.reach ?? 0
+                                                const metaLeads = row.meta_leads ?? 0
+                                                const spend = row.total_spend ?? 0
+                                                const ctr = impressions > 0 ? (clicks / impressions) * 100 : null
+                                                const cpc = clicks > 0 && spend > 0 ? spend / clicks : null
+                                                const cpm = impressions > 0 && spend > 0 ? (spend / impressions) * 1000 : null
                                                 return (
                                                 <React.Fragment key={row.campaign_name}>
                                                 <TableRow
@@ -2256,7 +2427,13 @@ export function LeadsAnalysisTab({
                                                                                 ? "bg-muted-foreground/40"
                                                                                 : "bg-emerald-500"
                                                                         )}
-                                                                        title={row.is_active === false ? "Inactive / past campaign" : "Active campaign"}
+                                                                        title={
+                                                                            row.meta_status
+                                                                                ? `Meta: ${metaDeliveryStatus({ meta_status: row.meta_status, is_active: row.is_active !== false }).label}`
+                                                                                : row.is_active === false
+                                                                                  ? "Inactive campaign"
+                                                                                  : "Active campaign"
+                                                                        }
                                                                     />
                                                                     <span
                                                                         className={cn(
@@ -2271,7 +2448,12 @@ export function LeadsAnalysisTab({
                                                                             variant="secondary"
                                                                             className="text-[10px] px-1.5 py-0 h-4 shrink-0 bg-muted text-muted-foreground border-0"
                                                                         >
-                                                                            Inactive
+                                                                            {row.meta_status
+                                                                                ? metaDeliveryStatus({
+                                                                                      meta_status: row.meta_status,
+                                                                                      is_active: false,
+                                                                                  }).label
+                                                                                : "Inactive"}
                                                                         </Badge>
                                                                     )}
                                                                     {row.brand_category && (
@@ -2290,99 +2472,121 @@ export function LeadsAnalysisTab({
                                                             </div>
                                                         </div>
                                                     </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct count={row.leads} pct={row.share_pct} />
-                                                    </TableCell>
-                                                    <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
-                                                        {row.daily_budget != null ? (
-                                                            <span className="font-medium text-foreground">
-                                                                {fmtMoney(row.daily_budget, row.currency)}
-                                                                <span className="text-[10px] text-muted-foreground">/d</span>
-                                                            </span>
-                                                        ) : (
-                                                            <span className="text-muted-foreground">—</span>
-                                                        )}
-                                                    </TableCell>
-                                                    <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
-                                                        {(row.total_spend ?? 0) > 0 ? (
-                                                            <div className="font-medium text-foreground">
-                                                                {fmtMoney(row.total_spend, row.currency)}
-                                                                {row.spend_estimated && (
-                                                                    <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                    {campaignMetricMode === "meta" ? (
+                                                        <>
+                                                            <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                                {row.daily_budget != null ? (
+                                                                    <span className="font-medium text-foreground">
+                                                                        {fmtMoney(row.daily_budget, row.currency)}
+                                                                        <span className="text-[10px] text-muted-foreground">/d</span>
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-muted-foreground">—</span>
                                                                 )}
-                                                            </div>
-                                                        ) : (
-                                                            <span className="text-muted-foreground">—</span>
-                                                        )}
-                                                    </TableCell>
-                                                    <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
-                                                        {row.cpl != null ? (
-                                                            <span className="font-semibold text-foreground">
-                                                                {fmtMoney(row.cpl, row.currency)}
-                                                            </span>
-                                                        ) : (
-                                                            <span className="text-muted-foreground">—</span>
-                                                        )}
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.worked}
-                                                            pct={row.worked_pct}
-                                                            tone={metricTone("worked", row.worked_pct, row.leads)}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.interested}
-                                                            pct={row.interested_pct}
-                                                            tone={metricTone("interested", row.interested_pct, row.leads)}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct count={row.stips} pct={row.stips_pct} />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.partner_sent}
-                                                            pct={row.partner_sent_pct}
-                                                            tone={metricTone("partner_sent", row.partner_sent_pct, row.leads)}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.appt_set}
-                                                            pct={row.appt_set_pct}
-                                                            tone={metricTone("appt_set", row.appt_set_pct, row.leads)}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.showed_up}
-                                                            pct={row.show_rate_pct}
-                                                            tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.no_show}
-                                                            pct={row.no_show_pct}
-                                                            tone={row.no_show_pct >= 40 ? "bad" : "neutral"}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct
-                                                            count={row.converted}
-                                                            pct={row.converted_pct}
-                                                            tone={metricTone("sold", row.converted_pct, row.leads)}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <CountWithPct count={row.lost} pct={row.lost_pct} />
-                                                    </TableCell>
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                                {spend > 0 ? (
+                                                                    <div className="font-medium text-foreground">
+                                                                        {fmtMoney(spend, row.currency)}
+                                                                        {row.spend_estimated && (
+                                                                            <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                                        )}
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className="text-muted-foreground">—</span>
+                                                                )}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs">
+                                                                {impressions > 0 ? impressions.toLocaleString() : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs">
+                                                                {reach > 0 ? reach.toLocaleString() : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs">
+                                                                {clicks > 0 ? clicks.toLocaleString() : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs">
+                                                                {ctr != null ? `${ctr.toFixed(2)}%` : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs">
+                                                                {cpc != null ? fmtMoney(cpc, row.currency) : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs">
+                                                                {cpm != null ? fmtMoney(cpm, row.currency) : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs font-medium">
+                                                                {metaLeads > 0 ? metaLeads.toLocaleString() : "—"}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums text-xs font-semibold">
+                                                                {row.meta_cpl != null ? fmtMoney(row.meta_cpl, row.currency) : "—"}
+                                                            </TableCell>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct count={row.leads} pct={row.share_pct} />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.worked}
+                                                                    pct={row.worked_pct}
+                                                                    tone={metricTone("worked", row.worked_pct, row.leads)}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.interested}
+                                                                    pct={row.interested_pct}
+                                                                    tone={metricTone("interested", row.interested_pct, row.leads)}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct count={row.stips} pct={row.stips_pct} />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.partner_sent}
+                                                                    pct={row.partner_sent_pct}
+                                                                    tone={metricTone("partner_sent", row.partner_sent_pct, row.leads)}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.appt_set}
+                                                                    pct={row.appt_set_pct}
+                                                                    tone={metricTone("appt_set", row.appt_set_pct, row.leads)}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.showed_up}
+                                                                    pct={row.show_rate_pct}
+                                                                    tone={metricTone("showed", row.show_rate_pct, row.appt_set)}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.no_show}
+                                                                    pct={row.no_show_pct}
+                                                                    tone={row.no_show_pct >= 40 ? "bad" : "neutral"}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct
+                                                                    count={row.converted}
+                                                                    pct={row.converted_pct}
+                                                                    tone={metricTone("sold", row.converted_pct, row.leads)}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <CountWithPct count={row.lost} pct={row.lost_pct} />
+                                                            </TableCell>
+                                                        </>
+                                                    )}
                                                 </TableRow>
                                                 {isExpanded && (
                                                     <TableRow className="hover:bg-transparent border-b bg-muted/20">
-                                                        <TableCell colSpan={14} className="!p-0 align-top">
+                                                        <TableCell colSpan={11} className="!p-0 align-top">
                                                             <div
                                                                 className="sticky left-0 box-border w-[calc(100vw-4.5rem)] max-w-[1180px] p-4"
                                                                 onClick={(e) => e.stopPropagation()}
@@ -2619,7 +2823,8 @@ export function LeadsAnalysisTab({
                     </div>
 
                     {/* Section 5: Partner Store Matrix */}
-                    <Card data-pdf-section>
+                    <Card data-pdf-section className="relative">
+                        <SectionLoadingOverlay show={Boolean(sectionLoading.partners)} label="Updating this section…" />
                         <CardHeader className="pb-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
@@ -2629,16 +2834,27 @@ export function LeadsAnalysisTab({
                                     </CardTitle>
                                     <CardDescription>
                                         Leads sent to each partner store, appointment show-up rate, and close rate. Click a store to add or remove it.
+                                        {" "}Period: {partnersPeriod}
+                                        {sectionRanges.partners ? " · Section time filter active." : ""}
                                     </CardDescription>
                                 </div>
-                                {partnerStoreIds.length > 0 && (
-                                    <Badge variant="secondary" className="gap-1">
-                                        {partnerStoreIds.length === 1 ? "1 store" : `${partnerStoreIds.length} stores`}
-                                        <button type="button" onClick={() => setPartnerStoreIds([])} aria-label="Clear store filter">
-                                            <X className="h-3 w-3" />
-                                        </button>
-                                    </Badge>
-                                )}
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <SectionTimeFilter
+                                        value={sectionRanges.partners}
+                                        onChange={(next) => fetchSectionData("partners", next)}
+                                        mainPeriodLabel={periodLabel}
+                                        timezone={dealershipTimezone || DEFAULT_TIMEZONE}
+                                        loading={Boolean(sectionLoading.partners)}
+                                    />
+                                    {partnerStoreIds.length > 0 && (
+                                        <Badge variant="secondary" className="gap-1">
+                                            {partnerStoreIds.length === 1 ? "1 store" : `${partnerStoreIds.length} stores`}
+                                            <button type="button" onClick={() => setPartnerStoreIds([])} aria-label="Clear store filter">
+                                                <X className="h-3 w-3" />
+                                            </button>
+                                        </Badge>
+                                    )}
+                                </div>
                             </div>
                         </CardHeader>
                         <CardContent>
@@ -2657,10 +2873,10 @@ export function LeadsAnalysisTab({
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
-                                        {data.partner_stores.length === 0 ? (
+                                        {partnersView.partner_stores.length === 0 ? (
                                             <TableEmpty title="No partner store data" description="No leads in this period." />
                                         ) : (
-                                            data.partner_stores.map((row) => (
+                                            partnersView.partner_stores.map((row) => (
                                                 <TableRow
                                                     key={row.partner_store_id ?? "none"}
                                                     className={cn(

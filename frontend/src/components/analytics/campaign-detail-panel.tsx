@@ -836,6 +836,17 @@ export function CampaignDetailPanel({
                                 null
                             const thumbUrl = pub.creative_thumbnail_url || null
                             const adName = pub.creative_ad_name || null
+                            const olderVideo =
+                                filteredPubs[idx + 1]?.pub.creative_video_url ||
+                                filteredPubs[idx + 1]?.pub.changes?.find((c) => c.video_url)?.video_url ||
+                                null
+                            const videoNote = !videoUrl
+                                ? null
+                                : !olderVideo
+                                  ? "Video running at launch"
+                                  : olderVideo === videoUrl
+                                    ? "Same video kept running"
+                                    : "New video this period"
                             const periodLabel = fmtCompactRange(pub.published_at, pub.effective_end_at)
                             const isNewest = idx === 0
                             return (
@@ -911,7 +922,7 @@ export function CampaignDetailPanel({
                                                             {adName || "Ad creative"}
                                                         </div>
                                                         <div className="text-[10px] text-muted-foreground">
-                                                            Video for this period
+                                                            {videoNote || "Video for this period"}
                                                         </div>
                                                     </div>
                                                     {videoUrl && (
