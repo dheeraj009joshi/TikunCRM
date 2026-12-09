@@ -154,12 +154,30 @@ function isPauseStatus(pub: CampaignDetailPublicationItem): boolean {
     })
 }
 
-/** True when a publication only represents a routine metadata edit (rename / pause) rather than a real launch/push */
+function hasMeaningfulDeliveryChange(pub: CampaignDetailPublicationItem): boolean {
+    const titleLower = (pub.title || "").toLowerCase()
+    if (
+        titleLower.includes("creative") ||
+        titleLower.includes("budget") ||
+        titleLower.includes("targeting") ||
+        titleLower.includes("went live") ||
+        titleLower.includes("relaunch")
+    ) {
+        return true
+    }
+    const cats = (pub.changes || []).map((c) => (c.category || "").toLowerCase())
+    return cats.some((c) =>
+        ["creative", "budget", "targeting", "audience", "offer"].includes(c)
+    )
+}
+
+/** True when a publication only represents a routine metadata edit (rename / pause-only) rather than a real launch/push */
 function isRoutineEdit(pub: CampaignDetailPublicationItem): boolean {
+    if (hasMeaningfulDeliveryChange(pub) || isGoLiveStatus(pub)) return false
     const changes = pub.changes || []
     const titleLower = (pub.title || "").toLowerCase()
     if (titleLower.includes("campaign name updated") || titleLower.includes("renamed")) return true
-    if (isPauseStatus(pub) && !isGoLiveStatus(pub)) return true
+    if (isPauseStatus(pub)) return true
     if (changes.length > 0 && changes.every((c) => {
         const sum = (c.summary || "").toLowerCase()
         const cat = (c.category || "").toLowerCase()
@@ -175,32 +193,36 @@ function isRoutineEdit(pub: CampaignDetailPublicationItem): boolean {
 
 function primaryCategoryOf(pub: CampaignDetailPublicationItem): { label: string; key: EventFilter; cls: string } {
     const changes = pub.changes || []
-    if (isPauseStatus(pub) && !isGoLiveStatus(pub)) {
-        return { label: "Paused", key: "other", cls: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" }
-    }
-    if (isRoutineEdit(pub)) {
-        return { label: "Edit", key: "other", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
-    }
     const cats = changes.map((c) => (c.category || "").toLowerCase())
-    if (cats.includes("creative") || (pub.title || "").toLowerCase().includes("creative")) {
+    const titleLower = (pub.title || "").toLowerCase()
+
+    // Real delivery changes win over a later pause that was attached to the same pub.
+    // Otherwise "Creative + later Paused" looks like $X was spent while paused.
+    if (cats.includes("creative") || titleLower.includes("creative")) {
         return { label: "Creative", key: "creative", cls: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300" }
     }
-    if (cats.includes("budget") || (pub.title || "").toLowerCase().includes("budget")) {
+    if (cats.includes("budget") || titleLower.includes("budget")) {
         return { label: "Budget", key: "budget", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" }
     }
-    if (cats.includes("targeting") || cats.includes("audience") || (pub.title || "").toLowerCase().includes("targeting")) {
+    if (cats.includes("targeting") || cats.includes("audience") || titleLower.includes("targeting")) {
         return { label: "Targeting", key: "targeting", cls: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300" }
     }
     if (cats.includes("offer")) {
         return { label: "Offer", key: "creative", cls: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" }
     }
     if (isGoLiveStatus(pub)) {
-        const titleLower = (pub.title || "").toLowerCase()
         return {
             label: titleLower.includes("relaunch") ? "Relaunch" : "Went live",
             key: "publications",
             cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300",
         }
+    }
+    // Pause-only card (no creative/budget/etc. in this publication)
+    if (isPauseStatus(pub)) {
+        return { label: "Paused", key: "other", cls: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" }
+    }
+    if (isRoutineEdit(pub)) {
+        return { label: "Edit", key: "other", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
     }
     return { label: "Launch", key: "publications", cls: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300" }
 }
