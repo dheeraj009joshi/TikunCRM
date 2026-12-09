@@ -48,6 +48,9 @@ export interface CampaignDetailPublicationItem {
     showed_up: number
     converted: number
     changes?: CampaignDetailChangeItem[]
+    creative_video_url?: string | null
+    creative_thumbnail_url?: string | null
+    creative_ad_name?: string | null
 }
 
 export interface CampaignDetailPanelProps {
@@ -827,7 +830,12 @@ export function CampaignDetailPanel({
                     <div className="divide-y">
                         {filteredPubs.map(({ pub, isEdit, launchNumber, cat }, idx) => {
                             const changes = pub.changes || []
-                            const firstVideoUrl = changes.find((c) => c.video_url)?.video_url
+                            const videoUrl =
+                                pub.creative_video_url ||
+                                changes.find((c) => c.video_url)?.video_url ||
+                                null
+                            const thumbUrl = pub.creative_thumbnail_url || null
+                            const adName = pub.creative_ad_name || null
                             const periodLabel = fmtCompactRange(pub.published_at, pub.effective_end_at)
                             const isNewest = idx === 0
                             return (
@@ -874,17 +882,50 @@ export function CampaignDetailPanel({
                                                 <span className="text-xs font-semibold text-foreground">
                                                     {pub.title || (launchNumber ? `Publication #${launchNumber}` : "Campaign Edit")}
                                                 </span>
-                                                {firstVideoUrl && (
-                                                    <a
-                                                        href={firstVideoUrl}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/40 dark:border-blue-800 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300"
-                                                    >
-                                                        <Play className="h-3 w-3 fill-current" /> Watch creative
-                                                    </a>
-                                                )}
                                             </div>
+
+                                            {/* Creative running during this publication window */}
+                                            {(videoUrl || thumbUrl || adName) && (
+                                                <div className="flex items-center gap-2.5 rounded-lg border bg-muted/20 px-2 py-1.5 max-w-md">
+                                                    <div className="relative h-11 w-16 rounded overflow-hidden bg-slate-900 shrink-0">
+                                                        {thumbUrl ? (
+                                                            // eslint-disable-next-line @next/next/no-img-element
+                                                            <img
+                                                                src={thumbUrl}
+                                                                alt={adName || "Creative"}
+                                                                className="h-full w-full object-cover"
+                                                            />
+                                                        ) : (
+                                                            <div className="h-full w-full flex items-center justify-center text-slate-400">
+                                                                <Film className="h-4 w-4" />
+                                                            </div>
+                                                        )}
+                                                        {videoUrl && (
+                                                            <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                                                                <Play className="h-3.5 w-3.5 text-white fill-white" />
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="text-[11px] font-medium text-foreground truncate">
+                                                            {adName || "Ad creative"}
+                                                        </div>
+                                                        <div className="text-[10px] text-muted-foreground">
+                                                            Video for this period
+                                                        </div>
+                                                    </div>
+                                                    {videoUrl && (
+                                                        <a
+                                                            href={videoUrl}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/40 dark:border-blue-800 px-2 py-1 text-[11px] font-medium text-blue-700 dark:text-blue-300 shrink-0"
+                                                        >
+                                                            <Play className="h-3 w-3 fill-current" /> Watch
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            )}
 
                                             {/* Per-change before → after details (each with Meta event time) */}
                                             {changes.length > 0 && (

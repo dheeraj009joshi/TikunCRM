@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -29,7 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.activity import Activity, ActivityType
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.call_log import CallDirection, CallLog, CallStatus
-from app.models.campaign_extensions import CampaignChangeLog, CampaignPublication, CampaignSpendEntry
+from app.models.campaign_extensions import (
+    CampaignChangeLog,
+    CampaignPublication,
+    CampaignSpendEntry,
+    MetaAdCreative,
+)
 from app.models.campaign_mapping import CampaignMapping
 from app.models.campaign_mapping_version import CampaignMappingVersion
 from app.models.customer import Customer
@@ -317,6 +322,10 @@ class CampaignPublicationMatrixRow(BaseModel):
     published_at: datetime
     effective_end_at: Optional[datetime] = None
     changes: List[CampaignPublicationChangeItem] = []
+    # Creative that was live for this publication window (carried forward across pubs)
+    creative_video_url: Optional[str] = None
+    creative_thumbnail_url: Optional[str] = None
+    creative_ad_name: Optional[str] = None
     leads: int = 0
     meta_leads: int = 0
     share_pct: float = 0.0
@@ -1529,6 +1538,24 @@ async def build_lead_cohort_analysis(
                 budget_logs_by_mapping[cl.campaign_mapping_id].append(cl)
             if cl.publication_id:
                 changes_by_pub_id[cl.publication_id].append(cl)
+        # Meta creatives for thumbnail / video fallback per campaign mapping
+        creatives_by_mapping: Dict[UUID, List[MetaAdCreative]] = defaultdict(list)
+        creative_by_ad_name: Dict[UUID, Dict[str, MetaAdCreative]] = defaultdict(dict)
+        if matrix_mapping_ids:
+            cr_rows = (
+                await db.execute(
+                    select(MetaAdCreative).where(
+                        MetaAdCreative.campaign_mapping_id.in_(matrix_mapping_ids)
+                    )
+                )
+            ).scalars().all()
+            for cr in cr_rows:
+                if not cr.campaign_mapping_id:
+                    continue
+                creatives_by_mapping[cr.campaign_mapping_id].append(cr)
+                if cr.ad_name:
+                    creative_by_ad_name[cr.campaign_mapping_id][cr.ad_name.strip().lower()] = cr
+
         if all_change_logs or all_publications:
             # Resolve creator names
             creator_ids = {cl.created_by for cl in all_change_logs if cl.created_by} | {
@@ -1978,6 +2005,85 @@ async def build_lead_cohort_analysis(
 
                 apply_publication_deltas(pub_metrics_asc, pub_numbers_asc)
 
+                # Resolve the creative/video live for each publication window (oldest → newest).
+                # Creative updates on a pub become the active creative going forward; earlier
+                # pubs keep the prior creative so every timeline row can show Watch/thumbnail.
+                def _ad_name_from_summary(summary: Optional[str]) -> Optional[str]:
+                    s = (summary or "").strip()
+                    for prefix in (
+                        "Ad updated: ",
+                        "Ad created: ",
+                        "New ad launched: ",
+                        "Ad renamed: ",
+                    ):
+                        if s.startswith(prefix):
+                            return s[len(prefix):].strip() or None
+                    return None
+
+                def _creative_meta_for(
+                    *,
+                    video_url: Optional[str],
+                    ad_name: Optional[str],
+                ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+                    crs = creatives_by_mapping.get(p_mid, [])
+                    by_name = creative_by_ad_name.get(p_mid, {})
+                    match: Optional[MetaAdCreative] = None
+                    if ad_name and ad_name.strip().lower() in by_name:
+                        match = by_name[ad_name.strip().lower()]
+                    if match is None and video_url:
+                        for cr in crs:
+                            cr_url = cr.video_url or (
+                                f"https://www.facebook.com/watch/?v={cr.video_id}" if cr.video_id else None
+                            )
+                            if cr_url and cr_url == video_url:
+                                match = cr
+                                break
+                    if match is None and crs:
+                        # Prefer an active video creative as campaign fallback
+                        vids = [c for c in crs if c.is_video or c.video_id or c.video_url]
+                        pool = vids or list(crs)
+                        active = [
+                            c for c in pool if (c.effective_status or c.status or "").upper() == "ACTIVE"
+                        ]
+                        match = active[0] if active else pool[0]
+                    if not match:
+                        return video_url, None, ad_name
+                    thumb = match.image_url or match.thumbnail_url
+                    v_url = (
+                        video_url
+                        or match.video_url
+                        or (f"https://www.facebook.com/watch/?v={match.video_id}" if match.video_id else None)
+                    )
+                    return v_url, thumb, (ad_name or match.ad_name)
+
+                pub_creative_asc: List[Tuple[Optional[str], Optional[str], Optional[str]]] = []
+                active_video: Optional[str] = None
+                active_thumb: Optional[str] = None
+                active_ad_name: Optional[str] = None
+                # Seed from oldest known campaign creative so Pub #1 still has a video
+                seed_v, seed_t, seed_n = _creative_meta_for(video_url=None, ad_name=None)
+                active_video, active_thumb, active_ad_name = seed_v, seed_t, seed_n
+
+                for idx, pub in enumerate(pubs_asc):
+                    pub_changes_sorted = sorted(
+                        changes_by_pub_id.get(pub.id, []),
+                        key=lambda c: (c.effective_at or c.created_at),
+                    )
+                    for ch in pub_changes_sorted:
+                        cat = (ch.category or "").lower()
+                        if cat not in {"creative", "offer", "created"} and not (ch.video_url or ""):
+                            continue
+                        ad_nm = _ad_name_from_summary(ch.summary)
+                        v_url, thumb, nm = _creative_meta_for(
+                            video_url=ch.video_url,
+                            ad_name=ad_nm,
+                        )
+                        if v_url or thumb or nm:
+                            active_video = v_url or active_video
+                            active_thumb = thumb or active_thumb
+                            active_ad_name = nm or active_ad_name
+                    pub_creative_asc.append((active_video, active_thumb, active_ad_name))
+
                 # Store newest first (Publication N, ..., Publication 1)
                 for idx in range(len(pubs_asc) - 1, -1, -1):
                     pub = pubs_asc[idx]
@@ -1986,6 +2092,7 @@ async def build_lead_cohort_analysis(
                         changes_by_pub_id.get(pub.id, []),
                         key=lambda c: c.created_at,
                     )
+                    c_video, c_thumb, c_ad = pub_creative_asc[idx]
                     publications_by_mapping[p_mid].append(
                         CampaignPublicationMatrixRow(
                             publication_id=str(pub.id),
@@ -2008,6 +2115,9 @@ async def build_lead_cohort_analysis(
                                 )
                                 for ch in pub_changes_sorted
                             ],
+                            creative_video_url=c_video,
+                            creative_thumbnail_url=c_thumb,
+                            creative_ad_name=c_ad,
                             **pub_metrics_asc[idx],
                             customers=pub_customers_asc[idx],
                         )

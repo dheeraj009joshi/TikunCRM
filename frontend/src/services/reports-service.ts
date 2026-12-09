@@ -414,6 +414,10 @@ export interface CampaignPublicationMatrixRow {
     published_at: string;
     effective_end_at?: string | null;
     changes: CampaignPublicationChangeItem[];
+    /** Creative live during this publication window (carried forward) */
+    creative_video_url?: string | null;
+    creative_thumbnail_url?: string | null;
+    creative_ad_name?: string | null;
     leads: number;
     share_pct: number;
     daily_budget?: number | null;

@@ -1449,13 +1449,44 @@ export function CampaignsAnalysisTab({
                                                         {pub.title || `Publication #${pub.publication_number}`} · {fmtShortDate(pub.published_at)} → {pub.effective_end_at ? fmtShortDate(pub.effective_end_at) : "Now"}
                                                     </CardDescription>
                                                 </div>
-                                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
-                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Spend <strong>{fmtUsd(pub.spend)}</strong></span>
-                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Leads <strong>{pub.leads}</strong></span>
-                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">CPL <strong>{fmtUsd(pub.cpl)}</strong></span>
-                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Int <strong>{pub.interested}</strong></span>
-                                                    <span className="rounded-md bg-muted/50 px-2 py-0.5">Show <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
-                                                    <span className="rounded-md bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">Sold <strong>{pub.converted}</strong></span>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    {(pub.creative_video_url || pub.creative_thumbnail_url || pub.creative_ad_name) && (
+                                                        <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-2 py-1">
+                                                            <div className="relative h-9 w-14 rounded overflow-hidden bg-slate-900 shrink-0">
+                                                                {pub.creative_thumbnail_url ? (
+                                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                                    <img
+                                                                        src={pub.creative_thumbnail_url}
+                                                                        alt={pub.creative_ad_name || "Creative"}
+                                                                        className="h-full w-full object-cover"
+                                                                    />
+                                                                ) : null}
+                                                            </div>
+                                                            <div className="min-w-0">
+                                                                <div className="text-[11px] font-medium truncate max-w-[140px]">
+                                                                    {pub.creative_ad_name || "Ad creative"}
+                                                                </div>
+                                                                {pub.creative_video_url && (
+                                                                    <a
+                                                                        href={pub.creative_video_url}
+                                                                        target="_blank"
+                                                                        rel="noreferrer"
+                                                                        className="text-[10px] text-blue-600 hover:underline inline-flex items-center gap-0.5"
+                                                                    >
+                                                                        <Play className="h-2.5 w-2.5 fill-current" /> Watch
+                                                                    </a>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                                                        <span className="rounded-md bg-muted/50 px-2 py-0.5">Spend <strong>{fmtUsd(pub.spend)}</strong></span>
+                                                        <span className="rounded-md bg-muted/50 px-2 py-0.5">Leads <strong>{pub.leads}</strong></span>
+                                                        <span className="rounded-md bg-muted/50 px-2 py-0.5">CPL <strong>{fmtUsd(pub.cpl)}</strong></span>
+                                                        <span className="rounded-md bg-muted/50 px-2 py-0.5">Int <strong>{pub.interested}</strong></span>
+                                                        <span className="rounded-md bg-muted/50 px-2 py-0.5">Show <strong>{pub.showed_up}/{pub.appt_set}</strong></span>
+                                                        <span className="rounded-md bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 px-2 py-0.5">Sold <strong>{pub.converted}</strong></span>
+                                                    </div>
                                                 </div>
                                             </div>
                                         </CardHeader>
