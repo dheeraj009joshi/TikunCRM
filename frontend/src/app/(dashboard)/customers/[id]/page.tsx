@@ -20,13 +20,15 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { UserAvatar } from "@/components/ui/avatar"
 import { CustomerService, Customer360, getCustomerFullName } from "@/services/customer-service"
-import { Lead, getLeadFullName, leadVisibleSource } from "@/services/lead-service"
+import { Lead, leadVisibleSource } from "@/services/lead-service"
 import { getStageLabel, getStageColor } from "@/services/lead-stage-service"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { formatDateInTimezone } from "@/utils/timezone"
 import { EligibilityPanel } from "@/components/eligibility/eligibility-panel"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 
 export default function Customer360Page() {
+    const { openLead } = useLeadDetailDialog()
     const params = useParams()
     const customerId = params.id as string
     const [customer, setCustomer] = React.useState<Customer360 | null>(null)
@@ -173,7 +175,7 @@ export default function Customer360Page() {
                                     <div
                                         key={lead.id}
                                         className="flex items-center justify-between p-4 hover:bg-muted/30 cursor-pointer"
-                                        onClick={() => (window.location.href = `/leads/${lead.id}`)}
+                                        onClick={() => openLead(lead.id)}
                                     >
                                         <div className="flex items-center gap-3">
                                             <div

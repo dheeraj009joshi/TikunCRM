@@ -19,6 +19,8 @@ import {
   Clock
 } from "lucide-react";
 import Link from "next/link";
+import { LeadNameButton } from "@/components/leads/lead-name-button";
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +61,7 @@ interface CommunicationItem {
 }
 
 export default function UnifiedInboxPage() {
+  const { openLead } = useLeadDetailDialog();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
   const callIdParam = searchParams.get("callId");
@@ -413,9 +416,17 @@ export default function UnifiedInboxPage() {
             ) : (
               <div className="divide-y">
                 {items.map((item) => (
-                  <button
+                  <div
                     key={item.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => handleSelect(item)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault()
+                        handleSelect(item)
+                      }
+                    }}
                     className={cn(
                       "w-full flex items-start gap-3 p-4 text-left hover:bg-muted/50 transition-colors",
                       selectedItem?.id === item.id && "bg-muted",
@@ -430,9 +441,18 @@ export default function UnifiedInboxPage() {
                     {/* Content */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className={cn("font-medium truncate", !item.is_read && item.type !== "call" && "font-semibold")}>
-                          {item.lead_name || "Unknown"}
-                        </span>
+                        {item.lead_id ? (
+                          <LeadNameButton
+                            leadId={item.lead_id}
+                            className={cn("font-medium", !item.is_read && item.type !== "call" && "font-semibold")}
+                          >
+                            {item.lead_name || "Unknown"}
+                          </LeadNameButton>
+                        ) : (
+                          <span className={cn("font-medium truncate", !item.is_read && item.type !== "call" && "font-semibold")}>
+                            {item.lead_name || "Unknown"}
+                          </span>
+                        )}
                         <span className="text-xs text-muted-foreground shrink-0">
                           {formatTime(item.timestamp)}
                         </span>
@@ -445,7 +465,7 @@ export default function UnifiedInboxPage() {
                         <p className="text-sm text-muted-foreground truncate">{item.preview}</p>
                       </div>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -470,7 +490,13 @@ export default function UnifiedInboxPage() {
                       <User className="h-5 w-5 text-primary" />
                     </div>
                     <div>
-                      <h3 className="font-semibold">{selectedItem.lead_name || "Unknown"}</h3>
+                      {selectedItem.lead_id ? (
+                        <LeadNameButton leadId={selectedItem.lead_id} className="font-semibold">
+                          {selectedItem.lead_name || "Unknown"}
+                        </LeadNameButton>
+                      ) : (
+                        <h3 className="font-semibold">{selectedItem.lead_name || "Unknown"}</h3>
+                      )}
                       <p className="text-sm text-muted-foreground">
                         {selectedItem.type === "call" ? "Voice Call" : selectedItem.type === "sms" ? "SMS Message" : selectedItem.type === "whatsapp" ? "WhatsApp" : "Email"}
                       </p>
@@ -478,12 +504,10 @@ export default function UnifiedInboxPage() {
                   </div>
                   
                   {selectedItem.lead_id && (
-                    <Link href={`/leads/${selectedItem.lead_id}`}>
-                      <Button variant="outline" size="sm">
-                        View Lead
-                        <ArrowUpRight className="h-3 w-3 ml-1" />
-                      </Button>
-                    </Link>
+                    <Button variant="outline" size="sm" onClick={() => openLead(selectedItem.lead_id!)}>
+                      View Lead
+                      <ArrowUpRight className="h-3 w-3 ml-1" />
+                    </Button>
                   )}
                 </div>
                 
@@ -581,7 +605,9 @@ function SMSDetail({ conversation }: { conversation: ConversationListItem }) {
     <div className="space-y-4">
       <div>
         <p className="text-sm text-muted-foreground">Contact</p>
-        <p className="font-medium">{conversation.lead_name}</p>
+        <LeadNameButton leadId={conversation.lead_id} className="font-medium">
+          {conversation.lead_name}
+        </LeadNameButton>
         <p className="text-sm text-muted-foreground">{conversation.lead_phone}</p>
       </div>
       
@@ -615,7 +641,9 @@ function WhatsAppDetail({ conversation }: { conversation: WhatsAppConversationLi
     <div className="space-y-4">
       <div>
         <p className="text-sm text-muted-foreground">Contact</p>
-        <p className="font-medium">{conversation.lead_name}</p>
+        <LeadNameButton leadId={conversation.lead_id} className="font-medium">
+          {conversation.lead_name}
+        </LeadNameButton>
         <p className="text-sm text-muted-foreground">{conversation.lead_phone}</p>
       </div>
       <div>

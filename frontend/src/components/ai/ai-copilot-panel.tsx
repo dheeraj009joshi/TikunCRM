@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Bot,
@@ -249,12 +250,12 @@ function NoteHitsBlock({ block }: { block: AiUiBlock }) {
           <li key={lead.lead_id} className="px-3 py-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <Link
-                  href={`/leads/${lead.lead_id}`}
-                  className="text-sm font-semibold text-primary hover:underline"
+                <LeadNameButton
+                  leadId={lead.lead_id}
+                  className="text-sm font-semibold text-primary"
                 >
                   {lead.lead_name || "Lead"}
-                </Link>
+                </LeadNameButton>
                 {lead.stage ? (
                   <p className="text-[11px] text-muted-foreground">{lead.stage}</p>
                 ) : null}
@@ -422,12 +423,12 @@ function LeadResultsBlock({
               </span>
             ) : null}
             <div className="min-w-0 flex-1">
-              <Link
-                href={`/leads/${l.id}`}
-                className="text-sm font-semibold text-primary hover:underline"
+              <LeadNameButton
+                leadId={l.id}
+                className="text-sm font-semibold text-primary"
               >
                 {l.name}
-              </Link>
+              </LeadNameButton>
               <StipBadges lead={l} />
               {ranked && l.reasons?.length ? (
                 <p className="mt-1 text-[11px] text-muted-foreground">

@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { useSearchParams, useRouter } from "next/navigation"
 import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from "date-fns"
 import { 
@@ -964,6 +965,7 @@ export default function AppointmentsPage() {
     const { dealershipTimezone } = useDealershipTimezone()
     const searchParams = useSearchParams()
     const router = useRouter()
+    const { openLead } = useLeadDetailDialog()
 
     const [appointments, setAppointments] = React.useState<Appointment[]>([])
     const { getTimezone } = useDealershipTimezoneMap(
@@ -1931,7 +1933,7 @@ export default function AppointmentsPage() {
                     onRangeChange={loadCalendarRange}
                     onReschedule={handleCalendarReschedule}
                     onSelectAppointment={(apt) => {
-                        if (apt.lead_id) router.push(`/leads/${apt.lead_id}`)
+                        if (apt.lead_id) openLead(apt.lead_id)
                     }}
                 />
             ) : (
@@ -2040,7 +2042,12 @@ export default function AppointmentsPage() {
                                                         <Link 
                                                             href={`/leads/${appointment.lead_id || appointment.lead.id}`} 
                                                             className="font-medium hover:underline text-left"
-                                                            onClick={(e) => e.stopPropagation()}
+                                                            onClick={(e) => {
+                                                                e.preventDefault()
+                                                                e.stopPropagation()
+                                                                const leadId = appointment.lead_id || appointment.lead?.id
+                                                                if (leadId) openLead(leadId)
+                                                            }}
                                                         >
                                                             {appointment.lead.customer?.full_name || `${appointment.lead.customer?.first_name || ""} ${appointment.lead.customer?.last_name || ""}`.trim() || "Unknown"}
                                                         </Link>

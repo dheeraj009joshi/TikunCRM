@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     Mail,
     Send,
@@ -129,7 +130,7 @@ function DeliveryStatusBadge({ status, openCount, clickCount }: {
 type TabType = 'inbox' | 'sent' | 'all'
 
 export default function CommunicationsPage() {
-    const router = useRouter()
+    const { openLead } = useLeadDetailDialog()
     const searchParams = useSearchParams()
     const { timezone } = useBrowserTimezone()
     const initialTab = (searchParams.get('tab') as TabType) || 'inbox'
@@ -395,7 +396,7 @@ export default function CommunicationsPage() {
                             <Button 
                                 variant="outline" 
                                 size="sm"
-                                onClick={() => router.push(`/leads/${selectedEmail.lead?.id}`)}
+                                onClick={() => selectedEmail.lead?.id && openLead(selectedEmail.lead.id)}
                             >
                                 View Lead
                             </Button>

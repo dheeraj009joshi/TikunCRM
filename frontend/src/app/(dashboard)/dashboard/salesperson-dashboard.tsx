@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     Inbox,
     CheckCircle,
@@ -41,6 +42,7 @@ import { DonutChart } from "@tremor/react"
 import { useStatsRefresh, useShowroomUpdates } from "@/hooks/use-websocket"
 
 export function SalespersonDashboard() {
+    const { openLead } = useLeadDetailDialog()
     const [stats, setStats] = React.useState<SalespersonStats | null>(null)
     const [showroomStats, setShowroomStats] = React.useState<ShowroomStats | null>(null)
     const [myLeads, setMyLeads] = React.useState<Lead[]>([])
@@ -249,7 +251,15 @@ export function SalespersonDashboard() {
                     <CardContent>
                         <div className="space-y-2">
                                 {todayAppointments.slice(0, 3).map((apt) => (
-                                    <Link key={apt.id} href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}>
+                                    <Link
+                                    key={apt.id}
+                                    href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
+                                    onClick={(event) => {
+                                        if (!apt.lead_id) return
+                                        event.preventDefault()
+                                        openLead(apt.lead_id)
+                                    }}
+                                >
                                         <div 
                                             className="flex items-center justify-between bg-white dark:bg-blue-900/50 rounded-lg p-3 hover:bg-blue-100 dark:hover:bg-blue-800/50 transition-colors cursor-pointer"
                                         >
@@ -306,7 +316,15 @@ export function SalespersonDashboard() {
                     <CardContent>
                         <div className="space-y-2">
                                 {upcomingAppointments.map((apt) => (
-                                    <Link key={apt.id} href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}>
+                                    <Link
+                                    key={apt.id}
+                                    href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
+                                    onClick={(event) => {
+                                        if (!apt.lead_id) return
+                                        event.preventDefault()
+                                        openLead(apt.lead_id)
+                                    }}
+                                >
                                         <div 
                                             className="flex items-center justify-between bg-white dark:bg-purple-900/50 rounded-lg p-3 hover:bg-purple-100 dark:hover:bg-purple-800/50 transition-colors cursor-pointer"
                                         >
@@ -379,7 +397,7 @@ export function SalespersonDashboard() {
                                     <TableRow
                                         key={lead.id}
                                         className="cursor-pointer hover:bg-emerald-100/50 dark:hover:bg-emerald-900/30 border-emerald-200/50"
-                                        onClick={() => window.location.href = `/leads/${lead.id}`}
+                                        onClick={() => openLead(lead.id)}
                                     >
                                         <TableCell>
                                             <div className="flex items-center gap-2">
@@ -431,11 +449,17 @@ export function SalespersonDashboard() {
                                                         <Phone className="h-4 w-4" />
                                                     </Button>
                                                 )}
-                                                <Link href={`/leads/${lead.id}`} onClick={(e) => e.stopPropagation()}>
-                                                    <Button variant="outline" size="sm" className="border-emerald-300 text-emerald-700">
-                                                        Open
-                                                    </Button>
-                                                </Link>
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="border-emerald-300 text-emerald-700"
+                                                    onClick={(event) => {
+                                                        event.stopPropagation()
+                                                        openLead(lead.id)
+                                                    }}
+                                                >
+                                                    Open
+                                                </Button>
                                             </div>
                                         </TableCell>
                                     </TableRow>
@@ -500,9 +524,7 @@ export function SalespersonDashboard() {
                                             <TableRow
                                                 key={lead.id}
                                                 className="cursor-pointer hover:bg-muted/40"
-                                                onClick={() => {
-                                                    window.location.href = `/leads/${lead.id}`
-                                                }}
+                                                onClick={() => openLead(lead.id)}
                                             >
                                                 <TableCell className="pl-6">
                                                     <div className="flex items-center gap-2">
@@ -593,7 +615,7 @@ export function SalespersonDashboard() {
                                                         size="sm"
                                                         onClick={(e) => {
                                                             e.stopPropagation()
-                                                            window.location.href = `/leads/${lead.id}`
+                                                            openLead(lead.id)
                                                         }}
                                                     >
                                                         Open

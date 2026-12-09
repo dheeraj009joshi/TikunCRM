@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { useParams } from "next/navigation"
 import {
     AlertCircle,
@@ -189,6 +190,7 @@ function ChangeCategoryIcon({ category }: { category: string }) {
 export default function CampaignDetailPage() {
     const params = useParams<{ id: string }>()
     const campaignId = params?.id
+    const { openLead } = useLeadDetailDialog()
 
     const { isSuperAdmin, isDealershipAdmin, isDealershipOwner, isBdc } = useRole()
     const canView = isSuperAdmin || isDealershipAdmin || isDealershipOwner || isBdc
@@ -1441,6 +1443,10 @@ export default function CampaignDetailPage() {
                                             key={lead.id}
                                             href={`/leads/${lead.id}`}
                                             className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-muted/60"
+                                            onClick={(event) => {
+                                                event.preventDefault()
+                                                openLead(lead.id)
+                                            }}
                                         >
                                             <div className="flex min-w-0 items-center gap-2.5">
                                                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -1734,6 +1740,10 @@ export default function CampaignDetailPage() {
                                                 <Link
                                                     href={`/leads/${lead.id}`}
                                                     className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                                                    onClick={(event) => {
+                                                        event.preventDefault()
+                                                        openLead(lead.id)
+                                                    }}
                                                 >
                                                     {lead.customer_name}
                                                     {lead.is_multi_campaign && (

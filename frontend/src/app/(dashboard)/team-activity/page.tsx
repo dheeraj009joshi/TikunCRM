@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { format, subDays, startOfWeek, endOfWeek, startOfDay, endOfDay } from "date-fns"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -223,13 +224,12 @@ function ActivityItem({
                         </Badge>
                     )}
                     {activity.lead_id && activity.lead_name && (
-                        <Link
-                            href={`/leads/${activity.lead_id}${activity.parent_id ? `?note=${activity.parent_id}` : ''}`}
-                            className="text-sm text-primary hover:underline flex items-center gap-1"
+                        <LeadNameButton
+                            leadId={activity.lead_id}
+                            className="inline-flex items-center gap-1 text-sm text-primary"
                         >
                             {activity.lead_name}
-                            <ExternalLink className="h-3 w-3" />
-                        </Link>
+                        </LeadNameButton>
                     )}
                 </div>
                 {activity.description && (
@@ -357,13 +357,12 @@ function NoteThread({
                     <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-medium">{getActivityLabel(parentNote.type)}</span>
                         {parentNote.lead_id && parentNote.lead_name && (
-                            <Link
-                                href={`/leads/${parentNote.lead_id}?note=${parentNote.id}`}
-                                className="text-sm text-primary hover:underline flex items-center gap-1"
+                            <LeadNameButton
+                                leadId={parentNote.lead_id}
+                                className="text-sm text-primary"
                             >
                                 {parentNote.lead_name}
-                                <ExternalLink className="h-3 w-3" />
-                            </Link>
+                            </LeadNameButton>
                         )}
                     </div>
                     {parentNote.description && (
@@ -456,13 +455,12 @@ function NoteThread({
                             <div className="flex items-center gap-2 flex-wrap">
                                 <span className="text-xs font-medium text-muted-foreground">Reply</span>
                                 {reply.lead_id && reply.lead_name && (
-                                    <Link
-                                        href={`/leads/${reply.lead_id}?note=${reply.id}`}
-                                        className="text-xs text-primary hover:underline flex items-center gap-1"
+                                    <LeadNameButton
+                                        leadId={reply.lead_id}
+                                        className="text-xs text-primary"
                                     >
                                         {reply.lead_name}
-                                        <ExternalLink className="h-3 w-3" />
-                                    </Link>
+                                    </LeadNameButton>
                                 )}
                             </div>
                             {reply.description && (
@@ -635,13 +633,12 @@ function SalespersonActivityCard({
                                                         <div className="flex items-center gap-2 flex-wrap">
                                                             <Badge variant="outline" className="text-xs">Reply</Badge>
                                                             {reply.lead_id && reply.lead_name && (
-                                                                <Link
-                                                                    href={`/leads/${reply.lead_id}?note=${reply.parent_id || reply.id}`}
-                                                                    className="text-sm text-primary hover:underline flex items-center gap-1"
+                                                                <LeadNameButton
+                                                                    leadId={reply.lead_id}
+                                                                    className="text-sm text-primary"
                                                                 >
                                                                     {reply.lead_name}
-                                                                    <ExternalLink className="h-3 w-3" />
-                                                                </Link>
+                                                                </LeadNameButton>
                                                             )}
                                                         </div>
                                                         {reply.description && (

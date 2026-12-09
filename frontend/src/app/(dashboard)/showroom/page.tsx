@@ -77,6 +77,7 @@ import { cn } from "@/lib/utils"
 import { Calendar as CalendarComponent } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { Plus } from "lucide-react"
 
 // Time slots for reschedule (same as book appointment: 6 AM–11 PM, 15-min intervals)
@@ -93,6 +94,7 @@ for (let hour = 6; hour <= 23; hour++) {
 }
 
 export default function ShowroomPage() {
+    const { openLead } = useLeadDetailDialog()
     const [currentVisits, setCurrentVisits] = React.useState<ShowroomVisit[]>([])
     const [historyVisits, setHistoryVisits] = React.useState<ShowroomVisit[]>([])
     const [stats, setStats] = React.useState<ShowroomStats | null>(null)
@@ -416,6 +418,10 @@ export default function ShowroomPage() {
                                                 <Link 
                                                     href={`/leads/${visit.lead_id}`}
                                                     className="flex items-center gap-3 hover:underline"
+                                                    onClick={(event) => {
+                                                        event.preventDefault()
+                                                        openLead(visit.lead_id)
+                                                    }}
                                                 >
                                                     <UserAvatar 
                                                         firstName={visit.lead?.customer?.first_name ?? ""}
@@ -515,6 +521,10 @@ export default function ShowroomPage() {
                                                     <Link 
                                                         href={`/leads/${visit.lead_id}`}
                                                         className="flex items-center gap-3 hover:underline"
+                                                        onClick={(event) => {
+                                                            event.preventDefault()
+                                                            openLead(visit.lead_id)
+                                                        }}
                                                     >
                                                         <UserAvatar 
                                                             firstName={visit.lead?.customer?.first_name ?? ""}
@@ -555,11 +565,13 @@ export default function ShowroomPage() {
                                                     {visit.checked_in_by_user?.first_name} {visit.checked_in_by_user?.last_name}
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Link href={`/leads/${visit.lead_id}`}>
-                                                        <Button variant="ghost" size="icon">
-                                                            <ChevronRight className="h-4 w-4" />
-                                                        </Button>
-                                                    </Link>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        onClick={() => openLead(visit.lead_id)}
+                                                    >
+                                                        <ChevronRight className="h-4 w-4" />
+                                                    </Button>
                                                 </TableCell>
                                             </TableRow>
                                         )

@@ -20,6 +20,7 @@ import {
 } from "@/services/sms-service";
 import { useWebSocketEvent, useWebSocketResync } from "@/hooks/use-websocket";
 import { useAuthStore } from "@/stores/auth-store";
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 const CAMPAIGN_ROLES = new Set(["super_admin", "dealership_admin", "dealership_owner"]);
 
@@ -42,6 +43,7 @@ const EMPTY_BY_VIEW: Record<SMSListView, string> = {
 const CONVERSATIONS_PAGE_SIZE = 25;
 
 export default function SMSPage() {
+  const { openLead } = useLeadDetailDialog();
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
   const canManageCampaigns = !!user && CAMPAIGN_ROLES.has(user.role);
@@ -398,14 +400,22 @@ export default function SMSPage() {
                     </div>
                   ) : (
                     newTextHits.map((lead) => (
-                      <button
+                      <div
                         key={lead.lead_id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setSelectedLeadId(lead.lead_id);
                           setPickedLead(lead);
                         }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 transition-colors ${
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setSelectedLeadId(lead.lead_id);
+                            setPickedLead(lead);
+                          }
+                        }}
+                        className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 transition-colors cursor-pointer ${
                           selectedLeadId === lead.lead_id ? "bg-muted" : ""
                         }`}
                       >
@@ -413,13 +423,22 @@ export default function SMSPage() {
                           <User className="h-4 w-4 text-primary" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm truncate">{lead.lead_name}</p>
+                          <button
+                            type="button"
+                            className="font-medium text-sm truncate hover:underline text-left"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openLead(lead.lead_id);
+                            }}
+                          >
+                            {lead.lead_name}
+                          </button>
                           {lead.lead_phone && (
                             <p className="text-xs text-muted-foreground truncate">{lead.lead_phone}</p>
                           )}
                         </div>
                         <span className="text-xs font-medium text-primary shrink-0">New text</span>
-                      </button>
+                      </div>
                     ))
                   )}
                 </div>

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import { leadIdFromAppLink, useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     Bell,
     Mail,
@@ -138,6 +139,7 @@ const typeLabels: Record<NotificationType, string> = {
 
 export default function NotificationsPage() {
     const router = useRouter()
+    const { openLead } = useLeadDetailDialog()
     const searchParams = useSearchParams()
     const { timezone } = useBrowserTimezone()
 
@@ -316,7 +318,9 @@ export default function NotificationsPage() {
     // Handle notification click – navigate immediately, mark as read in background
     const handleNotificationClick = (notification: Notification) => {
         if (notification.link) {
-            router.push(notification.link)
+            const leadId = leadIdFromAppLink(notification.link)
+            if (leadId) openLead(leadId)
+            else router.push(notification.link)
         }
         if (!notification.is_read) {
             handleMarkAsRead(notification)

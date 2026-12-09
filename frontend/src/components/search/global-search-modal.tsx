@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useRouter } from "next/navigation"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     Sparkles,
     Phone,
@@ -37,7 +37,7 @@ interface GlobalSearchModalProps {
 }
 
 export function GlobalSearchModal({ open, onOpenChange }: GlobalSearchModalProps) {
-    const router = useRouter()
+    const { openLead } = useLeadDetailDialog()
     const [query, setQuery] = React.useState("")
     const [result, setResult] = React.useState<AiSearchResponse | null>(null)
     const [isSearching, setIsSearching] = React.useState(false)
@@ -102,7 +102,7 @@ export function GlobalSearchModal({ open, onOpenChange }: GlobalSearchModalProps
 
     const navigateToLead = (leadId: string) => {
         onOpenChange(false)
-        router.push(`/leads/${leadId}`)
+        openLead(leadId)
     }
 
     const handleKeyDown = (e: React.KeyboardEvent) => {

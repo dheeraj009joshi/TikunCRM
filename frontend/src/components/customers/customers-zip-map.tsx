@@ -38,7 +38,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { UserAvatar } from "@/components/ui/avatar"
-import { LeadQuickViewModal } from "@/components/sms/lead-quick-view-modal"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     CustomerMapItem,
     CustomerMapResponse,
@@ -675,7 +675,7 @@ export function CustomersZipMap({
         cluster: CustomerZipCluster
     } | null>(null)
     const [customersMenuOpen, setCustomersMenuOpen] = React.useState(false)
-    const [quickViewLeadId, setQuickViewLeadId] = React.useState<string | null>(null)
+    const { openLead } = useLeadDetailDialog()
     const [layerMode, setLayerMode] = React.useState<LayerMode>(defaultLayerMode)
     const [unfilteredPinMode, setUnfilteredPinMode] = React.useState<"active" | "all" | "none">("active")
     const [storesMenuOpen, setStoresMenuOpen] = React.useState(false)
@@ -1506,11 +1506,9 @@ export function CustomersZipMap({
                                                                         onClick={(e) => {
                                                                             e.stopPropagation()
                                                                             setCustomersMenuOpen(false)
-                                                                            setQuickViewLeadId(
-                                                                                customer.latest_lead_id!
-                                                                            )
+                                                                            openLead(customer.latest_lead_id!)
                                                                         }}
-                                                                        title="Quick view lead info"
+                                                                        title="Open lead"
                                                                         className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                                                                     >
                                                                         <Eye className="h-3.5 w-3.5" />
@@ -2042,7 +2040,7 @@ export function CustomersZipMap({
                                             variant="outline"
                                             size="sm"
                                             className="h-7 px-2 text-xs gap-1"
-                                            onClick={() => setQuickViewLeadId(c.latest_lead_id!)}
+                                            onClick={() => openLead(c.latest_lead_id!)}
                                         >
                                             <Eye className="h-3 w-3" />
                                             Lead Info
@@ -2168,13 +2166,6 @@ export function CustomersZipMap({
                 )}
             </Card>
 
-            <LeadQuickViewModal
-                leadId={quickViewLeadId}
-                open={Boolean(quickViewLeadId)}
-                onOpenChange={(open) => {
-                    if (!open) setQuickViewLeadId(null)
-                }}
-            />
         </div>
     )
 }

@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     Clock,
     CheckCircle,
@@ -102,6 +103,7 @@ const DATE_RANGE_PRESETS: { value: DateRangePreset; label: string }[] = [
 
 export default function FollowUpsPage() {
     const router = useRouter()
+    const { openLead } = useLeadDetailDialog()
     const searchParams = useSearchParams()
     const { dealershipTimezone } = useDealershipTimezone()
 
@@ -336,7 +338,7 @@ export default function FollowUpsPage() {
     
     // Handle navigation to lead
     const handleLeadClick = (leadId: string) => {
-        router.push(`/leads/${leadId}`)
+        openLead(leadId)
     }
 
     // Clear all filters

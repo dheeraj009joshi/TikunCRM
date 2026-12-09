@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { format, isToday, isTomorrow, isPast } from "date-fns"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -486,13 +487,13 @@ export default function TasksPage() {
                                                 </span>
                                             )}
                                             {task.lead && (
-                                                <Link
-                                                    href={`/leads/${task.lead.id}`}
-                                                    className="text-primary hover:underline"
+                                                <LeadNameButton
+                                                    leadId={task.lead.id}
+                                                    className="text-primary"
                                                 >
                                                     {[task.lead.first_name, task.lead.last_name].filter(Boolean).join(" ") ||
                                                         "View lead"}
-                                                </Link>
+                                                </LeadNameButton>
                                             )}
                                             {task.assigned_to_user && (
                                                 <span>

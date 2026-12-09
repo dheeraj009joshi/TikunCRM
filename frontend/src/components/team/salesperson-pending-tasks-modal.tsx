@@ -15,7 +15,7 @@ import { Loader2 } from "lucide-react"
 import { ReportsService, SalespersonPendingTasks } from "@/services/reports-service"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { formatDateInTimezone } from "@/utils/timezone"
-import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 
 interface SalespersonPendingTasksModalProps {
     open: boolean
@@ -32,6 +32,7 @@ export function SalespersonPendingTasksModal({
     userName,
     onNotifyClick
 }: SalespersonPendingTasksModalProps) {
+    const { openLead } = useLeadDetailDialog()
     const [tasks, setTasks] = React.useState<SalespersonPendingTasks | null>(null)
     const [isLoading, setIsLoading] = React.useState(false)
     const { timezone } = useBrowserTimezone()
@@ -97,7 +98,7 @@ export function SalespersonPendingTasksModal({
                                 </h3>
                                 <div className="space-y-2">
                                     {tasks.overdue_followups.map((followup) => (
-                                        <Link key={followup.id} href={`/leads/${followup.lead_id}`}>
+                                        <button type="button" key={followup.id} className="block w-full text-left" onClick={() => openLead(followup.lead_id)}>
                                             <div className="p-3 border border-destructive/30 bg-destructive/5 rounded-lg hover:bg-destructive/10 transition-colors cursor-pointer">
                                                 <div className="flex items-start justify-between">
                                                     <div>
@@ -112,7 +113,7 @@ export function SalespersonPendingTasksModal({
                                                     <Badge variant="destructive">Overdue</Badge>
                                                 </div>
                                             </div>
-                                        </Link>
+                                        </button>
                                     ))}
                                 </div>
                             </div>
@@ -127,7 +128,7 @@ export function SalespersonPendingTasksModal({
                                 </h3>
                                 <div className="space-y-2">
                                     {tasks.overdue_appointments.map((appointment) => (
-                                        <Link key={appointment.id} href={`/leads/${appointment.lead_id}`}>
+                                        <button type="button" key={appointment.id} className="block w-full text-left" onClick={() => openLead(appointment.lead_id)}>
                                             <div className="p-3 border border-destructive/30 bg-destructive/5 rounded-lg hover:bg-destructive/10 transition-colors cursor-pointer">
                                                 <div className="flex items-start justify-between">
                                                     <div>
@@ -144,7 +145,7 @@ export function SalespersonPendingTasksModal({
                                                     <Badge variant="destructive">Overdue</Badge>
                                                 </div>
                                             </div>
-                                        </Link>
+                                        </button>
                                     ))}
                                 </div>
                             </div>
@@ -159,7 +160,7 @@ export function SalespersonPendingTasksModal({
                                 </h3>
                                 <div className="space-y-2">
                                     {tasks.upcoming_followups.slice(0, 5).map((followup) => (
-                                        <Link key={followup.id} href={`/leads/${followup.lead_id}`}>
+                                        <button type="button" key={followup.id} className="block w-full text-left" onClick={() => openLead(followup.lead_id)}>
                                             <div className="p-3 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer">
                                                 <div className="flex items-start justify-between">
                                                     <div>
@@ -173,7 +174,7 @@ export function SalespersonPendingTasksModal({
                                                     </div>
                                                 </div>
                                             </div>
-                                        </Link>
+                                        </button>
                                     ))}
                                 </div>
                             </div>
@@ -188,7 +189,7 @@ export function SalespersonPendingTasksModal({
                                 </h3>
                                 <div className="space-y-2">
                                     {tasks.upcoming_appointments.slice(0, 5).map((appointment) => (
-                                        <Link key={appointment.id} href={`/leads/${appointment.lead_id}`}>
+                                        <button type="button" key={appointment.id} className="block w-full text-left" onClick={() => openLead(appointment.lead_id)}>
                                             <div className="p-3 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer">
                                                 <div className="flex items-start justify-between">
                                                     <div>
@@ -204,7 +205,7 @@ export function SalespersonPendingTasksModal({
                                                     </div>
                                                 </div>
                                             </div>
-                                        </Link>
+                                        </button>
                                     ))}
                                 </div>
                             </div>

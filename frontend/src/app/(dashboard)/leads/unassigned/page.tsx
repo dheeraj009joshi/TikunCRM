@@ -40,6 +40,7 @@ import {
 import { LeadService, Lead, LeadListResponse, getLeadFullName, getLeadPhone, getLeadEmail, leadVisibleSource } from "@/services/lead-service"
 import { AssignToDealershipModal } from "@/components/leads/assignment-modal"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { useRole } from "@/hooks/use-role"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { formatDateInTimezone } from "@/utils/timezone"
@@ -292,7 +293,9 @@ export default function UnassignedLeadsPage() {
                                                 </div>
                                                 <div>
                                                     <p className="font-semibold flex items-center gap-1.5 flex-wrap">
-                                                        {getLeadFullName(lead)}
+                                                        <LeadNameButton leadId={lead.id} className="font-semibold">
+                                                            {getLeadFullName(lead)}
+                                                        </LeadNameButton>
                                                         <LeadLanguageBadge language={lead.language} />
                                                     </p>
                                                     {lead.interested_in && (

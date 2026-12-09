@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 import { format, subDays, startOfWeek, endOfWeek, startOfDay, endOfDay, startOfMonth, endOfMonth } from "date-fns"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -54,6 +53,7 @@ import {
 import { TeamService, type UserBrief } from "@/services/team-service"
 import { PartnerStoreService, type PartnerStore, type LeadPartnerDestinations } from "@/services/partner-store-service"
 import { AssignPartnerStore } from "@/components/leads/assign-partner-store"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { cn } from "@/lib/utils"
 import {
     DEFAULT_TIMEZONE,
@@ -140,6 +140,7 @@ function SummaryCard({
 }
 
 export default function SoldCarsPage() {
+    const { openLead } = useLeadDetailDialog()
     const { isSuperAdmin, isDealershipAdmin, isDealershipOwner, isBdc, canConnectToPartner } = useRole()
     const canView = isDealershipAdmin || isDealershipOwner || isSuperAdmin || isBdc
     const user = useAuthStore((state) => state.user)
@@ -677,12 +678,13 @@ export default function SoldCarsPage() {
                                     data.items.map((item) => (
                                         <TableRow key={item.lead_id}>
                                             <TableCell className="font-medium">
-                                                <Link 
-                                                    href={`/leads/${item.lead_id}`}
-                                                    className="hover:underline text-primary"
+                                                <button
+                                                    type="button"
+                                                    className="hover:underline text-primary text-left"
+                                                    onClick={() => openLead(item.lead_id)}
                                                 >
                                                     {item.lead_name}
-                                                </Link>
+                                                </button>
                                             </TableCell>
                                             <TableCell>
                                                 {item.phone ? (
@@ -788,10 +790,8 @@ export default function SoldCarsPage() {
                                                 </Badge>
                                             </TableCell>
                                             <TableCell>
-                                                <Button variant="ghost" size="sm" asChild>
-                                                    <Link href={`/leads/${item.lead_id}`}>
-                                                        <ExternalLink className="h-4 w-4" />
-                                                    </Link>
+                                                <Button variant="ghost" size="sm" onClick={() => openLead(item.lead_id)}>
+                                                    <ExternalLink className="h-4 w-4" />
                                                 </Button>
                                             </TableCell>
                                         </TableRow>

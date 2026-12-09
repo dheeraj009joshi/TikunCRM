@@ -16,6 +16,7 @@ import {
 } from "@/services/whatsapp-service";
 import { useWebSocketEvent } from "@/hooks/use-websocket";
 import { useToast } from "@/hooks/use-toast";
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 /** WebSocket payload for whatsapp:received and whatsapp:sent events */
 interface WsMessagePayload {
@@ -50,6 +51,7 @@ const WA_EMPTY_RIGHT_BG = "#0b141a";
 const WA_EMPTY_TEXT = "#8696a0";
 
 export default function WhatsAppInboxPage() {
+  const { openLead } = useLeadDetailDialog();
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const [config, setConfig] = useState<WhatsAppConfig | null>(null);
@@ -414,11 +416,18 @@ export default function WhatsAppInboxPage() {
                     </div>
                   ) : (
                     newChatHits.map((lead) => (
-                      <button
+                      <div
                         key={lead.lead_id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => handleSelectFromSearch(lead)}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#f5f6f6] transition-colors border-b border-[#e9edef]/50 last:border-b-0"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            handleSelectFromSearch(lead);
+                          }
+                        }}
+                        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#f5f6f6] transition-colors border-b border-[#e9edef]/50 last:border-b-0 cursor-pointer"
                       >
                         <div
                           className="h-10 w-10 rounded-full flex items-center justify-center shrink-0"
@@ -427,13 +436,22 @@ export default function WhatsAppInboxPage() {
                           <MessageCircle className="h-5 w-5" style={{ color: WA_HEADER_BG }} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm text-[#111b21] truncate">{lead.lead_name}</p>
+                          <button
+                            type="button"
+                            className="font-medium text-sm text-[#111b21] truncate hover:underline text-left"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openLead(lead.lead_id);
+                            }}
+                          >
+                            {lead.lead_name}
+                          </button>
                           {lead.lead_phone && (
                             <p className="text-xs text-[#667781] truncate">{lead.lead_phone}</p>
                           )}
                         </div>
                         <span className="text-xs text-[#00a884] font-medium shrink-0">New chat</span>
-                      </button>
+                      </div>
                     ))
                   )}
                 </div>

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { format } from "date-fns"
 import {
     AlertCircle,
@@ -159,9 +160,9 @@ function ShiftActivityRow({ item }: { item: ShiftActivity }) {
                         {activityLabel(item.type)}
                     </Badge>
                     {item.lead_id ? (
-                        <Link href={`/leads/${item.lead_id}`} className="text-sm font-medium text-primary hover:underline">
+                        <LeadNameButton leadId={item.lead_id} className="text-sm font-medium text-primary">
                             {item.lead_name || "Lead"}
-                        </Link>
+                        </LeadNameButton>
                     ) : item.lead_name ? (
                         <span className="text-sm font-medium">{item.lead_name}</span>
                     ) : null}

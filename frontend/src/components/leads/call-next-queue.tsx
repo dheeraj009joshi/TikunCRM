@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { Loader2, Phone, Sparkles, Store } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,6 +27,7 @@ const WORK_OUTCOMES: { id: BdcWorkOutcome; label: string }[] = [
 ]
 
 export function CallNextQueue() {
+    const { openLead } = useLeadDetailDialog()
     const callLeadCtx = useCallLeadOptional()
     const { toast } = useToast()
     const { timezone } = useBrowserTimezone()
@@ -286,9 +287,13 @@ export function CallNextQueue() {
                                         <span className="text-xs font-semibold tabular-nums text-muted-foreground">
                                             #{item.rank}
                                         </span>
-                                        <Link href={`/leads/${item.lead_id}`} target="_blank" rel="noopener noreferrer" className="font-semibold hover:underline">
+                                        <button
+                                            type="button"
+                                            className="font-semibold hover:underline"
+                                            onClick={() => openLead(item.lead_id)}
+                                        >
                                             {item.customer_name}
-                                        </Link>
+                                        </button>
                                         {item.chips.map((chip) => (
                                             <Badge
                                                 key={chip}
@@ -337,8 +342,8 @@ export function CallNextQueue() {
                                         <Phone className="mr-1.5 h-3.5 w-3.5" />
                                         Call
                                     </Button>
-                                    <Button variant="outline" size="sm" asChild>
-                                        <Link href={`/leads/${item.lead_id}`} target="_blank" rel="noopener noreferrer">{linkLabel}</Link>
+                                    <Button variant="outline" size="sm" onClick={() => openLead(item.lead_id)}>
+                                        {linkLabel}
                                     </Button>
                                 </div>
                             </div>

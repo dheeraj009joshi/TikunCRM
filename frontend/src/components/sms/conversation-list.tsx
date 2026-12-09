@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { ConversationListItem } from "@/services/sms-service";
 import { Badge } from "@/components/ui/badge";
 import { classifyMedia, mediaLabel, MediaKind } from "./media-utils";
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 interface ConversationListProps {
   conversations: ConversationListItem[];
@@ -62,6 +63,7 @@ export function ConversationList({
   emptyMessage = "No conversations yet",
   showDelivery = false,
 }: ConversationListProps) {
+  const { openLead } = useLeadDetailDialog()
   const formatTime = (dateStr: string) => {
     const date = new Date(dateStr);
     if (isToday(date)) {
@@ -113,11 +115,19 @@ export function ConversationList({
               !conversation.opted_out;
 
         return (
-          <button
+          <div
             key={conversation.lead_id}
+            role="button"
+            tabIndex={0}
             onClick={() => onSelect(conversation.lead_id)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault()
+                onSelect(conversation.lead_id)
+              }
+            }}
             className={cn(
-              "w-full flex items-start gap-3 p-4 text-left hover:bg-muted/50 transition-colors",
+              "w-full flex items-start gap-3 p-4 text-left hover:bg-muted/50 transition-colors cursor-pointer",
               selectedLeadId === conversation.lead_id && "bg-muted"
             )}
           >
@@ -129,7 +139,16 @@ export function ConversationList({
             {/* Content */}
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium truncate">{conversation.lead_name}</span>
+                <button
+                  type="button"
+                  className="font-medium truncate hover:underline text-left"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    openLead(conversation.lead_id)
+                  }}
+                >
+                  {conversation.lead_name}
+                </button>
                 <span className="flex items-center gap-2 shrink-0">
                   {showDelivery && last.direction === "outbound" && DELIVERY_LABEL[last.status] && (
                     <span className={cn("text-[10px] font-medium", deliveryClass(last.status))}>
@@ -183,7 +202,7 @@ export function ConversationList({
                 </div>
               </div>
             </div>
-          </button>
+          </div>
         );
       })}
     </div>

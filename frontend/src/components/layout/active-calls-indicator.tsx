@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { format } from "date-fns"
 import { PhoneCall, ExternalLink, Clock, User } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -31,6 +31,7 @@ function formatRoleLabel(role: string | null): string {
 }
 
 export function ActiveCallsIndicator() {
+    const { openLead } = useLeadDetailDialog()
     const { isAuthenticated } = useAuthStore()
     const [calls, setCalls] = React.useState<ActiveCallItem[]>([])
     const [nowMs, setNowMs] = React.useState<number>(() => Date.now())
@@ -147,16 +148,17 @@ export function ActiveCallsIndicator() {
 
                                 <div className="flex items-center justify-between gap-2 text-xs">
                                     {call.lead_id ? (
-                                        <Link
-                                            href={`/leads/${call.lead_id}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            onClick={() => setOpen(false)}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOpen(false)
+                                                openLead(call.lead_id!)
+                                            }}
                                             className="font-medium text-primary hover:underline inline-flex items-center gap-1 truncate"
                                         >
                                             <span className="truncate">{call.customer_name}</span>
                                             <ExternalLink className="h-3 w-3 shrink-0" />
-                                        </Link>
+                                        </button>
                                     ) : (
                                         <span className="text-foreground truncate">
                                             {call.customer_name}

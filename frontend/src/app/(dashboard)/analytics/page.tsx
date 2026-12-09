@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import dynamic from "next/dynamic"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
@@ -1383,9 +1384,9 @@ function AnalyticsPageContent() {
                                         analysis.check_ins.map((row: CheckInRow) => (
                                             <TableRow key={row.visit_id}>
                                                 <TableCell className="font-medium">
-                                                    <Link href={`/leads/${row.lead_id}`} className="hover:underline">
+                                                    <LeadNameButton leadId={row.lead_id} className="font-medium">
                                                         {row.lead_name}
-                                                    </Link>
+                                                    </LeadNameButton>
                                                 </TableCell>
                                                 <TableCell className="tabular-nums whitespace-nowrap">
                                                     {row.lead_phone || "—"}

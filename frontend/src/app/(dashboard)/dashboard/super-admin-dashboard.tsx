@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import {
     TrendingUp,
     Users,
@@ -328,9 +329,12 @@ export function SuperAdminDashboard() {
                                     <div className="flex-1 min-w-0">
                                         <p className="font-medium text-sm truncate">{apt.title}</p>
                                         {apt.lead && (
-                                            <p className="text-xs text-muted-foreground truncate">
+                                            <LeadNameButton
+                                                leadId={apt.lead.id}
+                                                className="block text-xs text-muted-foreground"
+                                            >
                                                 {apt.lead.customer?.full_name || `${apt.lead.customer?.first_name || ""} ${apt.lead.customer?.last_name || ""}`.trim() || "Unknown"}
-                                            </p>
+                                            </LeadNameButton>
                                         )}
                                     </div>
                                     <Badge variant={

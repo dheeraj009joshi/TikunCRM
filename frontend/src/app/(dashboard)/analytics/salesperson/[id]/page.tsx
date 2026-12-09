@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { useParams } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -123,6 +124,7 @@ function exportToExcel(
 }
 
 export default function SalespersonAnalyticsPage() {
+    const { openLead } = useLeadDetailDialog()
     const params = useParams()
     const id = typeof params?.id === "string" ? params.id : null
     const { isDealershipAdmin, isDealershipOwner, isSuperAdmin } = useRole()
@@ -318,14 +320,16 @@ export default function SalespersonAnalyticsPage() {
                                         ) : (
                                             leads.map((lead) => (
                                                 <TableRow key={lead.id}>
-                                                    <TableCell className="font-medium">{getLeadFullName(lead)}</TableCell>
+                                                    <TableCell className="font-medium">
+                                                        <button type="button" className="hover:underline text-left" onClick={() => openLead(lead.id)}>
+                                                            {getLeadFullName(lead)}
+                                                        </button>
+                                                    </TableCell>
                                                     <TableCell>{lead.stage?.display_name ?? lead.stage?.name ?? "—"}</TableCell>
                                                     <TableCell>{leadVisibleSource(lead) || "—"}</TableCell>
                                                     <TableCell className="text-muted-foreground text-sm">{lead.created_at ? formatDate(lead.created_at) : "—"}</TableCell>
                                                     <TableCell>
-                                                        <Button variant="ghost" size="sm" asChild>
-                                                            <Link href={`/leads/${lead.id}`}>View</Link>
-                                                        </Button>
+                                                        <Button variant="ghost" size="sm" onClick={() => openLead(lead.id)}>View</Button>
                                                     </TableCell>
                                                 </TableRow>
                                             ))
@@ -382,15 +386,14 @@ export default function SalespersonAnalyticsPage() {
                                                         </TableCell>
                                                         <TableCell className="text-sm">
                                                             {n.lead_id ? (
-                                                                leadNamesById[n.lead_id] ? (
-                                                                    <Button variant="ghost" size="sm" className="font-normal text-foreground hover:underline" asChild>
-                                                                        <Link href={`/leads/${n.lead_id}`}>{leadNamesById[n.lead_id]}</Link>
-                                                                    </Button>
-                                                                ) : (
-                                                                    <Button variant="ghost" size="sm" asChild>
-                                                                        <Link href={`/leads/${n.lead_id}`}>View</Link>
-                                                                    </Button>
-                                                                )
+                                                                <Button
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    className="font-normal text-foreground hover:underline"
+                                                                    onClick={() => openLead(n.lead_id!)}
+                                                                >
+                                                                    {leadNamesById[n.lead_id] || "View"}
+                                                                </Button>
                                                             ) : "—"}
                                                         </TableCell>
                                                     </TableRow>
@@ -445,15 +448,14 @@ export default function SalespersonAnalyticsPage() {
                                                     <TableCell className="text-sm">{a.description ?? "—"}</TableCell>
                                                     <TableCell className="text-sm">
                                                         {a.lead_id ? (
-                                                            leadNamesById[a.lead_id] ? (
-                                                                <Button variant="ghost" size="sm" className="font-normal text-foreground hover:underline" asChild>
-                                                                    <Link href={`/leads/${a.lead_id}`}>{leadNamesById[a.lead_id]}</Link>
-                                                                </Button>
-                                                            ) : (
-                                                                <Button variant="ghost" size="sm" asChild>
-                                                                    <Link href={`/leads/${a.lead_id}`}>View</Link>
-                                                                </Button>
-                                                            )
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                className="font-normal text-foreground hover:underline"
+                                                                onClick={() => openLead(a.lead_id!)}
+                                                            >
+                                                                {leadNamesById[a.lead_id] || "View"}
+                                                            </Button>
                                                         ) : "—"}
                                                     </TableCell>
                                                 </TableRow>
@@ -509,15 +511,14 @@ export default function SalespersonAnalyticsPage() {
                                                     <TableCell className="text-muted-foreground text-sm">{a.appointment_type ?? "—"}</TableCell>
                                                     <TableCell>
                                                         {a.lead_id ? (
-                                                            leadNamesById[a.lead_id] ? (
-                                                                <Button variant="ghost" size="sm" className="font-normal text-foreground hover:underline" asChild>
-                                                                    <Link href={`/leads/${a.lead_id}`}>{leadNamesById[a.lead_id]}</Link>
-                                                                </Button>
-                                                            ) : (
-                                                                <Button variant="ghost" size="sm" asChild>
-                                                                    <Link href={`/leads/${a.lead_id}`}>View</Link>
-                                                                </Button>
-                                                            )
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                className="font-normal text-foreground hover:underline"
+                                                                onClick={() => openLead(a.lead_id!)}
+                                                            >
+                                                                {leadNamesById[a.lead_id] || "View"}
+                                                            </Button>
                                                         ) : "—"}
                                                     </TableCell>
                                                 </TableRow>
@@ -578,8 +579,13 @@ export default function SalespersonAnalyticsPage() {
                                                         </TableCell>
                                                         <TableCell>
                                                             {f.lead_id ? (
-                                                                <Button variant="ghost" size="sm" asChild>
-                                                                    <Link href={`/leads/${f.lead_id}`}>{leadName}</Link>
+                                                                <Button
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    className="font-normal hover:underline"
+                                                                    onClick={() => openLead(f.lead_id!)}
+                                                                >
+                                                                    {leadName}
                                                                 </Button>
                                                             ) : leadName}
                                                         </TableCell>

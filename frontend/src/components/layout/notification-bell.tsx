@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
+import { leadIdFromAppLink, useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     Bell,
     Mail,
@@ -90,6 +91,7 @@ const typeColors: Record<NotificationType, string> = {
 }
 
 export function NotificationBell() {
+    const { openLead } = useLeadDetailDialog()
     const router = useRouter()
     const { timezone } = useBrowserTimezone()
     const [open, setOpen] = React.useState(false)
@@ -212,7 +214,9 @@ export function NotificationBell() {
     const handleNotificationClick = (notification: Notification) => {
         if (notification.link) {
             setOpen(false)
-            router.push(notification.link)
+            const leadId = leadIdFromAppLink(notification.link)
+            if (leadId) openLead(leadId)
+            else router.push(notification.link)
         }
         if (!notification.is_read) {
             handleMarkAsRead(notification)

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 import { format, isToday, isYesterday } from "date-fns";
 import { Loader2, ArrowLeft, FileText, Phone, ChevronDown, Pencil, ExternalLink, UserPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -91,7 +91,7 @@ export function WhatsAppConversationThread({
   onMessageSent,
 }: WhatsAppConversationThreadProps) {
   const { toast } = useToast();
-  const router = useRouter();
+  const { openLead } = useLeadDetailDialog();
   const callLeadCtx = useCallLeadOptional();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -863,7 +863,7 @@ export function WhatsAppConversationThread({
 
   // Navigate to full lead details page
   const handleViewLeadDetails = () => {
-    router.push(`/leads/${leadId}`);
+    openLead(leadId);
   };
 
   // Group timeline items by date
@@ -934,7 +934,15 @@ export function WhatsAppConversationThread({
             </span>
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="font-semibold text-[#e9edef] truncate">{currentLeadName || leadName}</h2>
+            <h2
+              className="font-semibold text-[#e9edef] truncate hover:underline"
+              onClick={(event) => {
+                event.stopPropagation()
+                openLead(leadId)
+              }}
+            >
+              {currentLeadName || leadName}
+            </h2>
             {(currentLeadPhone || leadPhone) && (
               <p className="text-xs text-[#8696a0] truncate">{currentLeadPhone || leadPhone}</p>
             )}

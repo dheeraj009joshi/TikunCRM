@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { useParams } from "next/navigation"
 import { ArrowLeft, Power, PowerOff, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -293,9 +294,9 @@ export default function PartnerStoreDashboardPage() {
                                 {data.leads.map((row) => (
                                     <TableRow key={row.delivery_id}>
                                         <TableCell>
-                                            <Link href={`/leads/${row.lead_id}`} className="font-medium hover:underline">
+                                            <LeadNameButton leadId={row.lead_id} className="font-medium">
                                                 {row.customer_name}
-                                            </Link>
+                                            </LeadNameButton>
                                         </TableCell>
                                         <TableCell>{row.sent_by || "—"}</TableCell>
                                         <TableCell>{row.sent_at ? new Date(row.sent_at).toLocaleString() : "—"}</TableCell>

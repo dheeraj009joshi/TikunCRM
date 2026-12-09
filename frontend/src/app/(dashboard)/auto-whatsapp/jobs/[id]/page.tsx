@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
+import { LeadNameButton } from "@/components/leads/lead-name-button";
 import { formatDistanceToNow, format } from "date-fns";
 import {
   ArrowLeft,
@@ -514,7 +515,14 @@ export default function AutoWhatsAppJobDetailPage() {
                         <XCircle className="h-4 w-4 text-red-500 mt-0.5" />
                         <div>
                           <p className="font-medium">
-                            {error.lead_name} ({error.phone})
+                            {error.lead_id ? (
+                              <LeadNameButton leadId={error.lead_id} className="font-medium">
+                                {error.lead_name}
+                              </LeadNameButton>
+                            ) : (
+                              error.lead_name
+                            )}{" "}
+                            ({error.phone})
                           </p>
                           <p className="text-red-600">{error.error}</p>
                         </div>

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { Phone, PhoneMissed, Loader2, ExternalLink, CheckCheck } from "lucide-react"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { useWebSocketEvent } from "@/hooks/use-websocket"
@@ -31,6 +32,7 @@ function formatPhone(phone: string): string {
 
 export function MissedCallsBell() {
     const router = useRouter()
+    const { openLead } = useLeadDetailDialog()
     const { timezone } = useBrowserTimezone()
     const [open, setOpen] = React.useState(false)
     const [items, setItems] = React.useState<MissedCallItem[]>([])
@@ -154,21 +156,42 @@ export function MissedCallsBell() {
                     ) : (
                         <div className="divide-y">
                             {items.map((call) => (
-                                <button
+                                <div
                                     key={call.id}
-                                    type="button"
-                                    className={`flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 ${
+                                    role="button"
+                                    tabIndex={0}
+                                    className={`flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 cursor-pointer ${
                                         !call.is_seen ? "bg-red-500/5" : ""
                                     }`}
                                     onClick={() => void handleOpenCall(call)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Enter" || event.key === " ") {
+                                            event.preventDefault()
+                                            void handleOpenCall(call)
+                                        }
+                                    }}
                                 >
                                     <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
                                         <PhoneMissed className="h-4 w-4" />
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                        <p className={`text-sm ${!call.is_seen ? "font-medium" : ""}`}>
-                                            {call.lead_name || formatPhone(call.from_number)}
-                                        </p>
+                                        {call.lead_id && call.lead_name ? (
+                                            <button
+                                                type="button"
+                                                className={`text-sm hover:underline text-left ${!call.is_seen ? "font-medium" : ""}`}
+                                                onClick={(event) => {
+                                                    event.stopPropagation()
+                                                    setOpen(false)
+                                                    openLead(call.lead_id!)
+                                                }}
+                                            >
+                                                {call.lead_name}
+                                            </button>
+                                        ) : (
+                                            <p className={`text-sm ${!call.is_seen ? "font-medium" : ""}`}>
+                                                {call.lead_name || formatPhone(call.from_number)}
+                                            </p>
+                                        )}
                                         <p className="mt-0.5 text-xs text-muted-foreground">
                                             {call.lead_name
                                                 ? formatPhone(call.from_number)
@@ -189,7 +212,7 @@ export function MissedCallsBell() {
                                             <div className="h-2 w-2 rounded-full bg-red-600" />
                                         </div>
                                     )}
-                                </button>
+                                </div>
                             ))}
                         </div>
                     )}

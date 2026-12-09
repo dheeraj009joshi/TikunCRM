@@ -13,6 +13,12 @@ import {
 
 const OPEN_LEAD_EVENT = "tikuncrm:open-lead"
 
+export function leadIdFromAppLink(link: string | null | undefined): string | null {
+    if (!link) return null
+    const match = link.match(/^\/leads\/([0-9a-fA-F-]{36})(?:[/?#].*)?$/)
+    return match?.[1] ?? null
+}
+
 const LeadDetailsView = dynamic(
     () => import("@/components/leads/lead-details-view").then((mod) => mod.LeadDetailsView),
     {

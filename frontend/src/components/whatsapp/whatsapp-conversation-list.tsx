@@ -5,6 +5,7 @@ import { format, isToday, isYesterday } from "date-fns";
 import { MessageCircle, User, Image, Video, Mic, FileText, Check, CheckCheck, Clock, AlertCircle, FileStack } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { WhatsAppConversationListItem } from "@/services/whatsapp-service";
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 // WhatsApp Desktop colors
 const WA_BORDER = "#e9edef";
@@ -32,6 +33,7 @@ export function WhatsAppConversationList({
   searchQuery = "",
   hideEmptyStateForNewChatSearch = false,
 }: WhatsAppConversationListProps) {
+  const { openLead } = useLeadDetailDialog()
   const formatTime = (dateStr: string) => {
     const date = new Date(dateStr);
     if (isToday(date)) return format(date, "h:mm a");
@@ -98,11 +100,19 @@ export function WhatsAppConversationList({
   return (
     <div className="flex flex-col">
       {filteredConversations.map((conv) => (
-        <button
+        <div
           key={conv.lead_id}
+          role="button"
+          tabIndex={0}
           onClick={() => onSelect(conv.lead_id)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault()
+              onSelect(conv.lead_id)
+            }
+          }}
           className={cn(
-            "w-full flex items-start gap-3 px-4 py-3 text-left transition-colors border-b",
+            "w-full flex items-start gap-3 px-4 py-3 text-left transition-colors border-b cursor-pointer",
             selectedLeadId === conv.lead_id
               ? "bg-[#f0f2f5]"
               : "bg-white hover:bg-[#f5f6f6]"
@@ -117,9 +127,17 @@ export function WhatsAppConversationList({
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium truncate text-[15px]" style={{ color: WA_TEXT_PRIMARY }}>
+              <button
+                type="button"
+                className="font-medium truncate text-[15px] hover:underline text-left"
+                style={{ color: WA_TEXT_PRIMARY }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  openLead(conv.lead_id)
+                }}
+              >
                 {conv.lead_name}
-              </span>
+              </button>
               <span className="text-xs shrink-0" style={{ color: WA_TEXT_SECONDARY }}>
                 {formatTime(conv.last_message.created_at)}
               </span>
@@ -219,7 +237,7 @@ export function WhatsAppConversationList({
               )}
             </div>
           </div>
-        </button>
+        </div>
       ))}
     </div>
   );

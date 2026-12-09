@@ -1,8 +1,8 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 import { BdcDeskService, type DeskItem } from "@/services/bdc-desk-service"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -84,7 +84,7 @@ export default function BdcDeskPage() {
                         <Card key={item.id}>
                             <CardHeader className="pb-2">
                                 <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                                    <Link href={`/leads/${item.lead_id}`} className="hover:underline">{item.customer_name}</Link>
+                                    <LeadNameButton leadId={item.lead_id} className="font-medium">{item.customer_name}</LeadNameButton>
                                     <LeadLanguageBadge language={item.language} />
                                     <Badge variant="outline">{item.brand}</Badge>
                                     <Badge variant="secondary">{item.status.replace(/_/g, " ")}</Badge>

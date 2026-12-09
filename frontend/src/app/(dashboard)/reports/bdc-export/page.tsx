@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
+import { LeadNameButton } from "@/components/leads/lead-name-button"
 import { startOfDay, endOfDay, parseISO } from "date-fns"
 import {
     Download,
@@ -681,9 +681,9 @@ export default function BdcExportReportPage() {
                                         className={!row.guest_qr_url ? "bg-amber-50/60 dark:bg-amber-950/20" : undefined}
                                     >
                                         <TableCell>
-                                            <Link href={`/leads/${row.lead_id}`} className="font-medium hover:underline">
+                                            <LeadNameButton leadId={row.lead_id} className="font-medium">
                                                 {row.full_name}
-                                            </Link>
+                                            </LeadNameButton>
                                         </TableCell>
                                         {allDealerships && (
                                             <TableCell className="text-sm">{row.dealership || "—"}</TableCell>

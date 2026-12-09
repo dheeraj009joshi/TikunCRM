@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 import {
     DndContext,
     DragOverlay,
@@ -23,7 +22,7 @@ import { LeadStage } from "@/services/lead-stage-service"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
 import { formatDateInTimezone } from "@/utils/timezone"
 import { cn } from "@/lib/utils"
-import { rememberLeadsListLocation } from "@/lib/leads-list-return"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { TrustScoreBadge } from "@/components/eligibility/trust-score-badge"
 
@@ -32,6 +31,7 @@ const ArrivalWindowContext = React.createContext<{ start: Date; end: Date } | nu
 function PipelineLeadCard({ lead, isDragging }: { lead: Lead; isDragging?: boolean }) {
     const { timezone } = useBrowserTimezone()
     const arrivalWindow = React.useContext(ArrivalWindowContext)
+    const { openLead } = useLeadDetailDialog()
     const name = getLeadFullName(lead)
     const phone = getLeadPhone(lead)
     const email = getLeadEmail(lead)
@@ -41,11 +41,17 @@ function PipelineLeadCard({ lead, isDragging }: { lead: Lead; isDragging?: boole
         : null
 
     return (
-        <Link
-            href={`/leads/${lead.id}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => rememberLeadsListLocation()}
+        <div
+            role="link"
+            tabIndex={0}
+            className="block cursor-pointer"
+            onClick={() => openLead(lead.id)}
+            onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    openLead(lead.id)
+                }
+            }}
         >
             <div
                 className={cn(
@@ -154,7 +160,7 @@ function PipelineLeadCard({ lead, isDragging }: { lead: Lead; isDragging?: boole
                         : formatDateInTimezone(lead.created_at, timezone, { dateStyle: "medium" })}
                 </p>
             </div>
-        </Link>
+        </div>
     )
 }
 

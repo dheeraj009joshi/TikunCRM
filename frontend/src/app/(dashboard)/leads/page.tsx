@@ -106,6 +106,7 @@ import { getSkateAttemptDetail } from "@/lib/skate-alert"
 import { useSkateAlertStore } from "@/stores/skate-alert-store"
 import { filterStorage } from "@/lib/filter-storage"
 import { rememberLeadsListLocation } from "@/lib/leads-list-return"
+import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import {
     getStoredLeadsOpenPreference,
     setStoredLeadsOpenPreference,
@@ -503,6 +504,7 @@ export default function LeadsPage() {
         [router, searchParams, total]
     )
 
+    const { openLead } = useLeadDetailDialog()
     const [openLeadDialog, setOpenLeadDialog] = React.useState<{ leadId: string; name: string } | null>(
         null
     )
@@ -532,15 +534,9 @@ export default function LeadsPage() {
                 window.open(`/leads/${lead.id}`, "_blank", "noopener,noreferrer")
                 return
             }
-            const pref = getStoredLeadsOpenPreference()
-            if (pref === "same") {
-                performOpenLead(lead.id, "same")
-                return
-            }
-            // Default to opening lead detail in a new tab
-            performOpenLead(lead.id, "new")
+            openLead(lead.id)
         },
-        [performOpenLead]
+        [openLead]
     )
 
     const openLeadNotes = React.useCallback((lead: Lead, e?: React.MouseEvent) => {
