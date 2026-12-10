@@ -783,15 +783,18 @@ export function LeadDetailsView({
         }
     }, [leadId])
     
+    const activitiesLoadedForRef = React.useRef<string | null>(null)
     const fetchActivities = React.useCallback(async () => {
-        setIsLoadingActivities(true)
+        const firstLoad = activitiesLoadedForRef.current !== leadId
+        if (firstLoad) setIsLoadingActivities(true)
         try {
             const data = await ActivityService.getLeadTimeline(leadId)
             setActivities(Array.isArray(data?.items) ? data.items : [])
+            activitiesLoadedForRef.current = leadId
         } catch (error) {
             console.error("Failed to fetch activities:", error)
         } finally {
-            setIsLoadingActivities(false)
+            if (firstLoad) setIsLoadingActivities(false)
         }
     }, [leadId])
 
@@ -806,9 +809,11 @@ export function LeadDetailsView({
         }
     }, [leadId])
 
+    const appointmentsLoadedForRef = React.useRef<string | null>(null)
     const fetchLeadAppointmentsAndFollowUps = React.useCallback(async () => {
         if (!leadId) return
-        setLoadingAppointmentsFollowUps(true)
+        const firstLoad = appointmentsLoadedForRef.current !== leadId
+        if (firstLoad) setLoadingAppointmentsFollowUps(true)
         try {
             const [appointmentsRes, followUpsRes] = await Promise.all([
                 AppointmentService.list({ lead_id: leadId, page_size: 100 }),
@@ -816,10 +821,11 @@ export function LeadDetailsView({
             ])
             setLeadAppointments(Array.isArray(appointmentsRes?.items) ? appointmentsRes.items : [])
             setLeadFollowUps(Array.isArray(followUpsRes?.items) ? followUpsRes.items : [])
+            appointmentsLoadedForRef.current = leadId
         } catch (error) {
             console.error("Failed to fetch appointments/follow-ups:", error)
         } finally {
-            setLoadingAppointmentsFollowUps(false)
+            if (firstLoad) setLoadingAppointmentsFollowUps(false)
         }
     }, [leadId])
 
@@ -1102,28 +1108,25 @@ export function LeadDetailsView({
         }
     }, [leadId, lead?.dealership_id])
 
+    const stipsCustomerId = stipsTargetCustomer === "secondary"
+        ? (lead?.secondary_customer_id ?? lead?.secondary_customer?.id)
+        : (lead?.customer_id ?? lead?.customer?.id)
+    const stipsLoadedKeyRef = React.useRef<string | null>(null)
     const fetchStipsDocuments = React.useCallback(async () => {
-        if (!leadId || !lead) return
-        setStipsLoading(true)
+        if (!leadId) return
+        const loadKey = `${leadId}:${activeStipsCategoryId ?? ""}:${stipsTargetCustomer}:${stipsCustomerId ?? ""}`
+        const firstLoad = stipsLoadedKeyRef.current !== loadKey
+        if (firstLoad) setStipsLoading(true)
         try {
-            // Determine which customer ID to filter by based on target customer selection
-            // Use direct ID fields (customer_id, secondary_customer_id) which are always present,
-            // falling back to nested object IDs as secondary option
-            let customerId: string | undefined = undefined
-            if (stipsTargetCustomer === "secondary") {
-                customerId = lead.secondary_customer_id ?? lead.secondary_customer?.id
-            } else {
-                // Primary - always use customer_id
-                customerId = lead.customer_id ?? lead.customer?.id
-            }
-            const list = await StipsService.listDocuments(leadId, activeStipsCategoryId ?? undefined, customerId)
+            const list = await StipsService.listDocuments(leadId, activeStipsCategoryId ?? undefined, stipsCustomerId)
             setStipsDocuments(list)
+            stipsLoadedKeyRef.current = loadKey
         } catch {
             setStipsDocuments([])
         } finally {
-            setStipsLoading(false)
+            if (firstLoad) setStipsLoading(false)
         }
-    }, [leadId, activeStipsCategoryId, stipsTargetCustomer, lead])
+    }, [leadId, activeStipsCategoryId, stipsTargetCustomer, stipsCustomerId])
 
     // Reset stipsTargetCustomer to "primary" when secondary customer is removed
     React.useEffect(() => {
@@ -1858,27 +1861,29 @@ export function LeadDetailsView({
     
     useLeadUpdateEvents(leadId, handleLeadUpdate)
     
-    // Listen for real-time activity updates via WebSocket
+    // Realtime events arrive in bursts (call status, then the activity, then the recording).
+    // Fold them into one quiet refresh so the timeline does not unmount and jump.
+    const activityRefreshTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+    const scheduleActivityRefresh = React.useCallback(() => {
+        if (activityRefreshTimerRef.current) clearTimeout(activityRefreshTimerRef.current)
+        activityRefreshTimerRef.current = setTimeout(() => {
+            activityRefreshTimerRef.current = null
+            fetchActivities()
+        }, 1200)
+    }, [fetchActivities])
+    React.useEffect(() => () => {
+        if (activityRefreshTimerRef.current) clearTimeout(activityRefreshTimerRef.current)
+    }, [])
+
     const handleNewActivity = React.useCallback((data: any) => {
-        if (data.lead_id === leadId) {
-            console.log("Received new activity via WebSocket:", data)
-            
-            // Get activity type from either nested or root level
-            const activityType = data.activity?.type || data.type
-            
-            // Check if this is an assignment activity that might change Lead Context
-            const assignmentTypes = ["lead_assigned", "lead_reassigned"]
-            if (assignmentTypes.includes(activityType)) {
-                // Refresh both activities and lead data for assignment changes
-                fetchActivities()
-                fetchLead()
-            } else {
-                // For all other activities, refetch the activities to get the full data
-                // This ensures we always have the complete activity with proper formatting
-                fetchActivities()
-            }
+        if (data.lead_id !== leadId) return
+        const activityType = data.activity?.type || data.type
+        const assignmentTypes = ["lead_assigned", "lead_reassigned"]
+        if (assignmentTypes.includes(activityType)) {
+            fetchLead()
         }
-    }, [leadId, fetchActivities, fetchLead])
+        scheduleActivityRefresh()
+    }, [leadId, fetchLead, scheduleActivityRefresh])
     
     useActivityEvents(leadId, handleNewActivity)
 
@@ -1887,21 +1892,21 @@ export function LeadDetailsView({
         "call:completed",
         React.useCallback(
             (data: { lead_id?: string }) => {
-                if (data?.lead_id === leadId) fetchActivities()
+                if (data?.lead_id === leadId) scheduleActivityRefresh()
             },
-            [leadId, fetchActivities]
+            [leadId, scheduleActivityRefresh]
         ),
-        [leadId, fetchActivities]
+        [leadId, scheduleActivityRefresh]
     )
     useWebSocketEvent(
         "call:recording_ready",
         React.useCallback(
             (data: { lead_id?: string }) => {
-                if (data?.lead_id === leadId) fetchActivities()
+                if (data?.lead_id === leadId) scheduleActivityRefresh()
             },
-            [leadId, fetchActivities]
+            [leadId, scheduleActivityRefresh]
         ),
-        [leadId, fetchActivities]
+        [leadId, scheduleActivityRefresh]
     )
 
     const onStatusSelect = (newStatus: string) => {

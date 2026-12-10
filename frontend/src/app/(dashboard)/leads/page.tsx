@@ -813,8 +813,8 @@ export default function LeadsPage() {
         }
     }, [])
 
-    const fetchLeads = React.useCallback(async () => {
-        setIsLoading(true)
+    const fetchLeads = React.useCallback(async (opts?: { silent?: boolean }) => {
+        if (!opts?.silent) setIsLoading(true)
         try {
             const filters = buildLeadListFilters()
             const data = await LeadService.listLeads({
@@ -827,14 +827,16 @@ export default function LeadsPage() {
         } catch (error) {
             console.error("Failed to fetch leads:", error)
         } finally {
-            setIsLoading(false)
+            if (!opts?.silent) setIsLoading(false)
         }
     }, [page, buildLeadListFilters, viewMode])
 
-    const fetchLeadsForPipeline = React.useCallback(async () => {
+    const fetchLeadsForPipeline = React.useCallback(async (opts?: { silent?: boolean }) => {
         if (stages.length === 0) return
-        setIsLoadingPipeline(true)
-        setStagePagination({})
+        if (!opts?.silent) {
+            setIsLoadingPipeline(true)
+            setStagePagination({})
+        }
         try {
             const convertedStage = stages.find((s) => s.name === "converted")
             const baseParams: Record<string, unknown> = { page: 1, page_size: PIPELINE_PAGE_SIZE }
@@ -911,7 +913,7 @@ export default function LeadsPage() {
         } catch (error) {
             console.error("Failed to fetch pipeline leads:", error)
         } finally {
-            setIsLoadingPipeline(false)
+            if (!opts?.silent) setIsLoadingPipeline(false)
         }
     }, [viewMode, search, source, selectedStageIds, stages, assignedTo, bdcAgentFilter, languageFilter, dateMode, specificDate, dateFrom, dateTo, intakeKind, campaignFilter])
 
@@ -988,25 +990,18 @@ export default function LeadsPage() {
         }
     }, [displayView, fetchLeadsForPipeline, stages.length])
 
-    // WebSocket: Listen for lead updates to refresh the list in real-time
+    // Keep the open list in place. A dealership-wide event should not swap the
+    // table for a loading spinner, and badge events are not a second list reload.
     useWebSocketEvent("lead:updated", () => {
-        fetchLeads()
+        fetchLeads({ silent: true })
         fetchTodayIntake()
-        if (displayView === "pipeline") fetchLeadsForPipeline()
+        if (displayView === "pipeline") fetchLeadsForPipeline({ silent: true })
     }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
 
-    // WebSocket: Listen for new leads to refresh the list in real-time
     useWebSocketEvent("lead:created", () => {
-        fetchLeads()
+        fetchLeads({ silent: true })
         fetchTodayIntake()
-        if (displayView === "pipeline") fetchLeadsForPipeline()
-    }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
-
-    // WebSocket: Listen for badge refresh (triggers when assignments change)
-    useWebSocketEvent("badges:refresh", () => {
-        fetchLeads()
-        fetchTodayIntake()
-        if (displayView === "pipeline") fetchLeadsForPipeline()
+        if (displayView === "pipeline") fetchLeadsForPipeline({ silent: true })
     }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
 
     const handleAssignClick = (lead: Lead) => {
