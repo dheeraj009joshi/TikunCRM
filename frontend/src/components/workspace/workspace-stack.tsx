@@ -27,7 +27,8 @@ import {
 } from "@/components/workspace/workspace-context"
 
 const DOCK_KEY = "tikuncrm:workspace-dock"
-const MAX_DOCK = 6
+/** Chip tray only — bodies are NOT kept alive while minimized (was OOM'ing Chrome). */
+const MAX_DOCK = 4
 
 const LeadDetailsView = dynamic(
     () => import("@/components/leads/lead-details-view").then((mod) => mod.LeadDetailsView),
@@ -434,13 +435,25 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                     aria-hidden={openFrames.length === 0}
                 >
                     {openFrames.length > 0 && <div className="absolute inset-0 bg-black/45" />}
+                    {/*
+                      Only mount the TOP open frame body (plus dirty minimized SMS so drafts survive).
+                      Previously every minimized + stacked frame kept LeadDetailsView /
+                      ConversationThread alive (hidden via CSS) — that ballooned RAM until
+                      Chrome Aw Snap after the Gmail-style workspace landed.
+                    */}
                     {frames.map((frame) => {
                         const openIndex = openFrames.findIndex((item) => item.id === frame.id)
                         const isOpen = openIndex >= 0
                         const isTop = isOpen && frame.id === top?.id
+                        const keepAliveDirtySms =
+                            frame.presentation === "minimized" &&
+                            frame.dirty &&
+                            frame.type === "sms"
+                        if (!isOpen && !keepAliveDirtySms) return null
                         const depth = Math.min(Math.max(openIndex, 0), compact ? 2 : 8)
                         const inset = (compact ? 0 : 8) + depth * (compact ? 10 : 28)
                         const typeLabel = defaultTitle(frame.type)
+                        const mountBody = isTop || keepAliveDirtySms
                         return (
                             <div
                                 key={frame.id}
@@ -453,15 +466,23 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                 inert={!isTop ? true : undefined}
                                 className={cn(
                                     "absolute flex flex-col overflow-hidden bg-background shadow-2xl outline-none",
-                                    isOpen ? (compact ? "rounded-none" : "rounded-xl border") : "hidden",
+                                    isOpen
+                                        ? compact
+                                            ? "rounded-none"
+                                            : "rounded-xl border"
+                                        : "pointer-events-none invisible",
                                     isTop ? "pointer-events-auto" : "pointer-events-none"
                                 )}
-                                style={isOpen ? {
-                                    top: `calc(${inset}px + env(safe-area-inset-top, 0px))`,
-                                    right: inset,
-                                    bottom: `calc(${inset}px + env(safe-area-inset-bottom, 0px))`,
-                                    left: inset,
-                                } : undefined}
+                                style={
+                                    isOpen
+                                        ? {
+                                              top: `calc(${inset}px + env(safe-area-inset-top, 0px))`,
+                                              right: inset,
+                                              bottom: `calc(${inset}px + env(safe-area-inset-bottom, 0px))`,
+                                              left: inset,
+                                          }
+                                        : { width: 0, height: 0, overflow: "hidden" }
+                                }
                             >
                                 <div className="flex h-14 shrink-0 items-center gap-0.5 border-b bg-muted/40 px-1 sm:h-12 sm:gap-2 sm:px-3">
                                     <button
@@ -511,7 +532,13 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                         isTop && compact && minimized.length > 0 && "pb-16"
                                     )}
                                 >
-                                    <FrameBody frame={frame} onPatch={patchFrame} />
+                                    {mountBody ? (
+                                        <FrameBody frame={frame} onPatch={patchFrame} />
+                                    ) : (
+                                        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                                            {frame.title}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         )
