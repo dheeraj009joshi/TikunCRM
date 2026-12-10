@@ -943,7 +943,7 @@ export function LeadsAnalysisTab({
     sharedDateTo,
 }: LeadsAnalysisTabProps) {
     const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata"
-    const { dealershipTimezone } = useDealershipTimezone(orgDealershipId)
+    const { dealershipTimezone, isLoading: timezoneLoading } = useDealershipTimezone(orgDealershipId)
     const [dateMode, setDateMode] = React.useState<CohortDateMode>(sharedDateFrom && sharedDateTo ? "range" : "mtd")
     const [dateFrom, setDateFrom] = React.useState<string>(() => sharedDateFrom || getPresetDates("mtd").dateFrom)
     const [dateTo, setDateTo] = React.useState<string>(() => sharedDateTo || getPresetDates("mtd").dateTo)
@@ -1058,53 +1058,60 @@ export function LeadsAnalysisTab({
         setDrill({ metric, label, filters: buildQueryFilters() })
     }
 
-    const fetchData = React.useCallback(async () => {
+    const fetchData = React.useCallback(async (signal?: AbortSignal) => {
         setLoading(true)
         setError(null)
-        setMapLoading(true)
-        setMapError(null)
         // Main refresh resets section overrides so they don't show stale ranges
         setSectionRanges({ cohort: null, bdc: null, campaigns: null, partners: null })
         setSectionData({})
         setSectionLoading({})
         const cohortFilters = buildQueryFilters()
-        const mapParams = {
-            date_from: cohortFilters.date_from,
-            date_to: cohortFilters.date_to,
-            partner_store_ids: partnerStoreIds.length > 0 ? partnerStoreIds.join(",") : undefined,
-            assigned_to: assignedToIds.length === 1 ? assignedToIds[0] : undefined,
-            source: sources.length === 1 ? sources[0] : undefined,
-            stage_id: stageIds.length === 1 ? stageIds[0] : undefined,
-        }
         try {
-            const [cohortRes, mapRes] = await Promise.allSettled([
-                ReportsService.getLeadsCohortAnalysis(cohortFilters),
-                CustomerService.getMap(mapParams),
-            ])
-            if (cohortRes.status === "fulfilled") {
-                setData(cohortRes.value)
-            } else {
-                const e = cohortRes.reason
-                const msg =
-                    e && typeof e === "object" && "response" in e
-                        ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
-                        : "Failed to load leads analysis"
-                setError(typeof msg === "string" ? msg : "Failed to load leads analysis")
+            // Cohort first — map is secondary and must not hold the whole tab spinner.
+            const cohortRes = await ReportsService.getLeadsCohortAnalysis(cohortFilters)
+            if (signal?.aborted) return
+            setData(cohortRes)
+            setLoading(false)
+
+            setMapLoading(true)
+            setMapError(null)
+            const mapParams = {
+                date_from: cohortFilters.date_from,
+                date_to: cohortFilters.date_to,
+                partner_store_ids: partnerStoreIds.length > 0 ? partnerStoreIds.join(",") : undefined,
+                assigned_to: assignedToIds.length === 1 ? assignedToIds[0] : undefined,
+                source: sources.length === 1 ? sources[0] : undefined,
+                stage_id: stageIds.length === 1 ? stageIds[0] : undefined,
             }
-            if (mapRes.status === "fulfilled") {
-                setMapData(mapRes.value)
-            } else {
-                setMapError("Failed to load map data for the selected filters")
+            try {
+                const mapRes = await CustomerService.getMap(mapParams)
+                if (signal?.aborted) return
+                setMapData(mapRes)
+            } catch {
+                if (!signal?.aborted) setMapError("Failed to load map data for the selected filters")
+            } finally {
+                if (!signal?.aborted) setMapLoading(false)
             }
-        } finally {
+        } catch (e) {
+            if (signal?.aborted) return
+            const msg =
+                e && typeof e === "object" && "response" in e
+                    ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
+                    : "Failed to load leads analysis"
+            setError(typeof msg === "string" ? msg : "Failed to load leads analysis")
             setLoading(false)
             setMapLoading(false)
         }
     }, [buildQueryFilters, partnerStoreIds, assignedToIds, sources, stageIds])
 
     React.useEffect(() => {
-        fetchData()
-    }, [fetchData])
+        // Wait for real dealership TZ — otherwise first paint uses America/New_York,
+        // then timezone resolves and we refetch (looks like a 30–40s "stuck" click).
+        if (timezoneLoading) return
+        const controller = new AbortController()
+        void fetchData(controller.signal)
+        return () => controller.abort()
+    }, [fetchData, timezoneLoading])
 
     const hasActiveSubFilters = Boolean(
         campaigns.length ||
@@ -1352,7 +1359,7 @@ export function LeadsAnalysisTab({
                                     </Button>
                                 </>
                             )}
-                            <Button size="sm" onClick={fetchData} disabled={loading}>
+                            <Button size="sm" onClick={() => void fetchData()} disabled={loading}>
                                 {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <RefreshCw className="h-3.5 w-3.5 mr-1.5" />}
                                 Refresh
                             </Button>
