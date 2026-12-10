@@ -256,7 +256,11 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         }
     }, [hasHydrated, isInitialized, user?.id, updateUser])
 
-    if (!hasHydrated || !isInitialized) {
+    // Public routes (login etc.) must never sit behind a full-screen spinner.
+    // Show them immediately while auth finishes in the background.
+    const allowPublicWithoutInit = isPublicPath && !isAuthenticated
+
+    if ((!hasHydrated || !isInitialized) && !allowPublicWithoutInit) {
         return (
             <div className="flex h-screen w-screen items-center justify-center bg-background">
                 <div className="flex flex-col items-center gap-2">

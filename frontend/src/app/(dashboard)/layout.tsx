@@ -13,11 +13,12 @@ import { WebSocketProvider } from "@/components/providers/websocket-provider"
 import { SidebarProvider, useSidebarOptional } from "@/contexts/sidebar-context"
 import { BdcDealershipProvider } from "@/contexts/bdc-dealership-context"
 import { CallLeadProvider, useCallLeadOptional } from "@/contexts/call-lead-context"
-import { AiCopilotProvider } from "@/contexts/ai-copilot-context"
+import { AiCopilotProvider, useAiCopilotOptional } from "@/contexts/ai-copilot-context"
 import { useAuthStore } from "@/stores/auth-store"
 import { WorkspaceStackProvider } from "@/components/workspace/workspace-stack"
 
-// Heavy client-only shells — keep them off the critical first-paint path.
+// Twilio Softphone + Copilot are memory-heavy. Never mount them on first paint —
+// Chrome was hitting Aw Snap (OOM) when dashboard + Twilio + charts loaded together.
 const Softphone = dynamic(
     () => import("@/components/softphone").then((m) => m.Softphone),
     { ssr: false }
@@ -42,6 +43,31 @@ const NotificationPermissionPrompt = dynamic(
     { ssr: false }
 )
 
+function useDeferredMount(delayMs: number) {
+    const [ready, setReady] = React.useState(false)
+    React.useEffect(() => {
+        let idleId: number | undefined
+        let timeoutId: number | undefined
+        const arm = () => setReady(true)
+
+        if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+            idleId = window.requestIdleCallback(arm, { timeout: delayMs })
+        } else {
+            timeoutId = window.setTimeout(arm, delayMs)
+        }
+        // Hard fallback so softphone still comes online for inbound calls
+        const hard = window.setTimeout(arm, delayMs + 2000)
+        return () => {
+            if (idleId !== undefined && "cancelIdleCallback" in window) {
+                window.cancelIdleCallback(idleId)
+            }
+            if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+            window.clearTimeout(hard)
+        }
+    }, [delayMs])
+    return ready
+}
+
 export default function DashboardLayout({
     children,
 }: {
@@ -52,36 +78,24 @@ export default function DashboardLayout({
     const [hasShownReminder, setHasShownReminder] = React.useState(false)
 
     React.useEffect(() => {
-        // Email config reminder disabled - uncomment to re-enable
-        // if (user && !user.email_config_verified) {
-        //     const reminderDismissed = sessionStorage.getItem('email_config_reminder_dismissed')
-        //     if (!reminderDismissed && !hasShownReminder) {
-        //         const timer = setTimeout(() => {
-        //             setShowReminder(true)
-        //             setHasShownReminder(true)
-        //         }, 1000)
-        //         return () => clearTimeout(timer)
-        //     }
-        // }
+        // Email config reminder disabled
     }, [user, hasShownReminder])
 
-    // Reset reminder flag when user logs out or email gets verified
     React.useEffect(() => {
         if (!user) {
             setHasShownReminder(false)
-            sessionStorage.removeItem('email_config_reminder_dismissed')
+            sessionStorage.removeItem("email_config_reminder_dismissed")
         } else if (user.email_config_verified) {
             setHasShownReminder(false)
             setShowReminder(false)
-            sessionStorage.removeItem('email_config_reminder_dismissed')
+            sessionStorage.removeItem("email_config_reminder_dismissed")
         }
     }, [user])
 
     const handleReminderClose = (open: boolean) => {
         setShowReminder(open)
         if (!open) {
-            // Mark as dismissed for this session
-            sessionStorage.setItem('email_config_reminder_dismissed', 'true')
+            sessionStorage.setItem("email_config_reminder_dismissed", "true")
         }
     }
 
@@ -117,11 +131,21 @@ function DashboardContent({
     const sidebar = useSidebarOptional()
     const collapsed = sidebar?.collapsed ?? false
     const callLead = useCallLeadOptional()?.callLead ?? null
+    const copilot = useAiCopilotOptional()
+    // Defer Twilio until the shell is painted (~4s idle). Prevents renderer OOM.
+    const softphoneReady = useDeferredMount(4000)
+    const chromeReady = useDeferredMount(6000)
 
     return (
         <div className="flex min-h-screen bg-background text-foreground">
             <Sidebar />
-            <div className={collapsed ? "flex min-w-0 flex-1 flex-col transition-[padding] duration-200 md:pl-16" : "flex min-w-0 flex-1 flex-col transition-[padding] duration-200 md:pl-64"}>
+            <div
+                className={
+                    collapsed
+                        ? "flex min-w-0 flex-1 flex-col transition-[padding] duration-200 md:pl-16"
+                        : "flex min-w-0 flex-1 flex-col transition-[padding] duration-200 md:pl-64"
+                }
+            >
                 <Header />
                 <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 pb-20 sm:p-6 md:pb-6">
                     <ErrorBoundary>
@@ -133,15 +157,21 @@ function DashboardContent({
             <EmailConfigReminderModal open={showReminder} onOpenChange={onReminderClose} />
             <SkateAlertDialog />
             <SkateConfirmDialog />
-            <Softphone
-                leadPhone={callLead?.phone}
-                leadId={callLead?.leadId}
-                leadName={callLead?.leadName}
-            />
-            <AiCopilotPanel />
-            <FcmRegistrar />
-            <InstallPrompt />
-            <NotificationPermissionPrompt />
+            {softphoneReady || callLead ? (
+                <Softphone
+                    leadPhone={callLead?.phone}
+                    leadId={callLead?.leadId}
+                    leadName={callLead?.leadName}
+                />
+            ) : null}
+            {copilot?.open ? <AiCopilotPanel /> : null}
+            {chromeReady ? (
+                <>
+                    <FcmRegistrar />
+                    <InstallPrompt />
+                    <NotificationPermissionPrompt />
+                </>
+            ) : null}
         </div>
     )
 }

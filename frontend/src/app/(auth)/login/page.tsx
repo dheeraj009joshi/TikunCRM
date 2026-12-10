@@ -71,12 +71,14 @@ export default function LoginPage() {
 
             setAuth(data.user, data.access_token, data.refresh_token)
 
+            // Don't block navigation on FCM / token registration
             registerFCMToken().catch(console.error)
 
             if (data.user?.must_change_password) {
-                router.push("/change-password?required=true")
+                router.replace("/change-password?required=true")
             } else {
-                router.push("/dashboard")
+                router.prefetch("/dashboard")
+                router.replace("/dashboard")
             }
         } catch (err: any) {
             console.error("Login failed:", err)
