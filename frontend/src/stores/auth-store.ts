@@ -25,11 +25,14 @@ interface AuthState {
     refreshToken: string | null;
     isAuthenticated: boolean;
     isLoading: boolean;
+    /** False until zustand persist has rehydrated from localStorage */
+    hasHydrated: boolean;
     setAuth: (user: User, token: string, refreshToken?: string) => void;
     setTokens: (token: string, refreshToken: string) => void;
     logout: () => void;
     updateUser: (user: Partial<User>) => void;
     setLoading: (isLoading: boolean) => void;
+    setHasHydrated: (hasHydrated: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -40,6 +43,7 @@ export const useAuthStore = create<AuthState>()(
             refreshToken: null,
             isAuthenticated: false,
             isLoading: false,
+            hasHydrated: false,
             setAuth: (user, token, refreshToken) => {
                 localStorage.setItem('auth_token', token);
                 if (refreshToken) {
@@ -62,10 +66,27 @@ export const useAuthStore = create<AuthState>()(
                     user: state.user ? { ...state.user, ...userData } : null
                 })),
             setLoading: (isLoading) => set({ isLoading }),
+            setHasHydrated: (hasHydrated) => set({ hasHydrated }),
         }),
         {
             name: 'auth-storage',
             storage: createJSONStorage(() => localStorage),
+            partialize: (state) => ({
+                user: state.user,
+                token: state.token,
+                refreshToken: state.refreshToken,
+                isAuthenticated: state.isAuthenticated,
+            }),
+            onRehydrateStorage: () => (state) => {
+                state?.setHasHydrated(true);
+                // Keep legacy token keys in sync with persisted session
+                if (state?.token) {
+                    localStorage.setItem('auth_token', state.token);
+                }
+                if (state?.refreshToken) {
+                    localStorage.setItem('refresh_token', state.refreshToken);
+                }
+            },
         }
     )
 );

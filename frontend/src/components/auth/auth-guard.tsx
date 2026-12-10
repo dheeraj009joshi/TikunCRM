@@ -10,167 +10,271 @@ const AUTH_PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password"]
 const PUBLIC_PATHS = [...AUTH_PUBLIC_PATHS, "/g/", "/partner"]
 const LANDING_PAGE_PATH = "/"
 const CHANGE_PASSWORD_PATH = "/change-password"
+/** Fail fast — never block the shell on a multi-second Azure RTT */
+const AUTH_FETCH_TIMEOUT_MS = 4_000
 
-/** Logged-in users should leave marketing + auth screens for the app dashboard */
+function apiBase(): string {
+    return process.env.NEXT_PUBLIC_API_URL || "https://api.tikuncrm.com/api/v1"
+}
+
 function shouldRedirectAuthenticatedToDashboard(pathname: string): boolean {
     if (pathname === LANDING_PAGE_PATH) return true
-    // Do NOT bounce staff off /g/* — they need to open guest share links
     return AUTH_PUBLIC_PATHS.some((path) => pathname.startsWith(path))
 }
 
+async function fetchWithTimeout(
+    input: string,
+    init: RequestInit,
+    timeoutMs: number
+): Promise<Response> {
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    try {
+        return await fetch(input, { ...init, signal: controller.signal })
+    } finally {
+        window.clearTimeout(timer)
+    }
+}
+
 export function AuthGuard({ children }: { children: React.ReactNode }) {
-    const { isAuthenticated, user, setAuth, logout, setLoading } = useAuthStore()
+    const { isAuthenticated, user, hasHydrated, setAuth, logout, updateUser } = useAuthStore()
     const router = useRouter()
     const pathname = usePathname()
     const [isInitialized, setIsInitialized] = React.useState(false)
+    const didBackgroundValidate = React.useRef(false)
 
     const isLandingPage = pathname === LANDING_PAGE_PATH
-    const isPublicPath = isLandingPage || PUBLIC_PATHS.some(path => pathname.startsWith(path))
+    const isPublicPath = isLandingPage || PUBLIC_PATHS.some((path) => pathname.startsWith(path))
     const isChangePasswordPath = pathname.startsWith(CHANGE_PASSWORD_PATH)
 
+    // Persist rehydration is normally instant; don't spin forever if it stalls.
     React.useEffect(() => {
-        const initAuth = async () => {
-            // Check for stored token
-            const storedToken = localStorage.getItem('auth_token')
-            
-            if (!storedToken) {
-                // No token - if on protected route, redirect to login
-                if (!isPublicPath) {
-                    router.replace('/login')
-                }
-                setIsInitialized(true)
+        if (hasHydrated) return
+        const t = window.setTimeout(() => {
+            useAuthStore.getState().setHasHydrated(true)
+        }, 250)
+        return () => window.clearTimeout(t)
+    }, [hasHydrated])
+
+    React.useEffect(() => {
+        if (!hasHydrated) return
+
+        let cancelled = false
+
+        const finish = () => {
+            if (!cancelled) setIsInitialized(true)
+        }
+
+        const redirectIfNeeded = (nextUser: typeof user) => {
+            if (nextUser?.must_change_password && !isChangePasswordPath) {
+                router.replace("/change-password?required=true")
                 return
             }
+            if (shouldRedirectAuthenticatedToDashboard(pathname)) {
+                router.replace("/dashboard")
+            }
+        }
 
-            // We have a token - check if user is already loaded from persisted store
-            if (isAuthenticated && user) {
-                // Check if user must change password
-                if (user.must_change_password && !isChangePasswordPath) {
-                    router.replace('/change-password?required=true')
-                    setIsInitialized(true)
+        const validateInBackground = async (token: string) => {
+            if (didBackgroundValidate.current) return
+            didBackgroundValidate.current = true
+            try {
+                const response = await fetchWithTimeout(
+                    `${apiBase()}/auth/me`,
+                    { headers: { Authorization: `Bearer ${token}` } },
+                    AUTH_FETCH_TIMEOUT_MS
+                )
+                if (cancelled) return
+                if (response.ok) {
+                    const userData = await response.json()
+                    setAuth(userData, token)
+                    if (userData.must_change_password && !isChangePasswordPath) {
+                        router.replace("/change-password?required=true")
+                    }
                     return
                 }
-                
-                // Already authenticated — marketing home + auth pages → app
-                if (shouldRedirectAuthenticatedToDashboard(pathname)) {
-                    router.replace('/dashboard')
+
+                const errorBody = await response.json().catch(() => ({}))
+                const detail = errorBody?.detail
+                const isDeactivated =
+                    response.status === 403 &&
+                    (detail === "account_deactivated" || detail === "User account is deactivated")
+
+                if (isDeactivated) {
+                    logout()
+                    router.replace("/login?deactivated=1")
+                    return
                 }
-                setIsInitialized(true)
+
+                const refreshToken = localStorage.getItem("refresh_token")
+                if (!refreshToken) {
+                    logout()
+                    if (!isPublicPath) router.replace("/login")
+                    return
+                }
+
+                const refreshResponse = await fetchWithTimeout(
+                    `${apiBase()}/auth/refresh`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ refresh_token: refreshToken }),
+                    },
+                    AUTH_FETCH_TIMEOUT_MS
+                )
+                if (cancelled) return
+                if (!refreshResponse.ok) {
+                    logout()
+                    if (!isPublicPath) router.replace("/login")
+                    return
+                }
+                const refreshData = await refreshResponse.json()
+                localStorage.setItem("auth_token", refreshData.access_token)
+                if (refreshData.refresh_token) {
+                    localStorage.setItem("refresh_token", refreshData.refresh_token)
+                }
+                setAuth(refreshData.user, refreshData.access_token, refreshData.refresh_token)
+                if (refreshData.user?.must_change_password && !isChangePasswordPath) {
+                    router.replace("/change-password?required=true")
+                }
+            } catch (error) {
+                // Network/timeout — keep the persisted session; do not hard-logout.
+                didBackgroundValidate.current = false
+                console.warn("Background auth validation skipped:", error)
+            }
+        }
+
+        const initAuth = async () => {
+            const storedToken =
+                localStorage.getItem("auth_token") || useAuthStore.getState().token
+
+            // Logged out / anonymous
+            if (!storedToken) {
+                didBackgroundValidate.current = false
+                if (!isPublicPath) router.replace("/login")
+                finish()
                 return
             }
 
-            // Token exists but no user - need to fetch user data
+            // Persisted session — paint the app immediately, refresh /me in background.
+            const state = useAuthStore.getState()
+            if (state.isAuthenticated && state.user) {
+                redirectIfNeeded(state.user)
+                finish()
+                void validateInBackground(storedToken)
+                return
+            }
+
+            // Token without hydrated user (rare) — short fetch, then continue.
             try {
-                const apiUrl = process.env.NEXT_PUBLIC_API_URL || "https://api.tikuncrm.com/api/v1";
-                const response = await fetch(`${apiUrl}/auth/me`, {
-                    headers: {
-                        "Authorization": `Bearer ${storedToken}`
-                    }
-                })
+                const response = await fetchWithTimeout(
+                    `${apiBase()}/auth/me`,
+                    { headers: { Authorization: `Bearer ${storedToken}` } },
+                    AUTH_FETCH_TIMEOUT_MS
+                )
+                if (cancelled) return
 
                 if (response.ok) {
                     const userData = await response.json()
                     setAuth(userData, storedToken)
-                    
-                    // Check if user must change password
-                    if (userData.must_change_password && !isChangePasswordPath) {
-                        router.replace('/change-password?required=true')
-                        setIsInitialized(true)
-                        return
-                    }
-                    
-                    if (shouldRedirectAuthenticatedToDashboard(pathname)) {
-                        router.replace('/dashboard')
-                    }
-                } else {
-                    const errorBody = await response.json().catch(() => ({}))
-                    const detail = errorBody?.detail
-                    const isDeactivated = response.status === 403 && (detail === "account_deactivated" || detail === "User account is deactivated")
+                    redirectIfNeeded(userData)
+                    finish()
+                    return
+                }
 
-                    // Token invalid, try to refresh if we have refresh token (unless account is deactivated)
-                    if (!isDeactivated) {
-                        const refreshToken = localStorage.getItem('refresh_token')
-                        if (refreshToken) {
-                            try {
-                                const apiUrl = process.env.NEXT_PUBLIC_API_URL || "https://api.tikuncrm.com/api/v1";
-                                const refreshResponse = await fetch(`${apiUrl}/auth/refresh`, {
-                                    method: "POST",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({ refresh_token: refreshToken })
-                                })
-                                
-                                if (refreshResponse.ok) {
-                                    const refreshData = await refreshResponse.json()
-                                    localStorage.setItem('auth_token', refreshData.access_token)
-                                    if (refreshData.refresh_token) {
-                                        localStorage.setItem('refresh_token', refreshData.refresh_token)
-                                    }
-                                    setAuth(refreshData.user, refreshData.access_token, refreshData.refresh_token)
-                                    
-                                    // Check if user must change password
-                                    if (refreshData.user?.must_change_password && !isChangePasswordPath) {
-                                        router.replace('/change-password?required=true')
-                                        setIsInitialized(true)
-                                        return
-                                    }
-                                    
-                                    if (shouldRedirectAuthenticatedToDashboard(pathname)) {
-                                        router.replace('/dashboard')
-                                    }
-                                    setIsInitialized(true)
-                                    return
-                                }
-                                const refreshErrorBody = await refreshResponse.json().catch(() => ({}))
-                                const refreshDetail = refreshErrorBody?.detail
-                                if (refreshResponse.status === 403 && (refreshDetail === "account_deactivated" || refreshDetail === "User account is deactivated")) {
-                                    localStorage.removeItem('auth_token')
-                                    localStorage.removeItem('refresh_token')
-                                    logout()
-                                    router.replace('/login?deactivated=1')
-                                    setIsInitialized(true)
-                                    return
-                                }
-                            } catch (refreshError) {
-                                console.error("Token refresh failed:", refreshError)
-                            }
+                const refreshToken = localStorage.getItem("refresh_token")
+                if (refreshToken) {
+                    const refreshResponse = await fetchWithTimeout(
+                        `${apiBase()}/auth/refresh`,
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ refresh_token: refreshToken }),
+                        },
+                        AUTH_FETCH_TIMEOUT_MS
+                    )
+                    if (cancelled) return
+                    if (refreshResponse.ok) {
+                        const refreshData = await refreshResponse.json()
+                        localStorage.setItem("auth_token", refreshData.access_token)
+                        if (refreshData.refresh_token) {
+                            localStorage.setItem("refresh_token", refreshData.refresh_token)
                         }
-                    } else {
-                        localStorage.removeItem('auth_token')
-                        localStorage.removeItem('refresh_token')
-                        logout()
-                        router.replace('/login?deactivated=1')
-                        setIsInitialized(true)
+                        setAuth(
+                            refreshData.user,
+                            refreshData.access_token,
+                            refreshData.refresh_token
+                        )
+                        redirectIfNeeded(refreshData.user)
+                        finish()
                         return
-                    }
-                    
-                    // Refresh failed or no refresh token - clear and redirect
-                    localStorage.removeItem('auth_token')
-                    localStorage.removeItem('refresh_token')
-                    logout()
-                    
-                    if (!isPublicPath) {
-                        router.replace('/login')
                     }
                 }
-            } catch (error) {
-                console.error("Auth check failed:", error)
-                localStorage.removeItem('auth_token')
-                localStorage.removeItem('refresh_token')
+
                 logout()
-                
-                if (!isPublicPath) {
-                    router.replace('/login')
+                if (!isPublicPath) router.replace("/login")
+            } catch (error) {
+                console.warn("Auth bootstrap failed:", error)
+                // Keep token; allow public routes. Protected routes still need a user —
+                // without one, send to login rather than hanging on Loading.
+                if (!useAuthStore.getState().user && !isPublicPath) {
+                    router.replace("/login")
                 }
             }
-
-            setIsInitialized(true)
+            finish()
         }
 
-        initAuth()
-    }, [pathname, isAuthenticated, user?.id, user?.must_change_password])
+        void initAuth()
+        return () => {
+            cancelled = true
+        }
+        // Do NOT depend on pathname — re-bootstrapping auth on every sidebar click
+        // freezes the shell until /auth/me finishes and makes taps look dead for seconds.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hasHydrated, isAuthenticated, user?.id])
 
-    // Show loading while initializing
-    if (!isInitialized) {
+    // Password / public-route redirects only — never block paint.
+    React.useEffect(() => {
+        if (!hasHydrated || !isInitialized || !isAuthenticated || !user) return
+        if (user.must_change_password && !isChangePasswordPath) {
+            router.replace("/change-password?required=true")
+            return
+        }
+        if (shouldRedirectAuthenticatedToDashboard(pathname)) {
+            router.replace("/dashboard")
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hasHydrated, isInitialized, isAuthenticated, user?.id, user?.must_change_password, pathname, isChangePasswordPath])
+
+    // Soft org_dealership_id backfill — never blocks rendering
+    React.useEffect(() => {
+        if (!hasHydrated || !isInitialized) return
+        const token = useAuthStore.getState().token
+        const current = useAuthStore.getState().user
+        if (!token || !current || current.org_dealership_id) return
+        const controller = new AbortController()
+        const timer = window.setTimeout(() => controller.abort(), AUTH_FETCH_TIMEOUT_MS)
+        fetch(`${apiBase()}/auth/me`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data) updateUser(data)
+            })
+            .catch(() => {})
+            .finally(() => window.clearTimeout(timer))
+        return () => {
+            controller.abort()
+            window.clearTimeout(timer)
+        }
+    }, [hasHydrated, isInitialized, user?.id, updateUser])
+
+    // Public routes (login etc.) must never sit behind a full-screen spinner.
+    // Show them immediately while auth finishes in the background.
+    const allowPublicWithoutInit = isPublicPath && !isAuthenticated
+
+    if ((!hasHydrated || !isInitialized) && !allowPublicWithoutInit) {
         return (
             <div className="flex h-screen w-screen items-center justify-center bg-background">
                 <div className="flex flex-col items-center gap-2">
