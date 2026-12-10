@@ -1070,8 +1070,11 @@ export function LeadsAnalysisTab({
             // Cohort first — map is secondary and must not hold the whole tab spinner.
             const cohortRes = await ReportsService.getLeadsCohortAnalysis(cohortFilters)
             if (signal?.aborted) return
-            setData(cohortRes)
-            setLoading(false)
+            // Defer heavy tree commit so sidebar taps stay responsive while charts mount.
+            React.startTransition(() => {
+                setData(cohortRes)
+                setLoading(false)
+            })
 
             setMapLoading(true)
             setMapError(null)

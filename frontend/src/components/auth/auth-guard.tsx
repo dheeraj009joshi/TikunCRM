@@ -228,9 +228,23 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         return () => {
             cancelled = true
         }
-        // Intentionally narrow deps: re-run on route/auth identity, not every user field.
+        // Do NOT depend on pathname — re-bootstrapping auth on every sidebar click
+        // freezes the shell until /auth/me finishes and makes taps look dead for seconds.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [hasHydrated, pathname, isAuthenticated, user?.id])
+    }, [hasHydrated, isAuthenticated, user?.id])
+
+    // Password / public-route redirects only — never block paint.
+    React.useEffect(() => {
+        if (!hasHydrated || !isInitialized || !isAuthenticated || !user) return
+        if (user.must_change_password && !isChangePasswordPath) {
+            router.replace("/change-password?required=true")
+            return
+        }
+        if (shouldRedirectAuthenticatedToDashboard(pathname)) {
+            router.replace("/dashboard")
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hasHydrated, isInitialized, isAuthenticated, user?.id, user?.must_change_password, pathname, isChangePasswordPath])
 
     // Soft org_dealership_id backfill — never blocks rendering
     React.useEffect(() => {
