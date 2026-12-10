@@ -57,9 +57,8 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DATABASE_URL", "DATABASE_URL_33"),
     )
     # Connection pool — keep a small QueuePool by default.
-    # Azure flexible server allows high max_connections; NullPool forces a new
-    # TLS handshake per request (multi-second from remote clients). Set
-    # DB_USE_NULL_POOL=true only if you are hitting connection-limit errors.
+    # NullPool forces a new TLS handshake per request (~1s+ to Azure).
+    # Set DB_USE_NULL_POOL=true only if you hit max_connections errors.
     db_pool_size: int = 10
     db_max_overflow: int = 10
     db_use_null_pool: bool = False

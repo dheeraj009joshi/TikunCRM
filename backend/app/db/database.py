@@ -3,7 +3,7 @@ Database configuration and session management
 
 Default: small QueuePool (reuses TLS connections to Azure Postgres).
 Set DB_USE_NULL_POOL=true only if the server hits max_connections errors.
-Background jobs always use NullPool so they do not hold a second pool.
+Background jobs use NullPool so they do not hold a second pool.
 """
 import logging
 from typing import AsyncGenerator, Optional

@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
 import {
     BarChart3,
     Users,
@@ -233,7 +233,6 @@ function isSidebarLinkActive(pathname: string, searchParams: URLSearchParams, hr
 
 export function Sidebar() {
     const pathname = usePathname()
-    const router = useRouter()
     const searchParams = useSearchParams()
     const { user, logout } = useAuthStore()
     const { role, isSuperAdmin, isDealershipAdmin, isSalesperson } = useRole()
@@ -243,31 +242,12 @@ export function Sidebar() {
     // Mobile drawer always shows the expanded sidebar
     const collapsed = (sidebarContext?.collapsed ?? false) && !mobileOpen
     const [showSearch, setShowSearch] = React.useState(false)
-    // Show tapped state immediately — pathname only updates after Next finishes navigating,
-    // which can lag 10–40s when the destination page/API is heavy.
-    const [pendingHref, setPendingHref] = React.useState<string | null>(null)
 
     // Close mobile drawer on navigation
     React.useEffect(() => {
         sidebarContext?.setMobileOpen(false)
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pathname])
-
-    React.useEffect(() => {
-        setPendingHref(null)
-    }, [pathname, searchParams])
-
-    const markPending = React.useCallback((href: string) => {
-        setPendingHref(href)
-    }, [])
-
-    const linkIsActive = React.useCallback(
-        (href: string) => {
-            if (pendingHref) return pendingHref === href
-            return isSidebarLinkActive(pathname, searchParams, href)
-        },
-        [pendingHref, pathname, searchParams]
-    )
     const [badgeCounts, setBadgeCounts] = React.useState<BadgeCounts>({
         appointments: 0,
         followUps: 0,
@@ -359,10 +339,8 @@ export function Sidebar() {
     }, [role, badgeCounts, expandedGroup])
 
     const handleLogout = () => {
-        // Clear session locally and client-navigate. A full document reload waits on
-        // Cloudflare/origin TTFB (often 5–20s) and feels like a hung logout.
         logout()
-        router.replace("/login")
+        window.location.href = "/login"
     }
     
     // Keyboard shortcut for search (Cmd+K / Ctrl+K)
@@ -440,12 +418,11 @@ export function Sidebar() {
                     {sidebarItems.map((item) => {
                         if (item.children) {
                             const isOpen = expandedGroup === item.name
-                            const isChildActive = item.children.some((child) => linkIsActive(child.href))
+                            const isChildActive = item.children.some((child) =>
+                                isSidebarLinkActive(pathname, searchParams, child.href)
+                            )
                             const sectionActive = isChildActive || (
-                                item.name === "Leads" && (
-                                    pendingHref?.startsWith("/leads") ||
-                                    (!pendingHref && (pathname === "/leads" || pathname.startsWith("/leads/")))
-                                )
+                                item.name === "Leads" && (pathname === "/leads" || pathname.startsWith("/leads/"))
                             )
                             if (collapsed) {
                                 const first = item.children[0]
@@ -455,7 +432,6 @@ export function Sidebar() {
                                         href={first.href}
                                         prefetch={false}
                                         title={item.name}
-                                        onPointerDown={() => markPending(first.href)}
                                         className={cn(
                                             "relative flex items-center justify-center rounded-md py-2 text-sm font-medium transition-colors hover:bg-accent",
                                             sectionActive ? "bg-accent text-accent-foreground" : "text-muted-foreground"
@@ -505,13 +481,12 @@ export function Sidebar() {
                                     {isOpen && (
                                         <div className="ml-4 space-y-0.5 border-l border-border pl-2">
                                             {item.children.map((child) => {
-                                                const active = linkIsActive(child.href)
+                                                const active = isSidebarLinkActive(pathname, searchParams, child.href)
                                                 return (
                                                     <Link
                                                         key={child.href}
                                                         href={child.href}
                                                         prefetch={false}
-                                                        onPointerDown={() => markPending(child.href)}
                                                         className={cn(
                                                             "flex items-center justify-between rounded-md py-1.5 pl-2 pr-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground",
                                                             active ? "bg-accent text-accent-foreground font-medium" : "text-muted-foreground"
@@ -534,14 +509,13 @@ export function Sidebar() {
                                 </div>
                             )
                         }
-                        const isActive = linkIsActive(item.href!)
+                        const isActive = isSidebarLinkActive(pathname, searchParams, item.href!)
                         return (
                             <Link
                                 key={item.href!}
                                 href={item.href!}
                                 prefetch={false}
                                 title={collapsed ? item.name : undefined}
-                                onPointerDown={() => markPending(item.href!)}
                                 className={cn(
                                     "group relative flex items-center rounded-md py-2 text-sm font-medium transition-colors hover:bg-accent",
                                     collapsed ? "justify-center px-0" : "justify-between px-3",

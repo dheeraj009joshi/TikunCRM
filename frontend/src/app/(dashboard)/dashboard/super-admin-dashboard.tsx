@@ -181,7 +181,7 @@ export function SuperAdminDashboard() {
                     <p className="text-muted-foreground">Monitor performance across Carvamonos.</p>
                 </div>
                 <div className="flex gap-2">
-                    <Link prefetch={false} href="/leads/unassigned">
+                    <Link href="/leads/unassigned">
                         <Button variant="outline" leftIcon={<InboxIcon className="h-4 w-4" />}>
                             Unassigned Pool
                             {stats && stats.unassigned_leads > 0 && (
@@ -272,7 +272,7 @@ export function SuperAdminDashboard() {
             )}
 
             {bdcClockedIn != null && (
-                <Link prefetch={false} href="/time-tracking">
+                <Link href="/time-tracking">
                     <Card className="border-emerald-200 transition-colors hover:bg-emerald-50/80 dark:border-emerald-900 dark:hover:bg-emerald-950/40">
                         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
                             <div className="flex items-center gap-3">
@@ -308,7 +308,7 @@ export function SuperAdminDashboard() {
                                 </CardTitle>
                             </div>
                         </div>
-                        <Link prefetch={false} href="/appointments?filter=today">
+                        <Link href="/appointments?filter=today">
                             <Button variant="outline" size="sm" className="border-emerald-300 text-emerald-700">
                                 View All
                             </Button>
