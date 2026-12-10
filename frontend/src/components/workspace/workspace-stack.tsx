@@ -110,6 +110,18 @@ function readDock(): Frame[] {
     }
 }
 
+function useCompactScreen() {
+    const [compact, setCompact] = React.useState(false)
+    React.useEffect(() => {
+        const query = window.matchMedia("(max-width: 639px)")
+        const apply = () => setCompact(query.matches)
+        apply()
+        query.addEventListener("change", apply)
+        return () => query.removeEventListener("change", apply)
+    }, [])
+    return compact
+}
+
 function writeDock(frames: Frame[]) {
     try {
         const minimized = frames
@@ -161,6 +173,7 @@ function FrameBody({
 
 export function WorkspaceStackProvider({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
+    const compact = useCompactScreen()
     const [frames, setFrames] = React.useState<Frame[]>([])
     const [mounted, setMounted] = React.useState(false)
     const [dockReady, setDockReady] = React.useState(false)
@@ -425,7 +438,8 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                         const openIndex = openFrames.findIndex((item) => item.id === frame.id)
                         const isOpen = openIndex >= 0
                         const isTop = isOpen && frame.id === top?.id
-                        const inset = 8 + openIndex * 28
+                        const depth = Math.min(Math.max(openIndex, 0), compact ? 2 : 8)
+                        const inset = (compact ? 0 : 8) + depth * (compact ? 10 : 28)
                         const typeLabel = defaultTitle(frame.type)
                         return (
                             <div
@@ -439,16 +453,21 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                 inert={!isTop ? true : undefined}
                                 className={cn(
                                     "absolute flex flex-col overflow-hidden bg-background shadow-2xl outline-none",
-                                    isOpen ? "rounded-xl border" : "hidden",
+                                    isOpen ? (compact ? "rounded-none" : "rounded-xl border") : "hidden",
                                     isTop ? "pointer-events-auto" : "pointer-events-none"
                                 )}
-                                style={isOpen ? { top: inset, right: inset, bottom: inset, left: inset } : undefined}
+                                style={isOpen ? {
+                                    top: `calc(${inset}px + env(safe-area-inset-top, 0px))`,
+                                    right: inset,
+                                    bottom: `calc(${inset}px + env(safe-area-inset-bottom, 0px))`,
+                                    left: inset,
+                                } : undefined}
                             >
-                                <div className="flex h-12 shrink-0 items-center gap-2 border-b bg-muted/40 px-2 sm:px-3">
+                                <div className="flex h-14 shrink-0 items-center gap-0.5 border-b bg-muted/40 px-1 sm:h-12 sm:gap-2 sm:px-3">
                                     <button
                                         type="button"
                                         onClick={() => requestClose(frame.id)}
-                                        className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1 rounded-md text-sm text-muted-foreground hover:bg-muted hover:text-foreground sm:h-8 sm:w-auto sm:px-2"
                                         aria-label={openIndex > 0 ? "Back to previous" : "Back"}
                                     >
                                         <ChevronLeft className="h-4 w-4" />
@@ -471,7 +490,7 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                     <button
                                         type="button"
                                         onClick={minimizeTop}
-                                        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground sm:h-8 sm:w-8"
                                         aria-label="Minimize"
                                     >
                                         <Minus className="h-4 w-4" />
@@ -479,7 +498,7 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                     <button
                                         type="button"
                                         onClick={() => requestClose(frame.id)}
-                                        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground sm:h-8 sm:w-8"
                                         aria-label={`Close ${typeLabel}`}
                                     >
                                         <X className="h-4 w-4" />
@@ -488,7 +507,8 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                 <div
                                     className={cn(
                                         "flex min-h-0 flex-1 flex-col overflow-hidden",
-                                        frame.type === "lead" && "px-3 py-3 sm:px-4"
+                                        frame.type === "lead" && "px-2 py-2 sm:px-4 sm:py-3",
+                                        isTop && compact && minimized.length > 0 && "pb-16"
                                     )}
                                 >
                                     <FrameBody frame={frame} onPatch={patchFrame} />
@@ -499,7 +519,14 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                 </div>
             )}
             {minimized.length > 0 && (
-                <div className="fixed bottom-20 left-3 z-[49] flex max-w-[calc(100vw-5.5rem)] items-end gap-2 overflow-x-auto md:bottom-4">
+                <div
+                    className={cn(
+                        "fixed left-2 z-[49] flex max-w-[calc(100vw-4.75rem)] items-end gap-2 overflow-x-auto overscroll-x-contain md:left-3 md:max-w-[calc(100vw-5.5rem)]",
+                        openFrames.length > 0
+                            ? "bottom-[max(0.5rem,env(safe-area-inset-bottom))] md:bottom-4"
+                            : "bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-4"
+                    )}
+                >
                     {minimized.map((frame) => (
                         <div
                             key={frame.id}
@@ -515,7 +542,7 @@ export function WorkspaceStackProvider({ children }: { children: React.ReactNode
                                 ) : (
                                     <UserRound className="h-4 w-4 shrink-0 text-primary" />
                                 )}
-                                <span className="max-w-[11rem] truncate">{frame.title}</span>
+                                <span className="max-w-[8rem] truncate sm:max-w-[11rem]">{frame.title}</span>
                                 {frame.dirty && (
                                     <span className="h-2 w-2 shrink-0 rounded-full bg-primary" aria-label="Unsent message" />
                                 )}
