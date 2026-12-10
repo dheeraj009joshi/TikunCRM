@@ -56,9 +56,8 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("DATABASE_URL", "DATABASE_URL_33"),
     )
-    # Connection pool — default NullPool for Azure's low connection limit.
-    # A QueuePool plus the background pool caused intermittent 500s. Set
-    # DB_USE_NULL_POOL=false only with PgBouncer or a higher connection limit.
+    # Connection pool — default NullPool for Azure low connection limits.
+    # Set DB_USE_NULL_POOL=false only with PgBouncer / higher limits.
     db_pool_size: int = 5
     db_max_overflow: int = 5
     db_use_null_pool: bool = True

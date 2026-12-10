@@ -777,7 +777,7 @@ export function CampaignsAnalysisTab({
                             {fmtUsd(kpis.spend)}
                         </div>
                         <div className="text-[11px] text-muted-foreground mt-0.5">
-                            Meta only {sharedDateFrom === sharedDateTo ? sharedDateFrom : `${sharedDateFrom} – ${sharedDateTo}`}
+                            {kpis.estAny ? "Includes est. budget" : `Exact Meta (${displayCurrency})`}
                         </div>
                     </CardContent>
                 </Card>
@@ -964,7 +964,7 @@ export function CampaignsAnalysisTab({
                                                 Budget/d <ArrowUpDown className="h-3 w-3" />
                                             </button>
                                         </TableHead>
-                                        <TableHead className="text-right" title={`Meta spend from ${sharedDateFrom} to ${sharedDateTo}. Days outside this range are not included.`}>
+                                        <TableHead className="text-right">
                                             <button onClick={() => handleSort("total_spend")} className="inline-flex items-center gap-1 font-medium">
                                                 Spend <ArrowUpDown className="h-3 w-3" />
                                             </button>

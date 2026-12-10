@@ -74,15 +74,6 @@ export function LeadDetailDialogProvider({ children }: { children: React.ReactNo
         return () => window.removeEventListener(OPEN_LEAD_EVENT, onOpen)
     }, [])
 
-    // Drop leftover Gmail-style dock state from the removed workspace stack
-    React.useEffect(() => {
-        try {
-            sessionStorage.removeItem("tikuncrm:workspace-dock")
-        } catch {
-            /* ignore */
-        }
-    }, [])
-
     return (
         <LeadDetailDialogContext.Provider value={value}>
             {children}
@@ -103,7 +94,7 @@ export function LeadDetailDialogProvider({ children }: { children: React.ReactNo
                         <div className="min-w-0">
                             <DialogTitle className="text-sm font-semibold">Lead</DialogTitle>
                             <DialogDescription className="sr-only">
-                                Lead details. Click outside the panel to close it.
+                                Lead workspace. Click outside the panel to close it.
                             </DialogDescription>
                         </div>
                         <div className="flex items-center gap-1">

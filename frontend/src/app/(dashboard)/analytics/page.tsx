@@ -16,6 +16,9 @@ import {
 } from "date-fns"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { LeadsAnalysisTab } from "@/components/analytics/leads-analysis-tab"
+import { CampaignsAnalysisTab } from "@/components/analytics/campaigns-analysis-tab"
+import { StoreComparisonTab } from "@/components/analytics/store-comparison-tab"
 import {
     Table,
     TableBody,
@@ -81,25 +84,6 @@ import {
 } from "@/utils/timezone"
 import { CustomerService, type CustomerMapResponse } from "@/services/customer-service"
 import { exportAnalyticsPageToCarcamonosPdf } from "@/lib/analytics-pdf-export"
-
-const tabLoading = (
-    <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-    </div>
-)
-
-const LeadsAnalysisTab = dynamic(
-    () => import("@/components/analytics/leads-analysis-tab").then((m) => m.LeadsAnalysisTab),
-    { ssr: false, loading: () => tabLoading }
-)
-const CampaignsAnalysisTab = dynamic(
-    () => import("@/components/analytics/campaigns-analysis-tab").then((m) => m.CampaignsAnalysisTab),
-    { ssr: false, loading: () => tabLoading }
-)
-const StoreComparisonTab = dynamic(
-    () => import("@/components/analytics/store-comparison-tab").then((m) => m.StoreComparisonTab),
-    { ssr: false, loading: () => tabLoading }
-)
 
 const CustomersZipMap = dynamic(
     () =>
@@ -556,11 +540,9 @@ function AnalyticsPageContent() {
         }
     }, [canView, isBdc, orgDealershipId, dateFrom, dateTo, singleDate, dateMode, dealershipId, assignedTo, bdcAgentId, source, stageId, partnerStoreId])
 
-    // Overview analysis is heavy — never compete with Leads/Campaigns/Stores tabs.
     React.useEffect(() => {
-        if (activeTab !== "overview") return
         fetchAll()
-    }, [activeTab, fetchAll])
+    }, [fetchAll])
 
     if (!canView) {
         return (

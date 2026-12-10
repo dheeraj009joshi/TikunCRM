@@ -20,7 +20,6 @@ import { MessageComposer } from "./message-composer";
 import { SMSCallLogCard } from "./call-log-card";
 import { SMSCallLog, SMSConsentStatus, SMSMessage, smsService } from "@/services/sms-service";
 import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
-import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context";
 import { useToast } from "@/hooks/use-toast";
 import { useWebSocketEvent, useWebSocketResync } from "@/hooks/use-websocket";
 import { wsService } from "@/lib/websocket";
@@ -81,7 +80,6 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
     ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() || currentUser.email || null
     : null;
   const { openLead } = useLeadDetailDialog();
-  const workspaceFrame = useWorkspaceFrameOptional();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const timelineContentRef = useRef<HTMLDivElement>(null);
@@ -497,12 +495,6 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
     return () => ro.disconnect();
   }, [loading, leadId, scrollToBottom]);
 
-  const frameTitle = leadName || loadedContact?.name || "";
-  useEffect(() => {
-    if (!workspaceFrame || !frameTitle) return;
-    workspaceFrame.setTitle(frameTitle);
-  }, [workspaceFrame, frameTitle]);
-
   const handleTypingChange = useCallback(
     (isTyping: boolean) => {
       wsService.send(
@@ -625,7 +617,7 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
   return (
     <div className="flex flex-col h-full w-full min-w-0">
       {/* Header */}
-      <div className="flex items-center gap-2 border-b p-3 sm:gap-3 sm:p-4">
+      <div className="flex items-center gap-3 p-4 border-b">
         {onBack && (
           <Button variant="ghost" size="icon" onClick={onBack}>
             <ArrowLeft className="h-4 w-4" />
@@ -676,12 +668,10 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
             <Button
               variant="ghost"
               size="sm"
-              className="px-2 text-muted-foreground sm:px-3"
-              aria-label="Do not text"
+              className="text-muted-foreground"
               onClick={() => setConfirmOptOut(true)}
             >
-              <Ban className="h-4 w-4 sm:mr-1" />
-              <span className="hidden sm:inline">Do not text</span>
+              <Ban className="h-4 w-4 mr-1" /> Do not text
             </Button>
           )}
         </div>
@@ -698,7 +688,7 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
             void loadOlderMessages();
           }
         }}
-        className="flex-1 overflow-y-auto p-3 sm:p-4"
+        className="flex-1 overflow-y-auto p-4"
       >
         <div ref={timelineContentRef} className="space-y-4">
         {hasMore && (
@@ -780,7 +770,6 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
         enableStoreLocation
         enableVoice
         onTypingChange={handleTypingChange}
-        onDraftChange={workspaceFrame?.setDirty}
         placeholder={blocked ? "Texting is blocked for this customer" : "Type a message..."}
       />
 

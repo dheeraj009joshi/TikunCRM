@@ -813,8 +813,8 @@ export default function LeadsPage() {
         }
     }, [])
 
-    const fetchLeads = React.useCallback(async (opts?: { silent?: boolean }) => {
-        if (!opts?.silent) setIsLoading(true)
+    const fetchLeads = React.useCallback(async () => {
+        setIsLoading(true)
         try {
             const filters = buildLeadListFilters()
             const data = await LeadService.listLeads({
@@ -827,16 +827,14 @@ export default function LeadsPage() {
         } catch (error) {
             console.error("Failed to fetch leads:", error)
         } finally {
-            if (!opts?.silent) setIsLoading(false)
+            setIsLoading(false)
         }
     }, [page, buildLeadListFilters, viewMode])
 
-    const fetchLeadsForPipeline = React.useCallback(async (opts?: { silent?: boolean }) => {
+    const fetchLeadsForPipeline = React.useCallback(async () => {
         if (stages.length === 0) return
-        if (!opts?.silent) {
-            setIsLoadingPipeline(true)
-            setStagePagination({})
-        }
+        setIsLoadingPipeline(true)
+        setStagePagination({})
         try {
             const convertedStage = stages.find((s) => s.name === "converted")
             const baseParams: Record<string, unknown> = { page: 1, page_size: PIPELINE_PAGE_SIZE }
@@ -913,7 +911,7 @@ export default function LeadsPage() {
         } catch (error) {
             console.error("Failed to fetch pipeline leads:", error)
         } finally {
-            if (!opts?.silent) setIsLoadingPipeline(false)
+            setIsLoadingPipeline(false)
         }
     }, [viewMode, search, source, selectedStageIds, stages, assignedTo, bdcAgentFilter, languageFilter, dateMode, specificDate, dateFrom, dateTo, intakeKind, campaignFilter])
 
@@ -990,18 +988,25 @@ export default function LeadsPage() {
         }
     }, [displayView, fetchLeadsForPipeline, stages.length])
 
-    // Keep the open list in place. A dealership-wide event should not swap the
-    // table for a loading spinner, and badge events are not a second list reload.
+    // WebSocket: Listen for lead updates to refresh the list in real-time
     useWebSocketEvent("lead:updated", () => {
-        fetchLeads({ silent: true })
+        fetchLeads()
         fetchTodayIntake()
-        if (displayView === "pipeline") fetchLeadsForPipeline({ silent: true })
+        if (displayView === "pipeline") fetchLeadsForPipeline()
     }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
 
+    // WebSocket: Listen for new leads to refresh the list in real-time
     useWebSocketEvent("lead:created", () => {
-        fetchLeads({ silent: true })
+        fetchLeads()
         fetchTodayIntake()
-        if (displayView === "pipeline") fetchLeadsForPipeline({ silent: true })
+        if (displayView === "pipeline") fetchLeadsForPipeline()
+    }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
+
+    // WebSocket: Listen for badge refresh (triggers when assignments change)
+    useWebSocketEvent("badges:refresh", () => {
+        fetchLeads()
+        fetchTodayIntake()
+        if (displayView === "pipeline") fetchLeadsForPipeline()
     }, [fetchLeads, fetchTodayIntake, fetchLeadsForPipeline, displayView])
 
     const handleAssignClick = (lead: Lead) => {
@@ -2395,7 +2400,7 @@ export default function LeadsPage() {
             <CreateLeadModal
                 isOpen={createModalOpen}
                 onClose={() => setCreateModalOpen(false)}
-                onSuccess={() => { void fetchLeads() }}
+                onSuccess={fetchLeads}
             />
 
             <LeadNotesModal

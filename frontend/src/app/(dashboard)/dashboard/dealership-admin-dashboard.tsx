@@ -149,14 +149,14 @@ export function DealershipAdminDashboard() {
                 </div>
                 <div className="flex gap-2">
                     {stats && stats.unassigned_to_salesperson > 0 && (
-                        <Link prefetch={false} href="/leads?filter=unassigned">
+                        <Link href="/leads?filter=unassigned">
                             <Button variant="outline" className="border-amber-500 text-amber-600 hover:bg-amber-50">
                                 <AlertTriangle className="mr-2 h-4 w-4" />
                                 {stats.unassigned_to_salesperson} Leads Need Assignment
                             </Button>
                         </Link>
                     )}
-                    <Link prefetch={false} href="/team">
+                    <Link href="/team">
                         <Button leftIcon={<UserPlus className="h-4 w-4" />}>
                             Add Team Member
                         </Button>
@@ -187,7 +187,7 @@ export function DealershipAdminDashboard() {
                                 {showroomStats.sold_today} sold
                             </p>
                         </div>
-                        <Link prefetch={false} href="/showroom">
+                        <Link href="/showroom">
                             <Button variant="outline" className="border-teal-300 text-teal-700">
                                 View Dealership
                             </Button>
@@ -213,7 +213,7 @@ export function DealershipAdminDashboard() {
                                         Scheduled for today
                                     </p>
                                 </div>
-                                <Link prefetch={false} href="/follow-ups?filter=pending&date_preset=today" className="ml-auto">
+                                <Link href="/follow-ups?filter=pending&date_preset=today" className="ml-auto">
                                     <Button variant="outline" size="sm" className="border-amber-300 text-amber-700">
                                         View All
                                     </Button>
@@ -235,7 +235,7 @@ export function DealershipAdminDashboard() {
                                         Requires immediate attention
                                     </p>
                                 </div>
-                                <Link prefetch={false} href="/follow-ups?filter=overdue" className="ml-auto">
+                                <Link href="/follow-ups?filter=overdue" className="ml-auto">
                                     <Button variant="outline" size="sm" className="border-rose-300 text-rose-700">
                                         View All
                                     </Button>
@@ -263,7 +263,7 @@ export function DealershipAdminDashboard() {
                                 </CardTitle>
                             </div>
                         </div>
-                        <Link prefetch={false} href="/appointments?filter=today">
+                        <Link href="/appointments?filter=today">
                             <Button variant="outline" size="sm" className="border-blue-300 text-blue-700">
                                 View All
                             </Button>
@@ -272,7 +272,7 @@ export function DealershipAdminDashboard() {
                     <CardContent>
                         <div className="space-y-2">
                             {todayAppointments.slice(0, 4).map((apt) => (
-                                    <Link prefetch={false}
+                                    <Link
                                     key={apt.id}
                                     href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
                                     onClick={(event) => {
@@ -328,7 +328,7 @@ export function DealershipAdminDashboard() {
                                 </CardTitle>
                             </div>
                         </div>
-<Link prefetch={false} href="/appointments?status=scheduled">
+<Link href="/appointments?status=scheduled">
                         <Button variant="outline" size="sm" className="border-purple-300 text-purple-700">
                                 View All
                             </Button>
@@ -337,7 +337,7 @@ export function DealershipAdminDashboard() {
                     <CardContent>
                         <div className="space-y-2">
                                 {upcomingAppointments.map((apt) => (
-                                    <Link prefetch={false}
+                                    <Link
                                     key={apt.id}
                                     href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
                                     onClick={(event) => {
@@ -397,7 +397,7 @@ export function DealershipAdminDashboard() {
                                 </p>
                             </div>
                         </div>
-                        <Link prefetch={false} href="/leads?filter=fresh">
+                        <Link href="/leads?filter=fresh">
                             <Button variant="outline" size="sm" className="border-emerald-300 text-emerald-700">
                                 View Fresh Leads
                             </Button>
@@ -525,7 +525,7 @@ export function DealershipAdminDashboard() {
                             <div className="flex h-64 flex-col items-center justify-center text-center">
                                 <Users className="h-10 w-10 text-muted-foreground/20 mb-2" />
                                 <p className="text-sm text-muted-foreground">No team members yet</p>
-                                <Link prefetch={false} href="/team" className="mt-2">
+                                <Link href="/team" className="mt-2">
                                     <Button size="sm" variant="outline">Add Team Member</Button>
                                 </Link>
                             </div>
@@ -546,7 +546,7 @@ export function DealershipAdminDashboard() {
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between">
                         <CardTitle className="text-base font-semibold">Team Members</CardTitle>
-                        <Link prefetch={false} href="/team">
+                        <Link href="/team">
                             <Button variant="ghost" size="sm">
                                 Manage Team
                                 <ArrowUpRight className="ml-1 h-3 w-3" />
@@ -570,7 +570,7 @@ export function DealershipAdminDashboard() {
                                     icon={<Users className="h-8 w-8" />}
                                     title="No team members"
                                     action={
-                                        <Link prefetch={false} href="/team">
+                                        <Link href="/team">
                                             <Button size="sm">
                                                 <Plus className="mr-2 h-4 w-4" />
                                                 Add Member
