@@ -2395,7 +2395,7 @@ export default function LeadsPage() {
             <CreateLeadModal
                 isOpen={createModalOpen}
                 onClose={() => setCreateModalOpen(false)}
-                onSuccess={fetchLeads}
+                onSuccess={() => { void fetchLeads() }}
             />
 
             <LeadNotesModal
