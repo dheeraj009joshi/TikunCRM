@@ -19,7 +19,7 @@ import { FcmRegistrar } from "@/components/providers/fcm-registrar"
 import { InstallPrompt } from "@/components/pwa/install-prompt"
 import { NotificationPermissionPrompt } from "@/components/pwa/notification-permission-prompt"
 import { useAuthStore } from "@/stores/auth-store"
-import { LeadDetailDialogProvider } from "@/components/leads/lead-detail-dialog"
+import { WorkspaceStackProvider } from "@/components/workspace/workspace-stack"
 
 export default function DashboardLayout({
     children,
@@ -104,7 +104,7 @@ function DashboardContent({
                 <Header />
                 <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 pb-20 sm:p-6 md:pb-6">
                     <ErrorBoundary>
-                        <LeadDetailDialogProvider>{children}</LeadDetailDialogProvider>
+                        <WorkspaceStackProvider>{children}</WorkspaceStackProvider>
                     </ErrorBoundary>
                 </main>
             </div>

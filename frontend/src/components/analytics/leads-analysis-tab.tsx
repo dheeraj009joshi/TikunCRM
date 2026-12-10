@@ -863,15 +863,15 @@ function downloadCohortCsv(data: LeadCohortAnalysisResponse, periodLabel: string
     }
     lines.push("")
     lines.push("CAMPAIGN PERFORMANCE MATRIX")
-    lines.push("Campaign,Leads,Share %,Worked,Worked %,Interested,Interested %,Stips,Stips %,Partner Sent,Sent %,Appt Set,Appt %,Showed Up,Show %,No Show,No Show %,Sold,Conv %,Lost,Lost %")
+    lines.push("Campaign,Leads,Share %,Daily Budget,Spend,Interested,Interested %,Stips,Stips %,Partner Sent,Sent %,Appt Set,Appt %,Showed Up,Show %,No Show,No Show %,Sold,Conv %,Lost,Lost %")
     for (const c of data.campaigns) {
         lines.push(
             [
                 esc(c.campaign_name),
                 c.leads,
                 `${c.share_pct}%`,
-                c.worked,
-                `${c.worked_pct}%`,
+                c.daily_budget ?? "",
+                c.total_spend ?? "",
                 c.interested,
                 `${c.interested_pct}%`,
                 c.stips,
@@ -2326,7 +2326,16 @@ export function LeadsAnalysisTab({
                                                             Leads <ArrowUpDown className="h-3 w-3" />
                                                         </button>
                                                     </TableHead>
-                                                    <TableHead className="text-right whitespace-nowrap">Worked</TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("daily_budget")}>
+                                                            Budget <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
+                                                    <TableHead className="text-right whitespace-nowrap">
+                                                        <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("total_spend")}>
+                                                            Spend <ArrowUpDown className="h-3 w-3" />
+                                                        </button>
+                                                    </TableHead>
                                                     <TableHead className="text-right whitespace-nowrap">
                                                         <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("interested_pct")}>
                                                             Interested <ArrowUpDown className="h-3 w-3" />
@@ -2526,12 +2535,27 @@ export function LeadsAnalysisTab({
                                                             <TableCell className="text-right">
                                                                 <CountWithPct count={row.leads} pct={row.share_pct} />
                                                             </TableCell>
-                                                            <TableCell className="text-right">
-                                                                <CountWithPct
-                                                                    count={row.worked}
-                                                                    pct={row.worked_pct}
-                                                                    tone={metricTone("worked", row.worked_pct, row.leads)}
-                                                                />
+                                                            <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                                {row.daily_budget != null ? (
+                                                                    <span className="font-medium text-foreground">
+                                                                        {fmtMoney(row.daily_budget, row.currency)}
+                                                                        <span className="text-[10px] text-muted-foreground">/d</span>
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-muted-foreground">—</span>
+                                                                )}
+                                                            </TableCell>
+                                                            <TableCell className="text-right tabular-nums whitespace-nowrap text-xs">
+                                                                {spend > 0 ? (
+                                                                    <span className="font-medium text-foreground">
+                                                                        {fmtMoney(spend, row.currency)}
+                                                                        {row.spend_estimated && (
+                                                                            <span className="ml-1 text-[10px] font-normal text-muted-foreground">est.</span>
+                                                                        )}
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-muted-foreground">—</span>
+                                                                )}
                                                             </TableCell>
                                                             <TableCell className="text-right">
                                                                 <CountWithPct
@@ -2586,7 +2610,7 @@ export function LeadsAnalysisTab({
                                                 </TableRow>
                                                 {isExpanded && (
                                                     <TableRow className="hover:bg-transparent border-b bg-muted/20">
-                                                        <TableCell colSpan={11} className="!p-0 align-top">
+                                                        <TableCell colSpan={campaignMetricMode === "meta" ? 11 : 12} className="!p-0 align-top">
                                                             <div className="w-0 min-w-full">
                                                             <div
                                                                 className="box-border w-full min-w-0 p-4"

@@ -20,6 +20,7 @@ import { MessageComposer } from "./message-composer";
 import { SMSCallLogCard } from "./call-log-card";
 import { SMSCallLog, SMSConsentStatus, SMSMessage, smsService } from "@/services/sms-service";
 import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
+import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context";
 import { useToast } from "@/hooks/use-toast";
 import { useWebSocketEvent, useWebSocketResync } from "@/hooks/use-websocket";
 import { wsService } from "@/lib/websocket";
@@ -80,6 +81,7 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
     ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() || currentUser.email || null
     : null;
   const { openLead } = useLeadDetailDialog();
+  const workspaceFrame = useWorkspaceFrameOptional();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const timelineContentRef = useRef<HTMLDivElement>(null);
@@ -495,6 +497,12 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
     return () => ro.disconnect();
   }, [loading, leadId, scrollToBottom]);
 
+  const frameTitle = leadName || loadedContact?.name || "";
+  useEffect(() => {
+    if (!workspaceFrame || !frameTitle) return;
+    workspaceFrame.setTitle(frameTitle);
+  }, [workspaceFrame, frameTitle]);
+
   const handleTypingChange = useCallback(
     (isTyping: boolean) => {
       wsService.send(
@@ -770,6 +778,7 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
         enableStoreLocation
         enableVoice
         onTypingChange={handleTypingChange}
+        onDraftChange={workspaceFrame?.setDirty}
         placeholder={blocked ? "Texting is blocked for this customer" : "Type a message..."}
       />
 

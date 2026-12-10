@@ -85,6 +85,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
+import { useWorkspaceFrameOptional, useWorkspaceStack } from "@/components/workspace/workspace-context"
 import {
     LeadService,
     Lead,
@@ -506,6 +507,8 @@ export function LeadDetailsView({
 } = {}) {
     const params = useParams()
     const searchParams = useSearchParams()
+    const { openSms } = useWorkspaceStack()
+    const workspaceFrame = useWorkspaceFrameOptional()
     const leadId = leadIdProp || (typeof params?.id === "string" ? params.id : "")
     const noteIdFromUrl = searchParams.get("note")
     const [backToLeadsHref, setBackToLeadsHref] = React.useState("/leads")
@@ -712,6 +715,12 @@ export function LeadDetailsView({
     React.useEffect(() => {
         voiceService.getConfig().then((c) => setVoiceEnabled(c.voice_enabled)).catch(() => setVoiceEnabled(false))
     }, [leadId])
+
+    React.useEffect(() => {
+        if (!embedded || !lead || !workspaceFrame) return
+        const name = getLeadFullName(lead)
+        if (name) workspaceFrame.setTitle(name)
+    }, [embedded, lead, workspaceFrame])
 
     // Revoke recording playback object URL on unmount
     React.useEffect(() => () => {
@@ -2661,13 +2670,11 @@ export function LeadDetailsView({
                                             <Button
                                                 variant="outline"
                                                 className="w-full h-10 rounded-lg transition-all duration-200 hover:shadow-sm hover:bg-muted/50 active:scale-[0.99]"
-                                                asChild
                                                 title="Send a text message"
+                                                onClick={() => openSms(leadId, getLeadFullName(lead))}
                                             >
-                                                <Link href={`/sms?lead=${leadId}`}>
-                                                    <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
-                                                    <span className="whitespace-nowrap">Text</span>
-                                                </Link>
+                                                <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
+                                                <span className="whitespace-nowrap">Text</span>
                                             </Button>
                                         </div>
                                     )}
@@ -3574,15 +3581,14 @@ export function LeadDetailsView({
                                         <Phone className="h-4 w-4 mr-2 text-green-500" />
                                         Call
                                     </Button>
-                                    <Button 
-                                        className="w-full justify-start" 
+                                    <Button
+                                        className="w-full justify-start"
                                         variant="outline"
-                                        asChild
+                                        title="Send a text message"
+                                        onClick={() => openSms(leadId, getLeadFullName(lead))}
                                     >
-                                        <Link href={`/sms?lead=${leadId}`}>
-                                            <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
-                                            Text
-                                        </Link>
+                                        <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
+                                        Text
                                     </Button>
                                 </div>
                             )}

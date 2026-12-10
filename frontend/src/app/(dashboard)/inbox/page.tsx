@@ -21,6 +21,7 @@ import {
 import Link from "next/link";
 import { LeadNameButton } from "@/components/leads/lead-name-button";
 import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
+import { useWorkspaceStack } from "@/components/workspace/workspace-context";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -601,6 +602,7 @@ function CallDetail({ call, recordingUrl }: { call: CallLog; recordingUrl: strin
 
 // SMS Detail Component
 function SMSDetail({ conversation }: { conversation: ConversationListItem }) {
+  const { openSms } = useWorkspaceStack();
   return (
     <div className="space-y-4">
       <div>
@@ -626,12 +628,10 @@ function SMSDetail({ conversation }: { conversation: ConversationListItem }) {
         </div>
       </div>
       
-      <Link href={`/sms?lead=${conversation.lead_id}`}>
-        <Button className="w-full">
-          <MessageSquare className="h-4 w-4 mr-2" />
-          Open Conversation
-        </Button>
-      </Link>
+      <Button className="w-full" onClick={() => openSms(conversation.lead_id, conversation.lead_name)}>
+        <MessageSquare className="h-4 w-4 mr-2" />
+        Open Conversation
+      </Button>
     </div>
   );
 }

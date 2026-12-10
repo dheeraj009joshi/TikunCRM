@@ -32,6 +32,8 @@ interface MessageComposerProps {
   enableStoreLocation?: boolean;
   /** Called when the user starts or stops typing. */
   onTypingChange?: (isTyping: boolean) => void;
+  /** True while a message, attachment, or voice note is waiting to be sent. */
+  onDraftChange?: (dirty: boolean) => void;
 }
 
 const EMOJI_GROUPS: { label: string; emojis: string[] }[] = [
@@ -67,6 +69,7 @@ export function MessageComposer({
   enableVoice = false,
   enableStoreLocation = false,
   onTypingChange,
+  onDraftChange,
 }: MessageComposerProps) {
   const { toast } = useToast();
   const [message, setMessage] = useState("");
@@ -142,6 +145,15 @@ export function MessageComposer({
       if (recAudioUrl) URL.revokeObjectURL(recAudioUrl);
     };
   }, [recAudioUrl]);
+
+  useEffect(() => {
+    onDraftChange?.(
+      message.trim().length > 0 ||
+        attachments.length > 0 ||
+        recState === "recording" ||
+        recState === "recorded"
+    );
+  }, [message, attachments.length, recState, onDraftChange]);
 
   const canSend = (message.trim().length > 0 || attachments.length > 0) && !disabled && !sending && !uploading;
 
