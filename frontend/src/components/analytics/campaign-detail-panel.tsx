@@ -27,6 +27,10 @@ import type {
     VideoAssetDailyPoint,
     VideoAssetResponse,
 } from "@/services/meta-campaigns-service"
+import {
+    PublicationPeriodDialog,
+    type PeriodAudience,
+} from "@/components/analytics/publication-period-dialog"
 
 export interface CampaignDetailChangeItem {
     change_log_id: string
@@ -101,6 +105,7 @@ export interface CampaignDetailPanelProps {
         avg_watch_seconds?: number | null
     }[]
     publications: CampaignDetailPublicationItem[]
+    audiences?: PeriodAudience[]
     currencySymbol?: string
     fxRate?: number
     /** Optional bottom slot (e.g., "Everyone in this campaign" customer list in Leads Analysis) */
@@ -844,6 +849,7 @@ export function CampaignDetailPanel({
     placements = [],
     rankings = [],
     publications = [],
+    audiences = [],
     currencySymbol = "$",
     fxRate = 1.0,
     footerSlot,
@@ -851,6 +857,56 @@ export function CampaignDetailPanel({
     const [eventFilter, setEventFilter] = React.useState<EventFilter>("all")
     const [showAllCreatives, setShowAllCreatives] = React.useState(false)
     const [selectedVideoId, setSelectedVideoId] = React.useState("all")
+    const [periodId, setPeriodId] = React.useState<string | null>(null)
+    const periodPub = publications.find((pub) => pub.publication_id === periodId) || null
+    const chartSeries = React.useMemo(() => {
+        if (dailySeries.length > 0) return dailySeries
+        const acc = new Map<string, DailyMetricPoint>()
+        for (const video of videos) {
+            for (const day of video.daily || []) {
+                const current = acc.get(day.date) || {
+                    date: day.date,
+                    spend_usd: 0,
+                    impressions: 0,
+                    clicks: 0,
+                    meta_leads: 0,
+                }
+                current.spend_usd += day.spend_usd || 0
+                current.impressions += day.impressions || 0
+                current.clicks += day.clicks || 0
+                current.meta_leads += day.meta_leads || 0
+                acc.set(day.date, current)
+            }
+        }
+        return Array.from(acc.values()).sort((a, b) => a.date.localeCompare(b.date))
+    }, [dailySeries, videos])
+    const audienceCards = React.useMemo<PeriodAudience[]>(() => {
+        if (audiences.length > 0) return audiences
+        const byId = new Map<string, PeriodAudience>()
+        for (const creative of creatives) {
+            const id = creative.meta_adset_id
+            if (!id || byId.has(id)) continue
+            const detail = creative.targeting_detail || {}
+            byId.set(id, {
+                meta_adset_id: id,
+                adset_name: creative.meta_adset_name || id,
+                summary: detail.summary || creative.targeting_summary,
+                age_min: detail.age_min,
+                age_max: detail.age_max,
+                genders: detail.genders,
+                locations: detail.locations,
+                languages: detail.languages,
+                lookalikes: detail.lookalikes,
+                specific_audiences: detail.specific_audiences,
+                excluded_audiences: detail.excluded_audiences,
+                interests: detail.interests,
+                advantage_audience: detail.advantage_audience,
+                audience_size_lower: creative.audience_size_lower,
+                audience_size_upper: creative.audience_size_upper,
+            })
+        }
+        return Array.from(byId.values())
+    }, [audiences, creatives])
     const deliveredVideos = React.useMemo(
         () => collectVideos(creatives, videos),
         [creatives, videos]
@@ -1350,15 +1406,19 @@ export function CampaignDetailPanel({
                                             />
                                         </div>
 
-                                        {/* Date column */}
-                                        <div className="w-24 shrink-0 pt-0.5">
-                                            <div className="text-xs font-medium text-foreground">
+                                        <button
+                                            type="button"
+                                            onClick={() => setPeriodId(pub.publication_id)}
+                                            className="w-24 shrink-0 rounded-md pt-0.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                                            title="Cost per lead for this period"
+                                        >
+                                            <div className="text-xs font-medium text-blue-700 dark:text-blue-300">
                                                 {fmtShortDate(pub.published_at)}
                                             </div>
                                             <div className="text-[10px] text-muted-foreground mt-0.5">
                                                 {periodLabel}
                                             </div>
-                                        </div>
+                                        </button>
 
                                         {/* Badges + Description */}
                                         <div className="min-w-0 flex-1 space-y-1.5">
@@ -1632,6 +1692,18 @@ export function CampaignDetailPanel({
 
             {/* Optional footer slot (e.g. Everyone in this campaign customer list on Leads Analysis) */}
             {footerSlot}
+            <PublicationPeriodDialog
+                open={periodPub != null}
+                onOpenChange={(next) => {
+                    if (!next) setPeriodId(null)
+                }}
+                publication={periodPub}
+                publications={publications}
+                dailySeries={chartSeries}
+                audiences={audienceCards}
+                currencySymbol={currencySymbol}
+                fxRate={fxRate}
+            />
         </div>
     )
 }

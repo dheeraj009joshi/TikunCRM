@@ -154,6 +154,21 @@ export interface CreativeItemResponse {
     video_url?: string | null
     is_video: boolean
     targeting_summary?: string | null
+    targeting_detail?: {
+        summary?: string | null
+        age_min?: number | null
+        age_max?: number | null
+        genders?: string[]
+        locations?: string[]
+        languages?: string[]
+        lookalikes?: { id?: string | null; name: string }[]
+        specific_audiences?: { id?: string | null; name: string }[]
+        excluded_audiences?: { id?: string | null; name: string }[]
+        interests?: string[]
+        advantage_audience?: boolean
+    } | null
+    audience_size_lower?: number | null
+    audience_size_upper?: number | null
     adset_daily_budget_usd?: number | null
     spend_usd: number
     impressions: number

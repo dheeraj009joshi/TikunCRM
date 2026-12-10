@@ -8,6 +8,7 @@ pauses, publishes, or deletes any object on Meta Ad Accounts.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -751,6 +752,140 @@ def _summarize_targeting(targeting: Optional[Dict[str, Any]]) -> Optional[str]:
     return " · ".join(parts) if parts else None
 
 
+def _audience_names(raw: Any) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if isinstance(item, dict):
+            name = str(item.get("name") or item.get("id") or "").strip()
+            if not name:
+                continue
+            out.append({
+                "id": str(item.get("id") or ""),
+                "name": name[:180],
+                "subtype": str(item.get("subtype") or ""),
+            })
+        elif item:
+            out.append({"id": "", "name": str(item)[:180], "subtype": ""})
+    return out
+
+
+def _is_lookalike(aud: Dict[str, str]) -> bool:
+    subtype = (aud.get("subtype") or "").upper()
+    name = (aud.get("name") or "").lower()
+    return subtype == "LOOKALIKE" or "lookalike" in name
+
+
+def _structure_targeting(targeting: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Locations, age, lookalikes, and saved audiences from an ad set targeting spec."""
+    if not targeting or not isinstance(targeting, dict):
+        return {}
+    geo = targeting.get("geo_locations") or {}
+    locations: List[str] = []
+    if isinstance(geo, dict):
+        for city in (geo.get("cities") or [])[:8]:
+            if not isinstance(city, dict) or not city.get("name"):
+                continue
+            rad = city.get("radius")
+            unit = city.get("distance_unit") or "mi"
+            locations.append(f"{city['name']} (+{rad}{unit})" if rad else str(city["name"]))
+        for region in (geo.get("regions") or [])[:6]:
+            if isinstance(region, dict) and region.get("name"):
+                locations.append(str(region["name"]))
+        for z in (geo.get("zips") or [])[:8]:
+            if isinstance(z, dict):
+                key = z.get("name") or z.get("key")
+                if key:
+                    locations.append(str(key))
+        if not locations:
+            for country in (geo.get("countries") or [])[:4]:
+                locations.append(str(country))
+        for custom in (geo.get("custom_locations") or [])[:4]:
+            if isinstance(custom, dict):
+                label = custom.get("name") or custom.get("address_string")
+                if label:
+                    locations.append(str(label))
+
+    genders: List[str] = []
+    for g in targeting.get("genders") or []:
+        if g == 1:
+            genders.append("Men")
+        elif g == 2:
+            genders.append("Women")
+
+    lang_map = {6: "English", 7: "Spanish", 23: "Spanish", 24: "English (US)", 1001: "English", 1002: "Spanish"}
+    languages: List[str] = []
+    for locale in (targeting.get("locales") or [])[:6]:
+        try:
+            label = lang_map.get(int(locale))
+        except (TypeError, ValueError):
+            label = None
+        if label and label not in languages:
+            languages.append(label)
+
+    saved = _audience_names(targeting.get("custom_audiences"))
+    lookalikes = [a for a in saved if _is_lookalike(a)]
+    specific = [a for a in saved if not _is_lookalike(a)]
+    interests: List[str] = []
+    for spec in targeting.get("flexible_spec") or []:
+        if not isinstance(spec, dict):
+            continue
+        for bucket in ("interests", "behaviors", "life_events", "industries"):
+            for item in spec.get(bucket) or []:
+                if isinstance(item, dict) and item.get("name"):
+                    interests.append(str(item["name"])[:80])
+    interests = interests[:12]
+    automation = targeting.get("targeting_automation") or {}
+    advantage = bool(isinstance(automation, dict) and automation.get("advantage_audience") in (1, "1", True))
+    return {
+        "summary": _summarize_targeting(targeting),
+        "age_min": targeting.get("age_min"),
+        "age_max": targeting.get("age_max"),
+        "genders": genders,
+        "locations": locations,
+        "languages": languages,
+        "lookalikes": [{"id": a["id"], "name": a["name"]} for a in lookalikes],
+        "specific_audiences": [{"id": a["id"], "name": a["name"]} for a in specific],
+        "excluded_audiences": [
+            {"id": a["id"], "name": a["name"]} for a in _audience_names(targeting.get("excluded_custom_audiences"))
+        ],
+        "interests": interests,
+        "advantage_audience": advantage,
+    }
+
+
+async def _estimate_audience_size(
+    client: httpx.AsyncClient,
+    adset_id: str,
+) -> Tuple[Optional[int], Optional[int]]:
+    """Monthly people Meta says this ad set's targeting can reach."""
+    token = (settings.meta_access_token or "").strip()
+    if not token or not adset_id:
+        return None, None
+    url = f"{META_GRAPH_BASE}/{adset_id}/delivery_estimate"
+    for extra in ({"optimization_goal": "LEAD_GENERATION"}, {}):
+        try:
+            resp = await client.get(url, params={"access_token": token, **extra})
+        except Exception:
+            return None, None
+        if resp.status_code != 200:
+            continue
+        data = (resp.json() or {}).get("data") or []
+        row = data[0] if data and isinstance(data[0], dict) else {}
+        lo = row.get("estimate_mau_lower_bound")
+        hi = row.get("estimate_mau_upper_bound")
+        try:
+            lo_i = int(lo) if lo is not None else None
+            hi_i = int(hi) if hi is not None else None
+        except (TypeError, ValueError):
+            return None, None
+        if lo_i is None and hi_i is None:
+            continue
+        return lo_i, hi_i
+    return None, None
+
+
 def _extract_creative_fields(creative: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Pull headline, primary text, CTA, thumbnail/image, and video metadata from a Meta creative."""
     out: Dict[str, Any] = {
@@ -1287,7 +1422,7 @@ async def sync_meta_ads_readonly(
             "accounts_synced": 0,
         }
 
-    days_back = max(1, min(int(days_back or 7), 90))
+    days_back = max(1, min(int(days_back or 7), 186))
     now = utc_now()
     # Default calendar window uses dealership-local "today" so MTD / this-month
     # selections stay aligned when the sync host is not in US Eastern.
@@ -1395,15 +1530,15 @@ async def sync_meta_ads_readonly(
                     meta_updated = _parse_meta_dt(c.get("updated_time")) or now
                     auto_created = False
 
-                    # Auto-create a CRM mapping when a Meta campaign is ACTIVE but not yet
-                    # mapped — so go-live is visible within one sync cycle (~15 min), not
-                    # only after the first lead arrives.
+                    # Auto-create a CRM mapping for any Meta campaign that is not yet
+                    # mapped (ACTIVE or paused). Spend/analytics must include paused
+                    # campaigns; is_active still mirrors Meta delivery status.
                     if (
                         matched is None
-                        and _is_meta_active_status(new_status)
                         and default_sync_source_id
                         and mname
                     ):
+                        is_live = _is_meta_active_status(new_status)
                         matched = CampaignMapping(
                             sync_source_id=default_sync_source_id,
                             match_pattern=mname,
@@ -1411,12 +1546,12 @@ async def sync_meta_ads_readonly(
                             display_name=mname,
                             dealership_id=default_dealership_id,
                             priority=100,
-                            is_active=True,
+                            is_active=is_live,
                             is_auto_mapped=True,
                             meta_campaign_id=mcid,
                             meta_ad_account_id=acct_id,
                             meta_ad_account_name=acct_name,
-                            meta_status=new_status,
+                            meta_status=new_status or "UNKNOWN",
                             started_at=meta_start or now,
                             language="es",
                         )
@@ -1425,14 +1560,16 @@ async def sync_meta_ads_readonly(
                         all_mappings.append(matched)
                         auto_created = True
                         logger.info(
-                            "Auto-mapped new live Meta campaign %s (%s) → mapping %s",
+                            "Auto-mapped Meta campaign %s (%s, status=%s) → mapping %s",
                             mname,
                             mcid,
+                            new_status or "UNKNOWN",
                             matched.id,
                         )
-                        go_live_events.append(
-                            (matched, None, new_status, meta_start or meta_updated)
-                        )
+                        if is_live:
+                            go_live_events.append(
+                                (matched, None, new_status, meta_start or meta_updated)
+                            )
 
                     if not matched:
                         continue
@@ -1484,19 +1621,74 @@ async def sync_meta_ads_readonly(
 
                 # 3. Daily Campaign Insights (spend, impressions, reach, clicks, ctr, cpc, cpm, meta_leads)
                 # Window uses the ad-account calendar so date_start matches Meta Ads Manager.
-                insights_raw = await _meta_get_paginated(
-                    client,
-                    f"{acct_id}/insights",
-                    {
-                        "level": "campaign",
-                        "time_increment": 1,
-                        "time_range": json.dumps(
-                            {"since": acct_since.isoformat(), "until": acct_today.isoformat()}
-                        ),
-                        "fields": "campaign_id,campaign_name,date_start,spend,impressions,reach,frequency,clicks,ctr,cpc,cpm,actions",
-                        "limit": 500,
-                    },
-                )
+                # Pull month-sized slices so a 6-month refresh is Meta's daily spend, not one oversized query.
+                insights_raw: List[Dict[str, Any]] = []
+                chunk_start = acct_since
+                while chunk_start <= acct_today:
+                    chunk_end = min(chunk_start + timedelta(days=30), acct_today)
+                    insights_raw.extend(
+                        await _meta_get_paginated(
+                            client,
+                            f"{acct_id}/insights",
+                            {
+                                "level": "campaign",
+                                "time_increment": 1,
+                                "time_range": json.dumps(
+                                    {"since": chunk_start.isoformat(), "until": chunk_end.isoformat()}
+                                ),
+                                "fields": "campaign_id,campaign_name,date_start,spend,impressions,reach,frequency,clicks,ctr,cpc,cpm,actions",
+                                "limit": 500,
+                            },
+                            max_pages=20,
+                        )
+                    )
+                    chunk_start = chunk_end + timedelta(days=1)
+
+                # Safety net: any campaign that spent in the window but was missing from
+                # /campaigns (paused/archived edge cases) still gets a CRM mapping so
+                # spend is never silently dropped.
+                if default_sync_source_id:
+                    for ins in insights_raw:
+                        mcid = str(ins.get("campaign_id") or "")
+                        mname = (ins.get("campaign_name") or "").strip()
+                        if not mcid or mcid in mapping_by_meta_cid or not mname:
+                            continue
+                        matched = _match_campaign_mapping(mcid, mname, all_mappings)
+                        if matched is None:
+                            matched = CampaignMapping(
+                                sync_source_id=default_sync_source_id,
+                                match_pattern=mname,
+                                match_type="exact",
+                                display_name=mname,
+                                dealership_id=default_dealership_id,
+                                priority=100,
+                                is_active=False,
+                                is_auto_mapped=True,
+                                meta_campaign_id=mcid,
+                                meta_ad_account_id=acct_id,
+                                meta_ad_account_name=acct_name,
+                                meta_status="PAUSED",
+                                started_at=now,
+                                language="es",
+                            )
+                            db.add(matched)
+                            await db.flush()
+                            all_mappings.append(matched)
+                            logger.info(
+                                "Auto-mapped Meta campaign from insights spend %s (%s) → mapping %s",
+                                mname,
+                                mcid,
+                                matched.id,
+                            )
+                        else:
+                            matched.meta_campaign_id = mcid
+                            matched.meta_ad_account_id = acct_id
+                            matched.meta_ad_account_name = acct_name
+                            matched.meta_last_synced_at = now
+                        mapping_by_meta_cid[mcid] = matched
+                        acct_report["campaigns_matched"] += 1
+                        summary["campaigns_matched"] += 1
+                    await db.flush()
 
                 # Preload existing meta_api spend entries in this window for fast upsert
                 matched_mapping_ids = {m.id for m in mapping_by_meta_cid.values()}
@@ -1649,13 +1841,33 @@ async def sync_meta_ads_readonly(
                             as_budget = round((float(aset["daily_budget"]) / 100.0) * fx_rate, 2)
                         adset_meta[asid] = {
                             "name": aset.get("name"),
+                            "campaign_id": str(aset.get("campaign_id") or ""),
                             "targeting_summary": t_sum,
+                            "targeting_detail": _structure_targeting(aset.get("targeting")),
                             "daily_budget_usd": as_budget,
+                            "audience_size_lower": None,
+                            "audience_size_upper": None,
                         }
                         # Backfill empty target_locations on CampaignMapping
                         cm = mapping_by_meta_cid.get(str(aset.get("campaign_id") or ""))
                         if cm and t_sum and not cm.target_locations:
                             cm.target_locations = t_sum
+
+                    estimate_ids = [
+                        asid
+                        for asid, info in adset_meta.items()
+                        if mapping_by_meta_cid.get(info.get("campaign_id") or "")
+                    ][:80]
+                    if estimate_ids:
+                        sem = asyncio.Semaphore(6)
+
+                        async def _fill_size(asid: str) -> None:
+                            async with sem:
+                                lo, hi = await _estimate_audience_size(client, asid)
+                            adset_meta[asid]["audience_size_lower"] = lo
+                            adset_meta[asid]["audience_size_upper"] = hi
+
+                        await asyncio.gather(*[_fill_size(asid) for asid in estimate_ids])
 
                     ads_raw = await _meta_get_paginated(
                         client,
@@ -1799,6 +2011,9 @@ async def sync_meta_ads_readonly(
                         rec.video_url = cfields["video_url"]
                         rec.is_video = bool(cfields["is_video"])
                         rec.targeting_summary = as_info.get("targeting_summary")
+                        rec.targeting_detail = as_info.get("targeting_detail") or {}
+                        rec.audience_size_lower = as_info.get("audience_size_lower")
+                        rec.audience_size_upper = as_info.get("audience_size_upper")
                         rec.adset_daily_budget_usd = (
                             Decimal(str(as_info["daily_budget_usd"]))
                             if as_info.get("daily_budget_usd") is not None
