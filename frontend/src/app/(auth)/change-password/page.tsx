@@ -8,6 +8,20 @@ import { Lock, CheckCircle, AlertTriangle, Eye, EyeOff } from "lucide-react"
 import { useAuthStore } from "@/stores/auth-store"
 
 export default function ChangePasswordPage() {
+    return (
+        <React.Suspense
+            fallback={
+                <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+                    Loading…
+                </div>
+            }
+        >
+            <ChangePasswordContent />
+        </React.Suspense>
+    )
+}
+
+function ChangePasswordContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const isRequired = searchParams.get("required") === "true"

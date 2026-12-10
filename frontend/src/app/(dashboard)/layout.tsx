@@ -99,12 +99,16 @@ function DashboardContent({
 
     return (
         <div className="flex min-h-screen bg-background text-foreground">
-            <Sidebar />
+            <React.Suspense fallback={null}>
+                <Sidebar />
+            </React.Suspense>
             <div className={collapsed ? "flex min-w-0 flex-1 flex-col transition-[padding] duration-200 md:pl-16" : "flex min-w-0 flex-1 flex-col transition-[padding] duration-200 md:pl-64"}>
                 <Header />
                 <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 pb-20 sm:p-6 md:pb-6">
                     <ErrorBoundary>
-                        <LeadDetailDialogProvider>{children}</LeadDetailDialogProvider>
+                        <React.Suspense fallback={null}>
+                            <LeadDetailDialogProvider>{children}</LeadDetailDialogProvider>
+                        </React.Suspense>
                     </ErrorBoundary>
                 </main>
             </div>

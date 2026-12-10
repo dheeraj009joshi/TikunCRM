@@ -7,6 +7,20 @@ import Image from "next/image"
 import { Lock, ArrowLeft, CheckCircle, AlertCircle, Eye, EyeOff } from "lucide-react"
 
 export default function ResetPasswordPage() {
+    return (
+        <React.Suspense
+            fallback={
+                <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+                    Loading…
+                </div>
+            }
+        >
+            <ResetPasswordContent />
+        </React.Suspense>
+    )
+}
+
+function ResetPasswordContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const token = searchParams.get("token")
