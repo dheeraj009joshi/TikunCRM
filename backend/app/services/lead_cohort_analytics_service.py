@@ -1933,6 +1933,7 @@ async def build_lead_cohort_analysis(
                     manual_spend_by_date=manual_spend_by_mapping.get(cl.campaign_mapping_id, {}),
                     budget_change_logs=budget_logs_by_mapping.get(cl.campaign_mapping_id, []),
                     today=cl_ref_today,
+                    prefer_actual_spend_only=True,
                 )
                 cl_spend = cl_spend_info["total_spend"]
                 cl_cpl = round(cl_spend / m_leads, 2) if (cl_spend > 0 and m_leads > 0) else None
@@ -2094,6 +2095,7 @@ async def build_lead_cohort_analysis(
                         manual_spend_by_date=manual_spend_by_mapping.get(p_mid, {}),
                         budget_change_logs=budget_logs_by_mapping.get(p_mid, []),
                         today=pub_ref_today,
+                        prefer_actual_spend_only=True,
                     )
                     pub_spend = sp_info["total_spend"]
                     p_meta_leads = 0
@@ -2291,6 +2293,7 @@ async def build_lead_cohort_analysis(
                 manual_spend_by_date=manual_spend_by_mapping.get(c_mid, {}),
                 budget_change_logs=budget_logs_by_mapping.get(c_mid, []),
                 today=ref_today,
+                prefer_actual_spend_only=True,
             )
             c_daily_budget = c_spend_info["daily_budget"]
             c_total_spend = c_spend_info["total_spend"]

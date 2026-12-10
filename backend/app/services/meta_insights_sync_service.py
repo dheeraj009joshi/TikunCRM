@@ -1422,7 +1422,7 @@ async def sync_meta_ads_readonly(
             "accounts_synced": 0,
         }
 
-    days_back = max(1, min(int(days_back or 7), 90))
+    days_back = max(1, min(int(days_back or 7), 186))
     now = utc_now()
     # Default calendar window uses dealership-local "today" so MTD / this-month
     # selections stay aligned when the sync host is not in US Eastern.
@@ -1621,19 +1621,28 @@ async def sync_meta_ads_readonly(
 
                 # 3. Daily Campaign Insights (spend, impressions, reach, clicks, ctr, cpc, cpm, meta_leads)
                 # Window uses the ad-account calendar so date_start matches Meta Ads Manager.
-                insights_raw = await _meta_get_paginated(
-                    client,
-                    f"{acct_id}/insights",
-                    {
-                        "level": "campaign",
-                        "time_increment": 1,
-                        "time_range": json.dumps(
-                            {"since": acct_since.isoformat(), "until": acct_today.isoformat()}
-                        ),
-                        "fields": "campaign_id,campaign_name,date_start,spend,impressions,reach,frequency,clicks,ctr,cpc,cpm,actions",
-                        "limit": 500,
-                    },
-                )
+                # Pull month-sized slices so a 6-month refresh is Meta's daily spend, not one oversized query.
+                insights_raw: List[Dict[str, Any]] = []
+                chunk_start = acct_since
+                while chunk_start <= acct_today:
+                    chunk_end = min(chunk_start + timedelta(days=30), acct_today)
+                    insights_raw.extend(
+                        await _meta_get_paginated(
+                            client,
+                            f"{acct_id}/insights",
+                            {
+                                "level": "campaign",
+                                "time_increment": 1,
+                                "time_range": json.dumps(
+                                    {"since": chunk_start.isoformat(), "until": chunk_end.isoformat()}
+                                ),
+                                "fields": "campaign_id,campaign_name,date_start,spend,impressions,reach,frequency,clicks,ctr,cpc,cpm,actions",
+                                "limit": 500,
+                            },
+                            max_pages=20,
+                        )
+                    )
+                    chunk_start = chunk_end + timedelta(days=1)
 
                 # Safety net: any campaign that spent in the window but was missing from
                 # /campaigns (paused/archived edge cases) still gets a CRM mapping so

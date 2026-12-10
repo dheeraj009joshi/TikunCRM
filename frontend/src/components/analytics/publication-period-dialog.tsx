@@ -296,6 +296,12 @@ export function PublicationPeriodDialog({
     const leads = ranged.reduce((sum, d) => sum + (d.meta_leads || 0), 0)
     const avgCpl = leads > 0 ? (spend / leads) * (fxRate || 1) : null
     const rangeLabel = `${fmtDay(start)} – ${fmtDay(end)}`
+    const pubWindow = publicationWindow(publication, today)
+    const loadedOutsidePub =
+        ranged.length === 0 &&
+        dailySeries.length > 0 &&
+        (bounds.min > pubWindow.end || bounds.max < pubWindow.start || seriesDays.every((d) => d < start || d > end))
+    const newestPubId = publications[0]?.publication_id
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -304,6 +310,28 @@ export function PublicationPeriodDialog({
                     <DialogTitle className="pr-6 text-base">Cost per lead</DialogTitle>
                     <p className="text-xs text-muted-foreground">{publication.title || "Publication"} · {rangeLabel}</p>
                 </DialogHeader>
+
+                {loadedOutsidePub && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
+                        This publication ran <strong>{fmtDay(pubWindow.start)} – {fmtDay(pubWindow.end)}</strong>, but
+                        Campaigns Analysis only loaded spend for{" "}
+                        <strong>{fmtDay(bounds.min)} – {fmtDay(bounds.max)}</strong> (the page date filter). There is no
+                        overlap, so CPL is empty here.{" "}
+                        <button
+                            type="button"
+                            className="font-semibold underline underline-offset-2"
+                            onClick={() => {
+                                setPreset("maximum")
+                                setUseCustom(false)
+                                setCustomStart(bounds.min)
+                                setCustomEnd(bounds.max)
+                            }}
+                        >
+                            Show loaded days instead
+                        </button>
+                        , or widen the page date range to cover this publication.
+                    </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <Popover open={rangeOpen} onOpenChange={setRangeOpen}>
@@ -391,11 +419,41 @@ export function PublicationPeriodDialog({
                 </div>
 
                 <div className="rounded-xl border p-3">
-                    <CplLineChart series={ranged} currencySymbol={currencySymbol} fxRate={fxRate} />
+                    {ranged.length === 0 ? (
+                        <div className="space-y-2 py-8 text-center text-xs text-muted-foreground">
+                            <div>No delivery in this date range.</div>
+                            {loadedOutsidePub ? (
+                                <div>
+                                    Loaded analysis days are outside this publication. Use{" "}
+                                    <button
+                                        type="button"
+                                        className="font-medium text-blue-700 underline underline-offset-2"
+                                        onClick={() => {
+                                            setPreset("maximum")
+                                            setUseCustom(false)
+                                            setCustomStart(bounds.min)
+                                            setCustomEnd(bounds.max)
+                                        }}
+                                    >
+                                        Maximum
+                                    </button>{" "}
+                                    or widen the Campaigns Analysis date filter.
+                                </div>
+                            ) : dailySeries.length === 0 ? (
+                                <div>No daily Meta spend is loaded for this campaign yet.</div>
+                            ) : null}
+                        </div>
+                    ) : (
+                        <CplLineChart series={ranged} currencySymbol={currencySymbol} fxRate={fxRate} />
+                    )}
                 </div>
 
                 <div className="space-y-2">
                     <div className="text-xs font-semibold">Targeting and audience by publication</div>
+                    <p className="text-[11px] text-muted-foreground">
+                        Live audience size / lookalikes are Meta&apos;s current snapshot — shown on the latest publication only.
+                        Older rows show the targeting change that was recorded at that time.
+                    </p>
                     {publications.map((pub) => {
                         const targetingChange = (pub.changes || []).find(
                             (change) =>
@@ -403,6 +461,7 @@ export function PublicationPeriodDialog({
                                 (change.summary || "").toLowerCase().includes("targeting"),
                         )
                         const active = pub.publication_id === publication.publication_id
+                        const showLiveAudience = pub.publication_id === newestPubId && audiences.length > 0
                         return (
                             <div
                                 key={pub.publication_id}
@@ -426,35 +485,52 @@ export function PublicationPeriodDialog({
                                         {targetingChange?.previous_value && (
                                             <p className="text-[11px] text-muted-foreground">Was {targetingChange.previous_value}</p>
                                         )}
-                                        {audiences.length === 0 && !targetingChange && (
-                                            <p className="text-[11px] text-muted-foreground">No targeting synced yet.</p>
+                                        {showLiveAudience &&
+                                            audiences.map((aud) => (
+                                                <div key={aud.meta_adset_id} className="space-y-1 text-xs">
+                                                    {audiences.length > 1 && (
+                                                        <div className="font-medium">{aud.adset_name}</div>
+                                                    )}
+                                                    {(aud.age_min || aud.age_max) && (
+                                                        <div>
+                                                            Age {aud.age_min || 18}–{aud.age_max || "65+"}
+                                                        </div>
+                                                    )}
+                                                    {aud.genders && aud.genders.length > 0 && (
+                                                        <div>{aud.genders.join(", ")}</div>
+                                                    )}
+                                                    {aud.locations && aud.locations.length > 0 && (
+                                                        <div>{aud.locations.join(" · ")}</div>
+                                                    )}
+                                                    {aud.languages && aud.languages.length > 0 && (
+                                                        <div>{aud.languages.join(", ")}</div>
+                                                    )}
+                                                    {aud.interests && aud.interests.length > 0 && (
+                                                        <div className="text-muted-foreground">
+                                                            {aud.interests.join(", ")}
+                                                        </div>
+                                                    )}
+                                                    {!aud.age_min && !aud.locations?.length && aud.summary && (
+                                                        <div>{aud.summary}</div>
+                                                    )}
+                                                    {aud.advantage_audience && (
+                                                        <div className="text-[11px] text-blue-700">Advantage+ audience</div>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        {!targetingChange && !showLiveAudience && (
+                                            <p className="text-[11px] text-muted-foreground">
+                                                No targeting change recorded for this publication.
+                                            </p>
                                         )}
-                                        {audiences.map((aud) => (
-                                            <div key={aud.meta_adset_id} className="space-y-1 text-xs">
-                                                {audiences.length > 1 && (
-                                                    <div className="font-medium">{aud.adset_name}</div>
-                                                )}
-                                                {(aud.age_min || aud.age_max) && (
-                                                    <div>Age {aud.age_min || 18}–{aud.age_max || "65+"}</div>
-                                                )}
-                                                {aud.genders && aud.genders.length > 0 && <div>{aud.genders.join(", ")}</div>}
-                                                {aud.locations && aud.locations.length > 0 && <div>{aud.locations.join(" · ")}</div>}
-                                                {aud.languages && aud.languages.length > 0 && <div>{aud.languages.join(", ")}</div>}
-                                                {aud.interests && aud.interests.length > 0 && (
-                                                    <div className="text-muted-foreground">{aud.interests.join(", ")}</div>
-                                                )}
-                                                {!aud.age_min && !aud.locations?.length && aud.summary && <div>{aud.summary}</div>}
-                                                {aud.advantage_audience && (
-                                                    <div className="text-[11px] text-blue-700">Advantage+ audience</div>
-                                                )}
-                                            </div>
-                                        ))}
                                     </div>
                                     <div className="space-y-2">
                                         <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Audience</div>
-                                        {audiences.length === 0 ? (
+                                        {!showLiveAudience ? (
                                             <p className="text-[11px] text-muted-foreground">
-                                                Lookalike and saved audiences load on the next Meta sync.
+                                                {pub.publication_id === newestPubId
+                                                    ? "Lookalike and saved audiences load on the next Meta sync."
+                                                    : "Historical audience lists are not stored per publication — see the latest row for the live snapshot."}
                                             </p>
                                         ) : (
                                             audiences.map((aud) => {
@@ -482,7 +558,9 @@ export function PublicationPeriodDialog({
                                                                     <span className="text-muted-foreground"> people available</span>
                                                                 </span>
                                                             ) : (
-                                                                <span className="text-muted-foreground">People available after the next Meta sync</span>
+                                                                <span className="text-muted-foreground">
+                                                                    People available after the next Meta sync
+                                                                </span>
                                                             )}
                                                         </div>
                                                     </div>

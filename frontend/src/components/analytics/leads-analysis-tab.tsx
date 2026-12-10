@@ -2285,7 +2285,7 @@ export function LeadsAnalysisTab({
                                                             Budget <ArrowUpDown className="h-3 w-3" />
                                                         </button>
                                                     </TableHead>
-                                                    <TableHead className="text-right whitespace-nowrap">
+                                                    <TableHead className="text-right whitespace-nowrap" title="Meta spend inside the dates selected above. Earlier days are not included.">
                                                         <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("total_spend")}>
                                                             Spend <ArrowUpDown className="h-3 w-3" />
                                                         </button>
@@ -2331,7 +2331,7 @@ export function LeadsAnalysisTab({
                                                             Budget <ArrowUpDown className="h-3 w-3" />
                                                         </button>
                                                     </TableHead>
-                                                    <TableHead className="text-right whitespace-nowrap">
+                                                    <TableHead className="text-right whitespace-nowrap" title="Meta spend inside the dates selected above. Earlier days are not included.">
                                                         <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleCampaignSort("total_spend")}>
                                                             Spend <ArrowUpDown className="h-3 w-3" />
                                                         </button>

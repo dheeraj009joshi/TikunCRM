@@ -351,9 +351,12 @@ async def get_campaigns_analysis(
         }
     )
     for sp in spend_rows:
+        # Campaigns Analysis spend is Meta's own daily delivery. A paused
+        # campaign with no Meta row in this range must not be filled from budget.
+        if sp.source != "meta_api":
+            continue
         agg = meta_agg[sp.campaign_mapping_id]
-        if sp.source == "meta_api":
-            agg["has_meta_api"] = True
+        agg["has_meta_api"] = True
         amt = float(sp.amount or 0)
         impr = int(sp.impressions or 0)
         reach = int(sp.reach or 0)
@@ -714,8 +717,9 @@ async def get_campaigns_analysis(
             spend_val = round(ma["spend_usd"], 2)
             spend_est = False
         else:
-            spend_val = c.total_spend
-            spend_est = c.spend_estimated
+            # No Meta delivery in this range. Do not invent spend from the daily budget.
+            spend_val = 0.0
+            spend_est = False
         ctr_val = round((clicks / impr) * 100.0, 2) if impr > 0 else None
         cpc_val = round(spend_val / clicks, 2) if (spend_val > 0 and clicks > 0) else None
         cpm_val = round((spend_val / impr) * 1000.0, 2) if (spend_val > 0 and impr > 0) else None
@@ -766,7 +770,7 @@ async def get_campaigns_analysis(
         enriched_campaigns.append(enriched)
 
         kpi_spend += spend_val
-        if c.spend_estimated and spend_val > 0:
+        if spend_est and spend_val > 0:
             kpi_est_any = True
         kpi_impr += impr
         kpi_reach += reach
@@ -935,7 +939,7 @@ async def trigger_meta_leads_poll(
 
 @router.post("/sync")
 async def trigger_meta_sync(
-    days_back: int = Query(7, ge=1, le=90),
+    days_back: int = Query(7, ge=1, le=186),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
 ):
