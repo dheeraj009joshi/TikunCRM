@@ -736,8 +736,8 @@ async def get_campaigns_analysis(
                 )
 
         row_dict = c.model_dump()
-        # CampaignMatrixRow already carries these delivery fields. Set them on
-        # the dict so they are not passed twice into EnrichedCampaignRow.
+        # CampaignMatrixRow already includes delivery/daily fields — mutate the
+        # dump in place so EnrichedCampaignRow never gets duplicate kwargs.
         if cm and (cm.meta_status or "").strip():
             row_dict["is_active"] = (cm.meta_status or "").strip().upper() == "ACTIVE"
             row_dict["meta_status"] = cm.meta_status
@@ -751,20 +751,18 @@ async def get_campaigns_analysis(
         row_dict["clicks"] = clicks
         row_dict["meta_leads"] = m_leads
         row_dict["meta_cpl"] = meta_cpl_val
-        enriched = EnrichedCampaignRow(
-            **row_dict,
-            meta_campaign_id=cm.meta_campaign_id if cm else None,
-            meta_ad_account_id=cm.meta_ad_account_id if cm else None,
-            meta_ad_account_name=cm.meta_ad_account_name if cm else None,
-            meta_last_synced_at=cm.meta_last_synced_at if cm else None,
-            frequency=freq,
-            ctr=ctr_val,
-            cpc=cpc_val,
-            cpm=cpm_val,
-            creatives_count=creatives_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0,
-            video_creatives_count=video_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0,
-            daily_series=daily_pts,
-        )
+        row_dict["meta_campaign_id"] = cm.meta_campaign_id if cm else None
+        row_dict["meta_ad_account_id"] = cm.meta_ad_account_id if cm else None
+        row_dict["meta_ad_account_name"] = cm.meta_ad_account_name if cm else None
+        row_dict["meta_last_synced_at"] = cm.meta_last_synced_at if cm else None
+        row_dict["frequency"] = freq
+        row_dict["ctr"] = ctr_val
+        row_dict["cpc"] = cpc_val
+        row_dict["cpm"] = cpm_val
+        row_dict["creatives_count"] = creatives_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0
+        row_dict["video_creatives_count"] = video_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0
+        row_dict["daily_series"] = daily_pts
+        enriched = EnrichedCampaignRow(**row_dict)
         enriched_campaigns.append(enriched)
 
         kpi_spend += spend_val
