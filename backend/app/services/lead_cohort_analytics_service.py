@@ -439,37 +439,6 @@ class CampaignPlacementRow(BaseModel):
     daily: List[CampaignPlacementDailyPoint] = []
 
 
-class CampaignDailyPoint(BaseModel):
-    date: str
-    spend_usd: float = 0.0
-    impressions: int = 0
-    clicks: int = 0
-    meta_leads: int = 0
-
-
-class CampaignAudienceName(BaseModel):
-    id: Optional[str] = None
-    name: str
-
-
-class CampaignAudienceRow(BaseModel):
-    meta_adset_id: str
-    adset_name: str
-    summary: Optional[str] = None
-    age_min: Optional[int] = None
-    age_max: Optional[int] = None
-    genders: List[str] = []
-    locations: List[str] = []
-    languages: List[str] = []
-    lookalikes: List[CampaignAudienceName] = []
-    specific_audiences: List[CampaignAudienceName] = []
-    excluded_audiences: List[CampaignAudienceName] = []
-    interests: List[str] = []
-    advantage_audience: bool = False
-    audience_size_lower: Optional[int] = None
-    audience_size_upper: Optional[int] = None
-
-
 class CampaignAdRankingRow(BaseModel):
     ad_name: str
     quality_ranking: Optional[str] = None
@@ -525,8 +494,6 @@ class CampaignMatrixRow(BaseModel):
     publications: List[CampaignPublicationMatrixRow] = []
     videos: List[CampaignVideoAssetRow] = []
     placements: List[CampaignPlacementRow] = []
-    daily_series: List[CampaignDailyPoint] = []
-    audiences: List[CampaignAudienceRow] = []
     ad_rankings: List[CampaignAdRankingRow] = []
     change_history: List[CampaignChangeMatrixRow] = []
     change_leads_map: Dict[str, CampaignChangeLeadSummary] = {}
@@ -1933,7 +1900,6 @@ async def build_lead_cohort_analysis(
                     manual_spend_by_date=manual_spend_by_mapping.get(cl.campaign_mapping_id, {}),
                     budget_change_logs=budget_logs_by_mapping.get(cl.campaign_mapping_id, []),
                     today=cl_ref_today,
-                    prefer_actual_spend_only=True,
                 )
                 cl_spend = cl_spend_info["total_spend"]
                 cl_cpl = round(cl_spend / m_leads, 2) if (cl_spend > 0 and m_leads > 0) else None
@@ -2095,7 +2061,6 @@ async def build_lead_cohort_analysis(
                         manual_spend_by_date=manual_spend_by_mapping.get(p_mid, {}),
                         budget_change_logs=budget_logs_by_mapping.get(p_mid, []),
                         today=pub_ref_today,
-                        prefer_actual_spend_only=True,
                     )
                     pub_spend = sp_info["total_spend"]
                     p_meta_leads = 0
@@ -2293,7 +2258,6 @@ async def build_lead_cohort_analysis(
                 manual_spend_by_date=manual_spend_by_mapping.get(c_mid, {}),
                 budget_change_logs=budget_logs_by_mapping.get(c_mid, []),
                 today=ref_today,
-                prefer_actual_spend_only=True,
             )
             c_daily_budget = c_spend_info["daily_budget"]
             c_total_spend = c_spend_info["total_spend"]
@@ -2495,74 +2459,6 @@ async def build_lead_cohort_analysis(
                 )
             placement_rows.sort(key=lambda row: row.spend_usd, reverse=True)
 
-        daily_acc: Dict[str, Dict[str, Any]] = {}
-        audience_rows: List[CampaignAudienceRow] = []
-        seen_adsets: set = set()
-        if c_mid:
-            for cr in creatives_by_mapping.get(c_mid, []):
-                for day_key, vals in (cr.daily_metrics or {}).items():
-                    try:
-                        day_d = date.fromisoformat(str(day_key)[:10])
-                    except Exception:
-                        continue
-                    if win_from_d is not None and day_d < win_from_d:
-                        continue
-                    if win_to_d is not None and day_d > win_to_d:
-                        continue
-                    vals = vals or {}
-                    point = daily_acc.setdefault(
-                        day_d.isoformat(),
-                        {"spend_usd": 0.0, "impressions": 0, "clicks": 0, "meta_leads": 0},
-                    )
-                    point["spend_usd"] += float(vals.get("spend_usd") or 0)
-                    point["impressions"] += int(vals.get("impressions") or 0)
-                    point["clicks"] += int(vals.get("clicks") or 0)
-                    point["meta_leads"] += int(vals.get("meta_leads") or 0)
-                asid = str(getattr(cr, "meta_adset_id", "") or "")
-                if not asid or asid in seen_adsets:
-                    continue
-                seen_adsets.add(asid)
-                detail = cr.targeting_detail if isinstance(getattr(cr, "targeting_detail", None), dict) else {}
-
-                def _names(raw: Any) -> List[CampaignAudienceName]:
-                    rows: List[CampaignAudienceName] = []
-                    if not isinstance(raw, list):
-                        return rows
-                    for item in raw:
-                        if isinstance(item, dict) and item.get("name"):
-                            rows.append(CampaignAudienceName(id=str(item.get("id") or "") or None, name=str(item["name"])))
-                    return rows
-
-                audience_rows.append(
-                    CampaignAudienceRow(
-                        meta_adset_id=asid,
-                        adset_name=str(cr.meta_adset_name or asid),
-                        summary=detail.get("summary") or cr.targeting_summary,
-                        age_min=detail.get("age_min"),
-                        age_max=detail.get("age_max"),
-                        genders=[str(g) for g in (detail.get("genders") or []) if g],
-                        locations=[str(x) for x in (detail.get("locations") or []) if x],
-                        languages=[str(x) for x in (detail.get("languages") or []) if x],
-                        lookalikes=_names(detail.get("lookalikes")),
-                        specific_audiences=_names(detail.get("specific_audiences")),
-                        excluded_audiences=_names(detail.get("excluded_audiences")),
-                        interests=[str(x) for x in (detail.get("interests") or []) if x],
-                        advantage_audience=bool(detail.get("advantage_audience")),
-                        audience_size_lower=getattr(cr, "audience_size_lower", None),
-                        audience_size_upper=getattr(cr, "audience_size_upper", None),
-                    )
-                )
-        daily_series = [
-            CampaignDailyPoint(
-                date=day_key,
-                spend_usd=round(vals["spend_usd"], 2),
-                impressions=vals["impressions"],
-                clicks=vals["clicks"],
-                meta_leads=vals["meta_leads"],
-            )
-            for day_key, vals in sorted(daily_acc.items())
-        ]
-
         c_cpl = round(c_total_spend / n, 2) if (c_total_spend > 0 and n > 0) else None
         c_meta_cpl = round(c_total_spend / c_meta_leads, 2) if (c_total_spend > 0 and c_meta_leads > 0) else None
         c_cost_per_appt = round(c_total_spend / appt_n, 2) if (c_total_spend > 0 and appt_n > 0) else None
@@ -2615,8 +2511,6 @@ async def build_lead_cohort_analysis(
                 publications=publications_by_mapping.get(c_mid, []) if c_mid else [],
                 videos=video_rows,
                 placements=placement_rows,
-                daily_series=daily_series,
-                audiences=audience_rows,
                 ad_rankings=ranking_rows,
                 change_history=change_history_by_mapping.get(c_mid, []) if c_mid else [],
                 change_leads_map=change_leads_map_by_mapping.get(c_mid, {}) if c_mid else {},

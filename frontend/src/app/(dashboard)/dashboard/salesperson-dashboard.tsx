@@ -136,7 +136,7 @@ export function SalespersonDashboard() {
                     <h1 className="text-3xl font-bold tracking-tight">My Dashboard</h1>
                     <p className="text-muted-foreground">Track your leads and follow-ups.</p>
                 </div>
-                <Link prefetch={false} href="/leads">
+                <Link href="/leads">
                     <Button leftIcon={<Inbox className="h-4 w-4" />}>
                         View All Leads
                     </Button>
@@ -166,7 +166,7 @@ export function SalespersonDashboard() {
                                 {showroomStats.sold_today} sold
                             </p>
                         </div>
-                        <Link prefetch={false} href="/showroom">
+                        <Link href="/showroom">
                             <Button variant="outline" className="border-teal-300 text-teal-700">
                                 View Showroom
                             </Button>
@@ -192,7 +192,7 @@ export function SalespersonDashboard() {
                                         Scheduled for today
                                     </p>
                                 </div>
-                                <Link prefetch={false} href="/follow-ups?filter=pending&date_preset=today" className="ml-auto">
+                                <Link href="/follow-ups?filter=pending&date_preset=today" className="ml-auto">
                                     <Button variant="outline" size="sm" className="border-blue-300 text-blue-700">
                                         View Schedule
                                     </Button>
@@ -214,7 +214,7 @@ export function SalespersonDashboard() {
                                         These need your immediate attention
                                     </p>
                                 </div>
-                                <Link prefetch={false} href="/follow-ups?filter=overdue" className="ml-auto">
+                                <Link href="/follow-ups?filter=overdue" className="ml-auto">
                                     <Button size="sm" className="bg-rose-600 hover:bg-rose-700">
                                         Handle Now
                                     </Button>
@@ -242,7 +242,7 @@ export function SalespersonDashboard() {
                                 </CardTitle>
                             </div>
                         </div>
-                        <Link prefetch={false} href="/appointments?filter=today">
+                        <Link href="/appointments?filter=today">
                             <Button variant="outline" size="sm" className="border-blue-300 text-blue-700">
                                 View All
                             </Button>
@@ -251,7 +251,7 @@ export function SalespersonDashboard() {
                     <CardContent>
                         <div className="space-y-2">
                                 {todayAppointments.slice(0, 3).map((apt) => (
-                                    <Link prefetch={false}
+                                    <Link
                                     key={apt.id}
                                     href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
                                     onClick={(event) => {
@@ -307,7 +307,7 @@ export function SalespersonDashboard() {
                                 </CardTitle>
                             </div>
                         </div>
-                        <Link prefetch={false} href="/appointments?status=scheduled">
+                        <Link href="/appointments?status=scheduled">
                             <Button variant="outline" size="sm" className="border-purple-300 text-purple-700">
                                 View All
                             </Button>
@@ -316,7 +316,7 @@ export function SalespersonDashboard() {
                     <CardContent>
                         <div className="space-y-2">
                                 {upcomingAppointments.map((apt) => (
-                                    <Link prefetch={false}
+                                    <Link
                                     key={apt.id}
                                     href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
                                     onClick={(event) => {
@@ -376,7 +376,7 @@ export function SalespersonDashboard() {
                                 </p>
                             </div>
                         </div>
-                        <Link prefetch={false} href="/leads?filter=fresh">
+                        <Link href="/leads?filter=fresh">
                             <Button variant="outline" size="sm" className="border-emerald-300 text-emerald-700">
                                 View Fresh Leads
                             </Button>
@@ -479,7 +479,7 @@ export function SalespersonDashboard() {
                             Your assigned leads — newest first
                         </p>
                     </div>
-                    <Link prefetch={false} href="/leads?filter=mine">
+                    <Link href="/leads?filter=mine">
                         <Button variant="outline" size="sm" className="gap-1.5">
                             View all
                             <ArrowUpRight className="h-3.5 w-3.5" />

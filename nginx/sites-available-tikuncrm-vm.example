@@ -28,20 +28,8 @@ server {
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
-    # Serve hashed assets directly (bypass Node + never rate-limit).
-    # Cold navigations request many chunks in parallel; any limit_req here
-    # queues them for 30–50s and makes sidebar clicks look dead.
-    location ^~ /_next/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header Connection "";
-        # NO limit_req
-    }
-
     location / {
         client_max_body_size 100M;
-        # NO limit_req — Next RSC navigations must not wait in a rate-limit queue
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

@@ -32,8 +32,6 @@ interface MessageComposerProps {
   enableStoreLocation?: boolean;
   /** Called when the user starts or stops typing. */
   onTypingChange?: (isTyping: boolean) => void;
-  /** True while a message, attachment, or voice note is waiting to be sent. */
-  onDraftChange?: (dirty: boolean) => void;
 }
 
 const EMOJI_GROUPS: { label: string; emojis: string[] }[] = [
@@ -69,7 +67,6 @@ export function MessageComposer({
   enableVoice = false,
   enableStoreLocation = false,
   onTypingChange,
-  onDraftChange,
 }: MessageComposerProps) {
   const { toast } = useToast();
   const [message, setMessage] = useState("");
@@ -145,15 +142,6 @@ export function MessageComposer({
       if (recAudioUrl) URL.revokeObjectURL(recAudioUrl);
     };
   }, [recAudioUrl]);
-
-  useEffect(() => {
-    onDraftChange?.(
-      message.trim().length > 0 ||
-        attachments.length > 0 ||
-        recState === "recording" ||
-        recState === "recorded"
-    );
-  }, [message, attachments.length, recState, onDraftChange]);
 
   const canSend = (message.trim().length > 0 || attachments.length > 0) && !disabled && !sending && !uploading;
 
@@ -558,7 +546,7 @@ export function MessageComposer({
           )}
         </div>
       ) : (
-        <div className="flex items-end gap-1 p-2 sm:gap-1.5 sm:p-3">
+        <div className="flex items-end gap-1.5 p-3">
           {enableMedia && (
             <>
               <input
@@ -695,7 +683,7 @@ export function MessageComposer({
             onPaste={handlePaste}
             placeholder={placeholder}
             disabled={disabled || sending}
-            className="min-h-[40px] max-h-[120px] min-w-0 flex-1 resize-none focus-visible:ring-0 focus-visible:ring-offset-0 focus:ring-0 focus:outline-none"
+            className="min-h-[40px] max-h-[120px] resize-none focus-visible:ring-0 focus-visible:ring-offset-0 focus:ring-0 focus:outline-none"
             rows={1}
           />
 

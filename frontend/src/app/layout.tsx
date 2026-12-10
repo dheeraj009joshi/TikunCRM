@@ -6,16 +6,7 @@ import { ServiceWorkerRegistration } from "@/components/pwa/service-worker-regis
 import { Toaster } from "@/components/ui/toaster";
 import { QueryProvider } from "@/components/providers/query-provider";
 
-// Authenticated CRM shell uses useSearchParams extensively (sidebar, filters, auth).
-// Force dynamic rendering so `next build` does not fail CSR-bailout prerenders.
-export const dynamic = "force-dynamic";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-  display: "swap",
-  preload: true,
-});
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 const APP_NAME = "TikunCRM";
 const APP_DESCRIPTION = "Next-gen CRM for multi-level lead management";
