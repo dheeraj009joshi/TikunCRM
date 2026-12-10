@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
     BarChart3,
     Users,
@@ -233,6 +233,7 @@ function isSidebarLinkActive(pathname: string, searchParams: URLSearchParams, hr
 
 export function Sidebar() {
     const pathname = usePathname()
+    const router = useRouter()
     const searchParams = useSearchParams()
     const { user, logout } = useAuthStore()
     const { role, isSuperAdmin, isDealershipAdmin, isSalesperson } = useRole()
@@ -339,8 +340,10 @@ export function Sidebar() {
     }, [role, badgeCounts, expandedGroup])
 
     const handleLogout = () => {
+        // Clear session locally and client-navigate. A full document reload waits on
+        // Cloudflare/origin TTFB (often 5–20s) and feels like a hung logout.
         logout()
-        window.location.href = "/login"
+        router.replace("/login")
     }
     
     // Keyboard shortcut for search (Cmd+K / Ctrl+K)

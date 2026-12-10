@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { Sidebar } from "@/components/layout/sidebar"
 import { Header } from "@/components/layout/header"
 import { BottomNav } from "@/components/layout/bottom-nav"
@@ -13,13 +14,33 @@ import { SidebarProvider, useSidebarOptional } from "@/contexts/sidebar-context"
 import { BdcDealershipProvider } from "@/contexts/bdc-dealership-context"
 import { CallLeadProvider, useCallLeadOptional } from "@/contexts/call-lead-context"
 import { AiCopilotProvider } from "@/contexts/ai-copilot-context"
-import { AiCopilotPanel } from "@/components/ai/ai-copilot-panel"
-import { Softphone } from "@/components/softphone"
-import { FcmRegistrar } from "@/components/providers/fcm-registrar"
-import { InstallPrompt } from "@/components/pwa/install-prompt"
-import { NotificationPermissionPrompt } from "@/components/pwa/notification-permission-prompt"
 import { useAuthStore } from "@/stores/auth-store"
 import { WorkspaceStackProvider } from "@/components/workspace/workspace-stack"
+
+// Heavy client-only shells — keep them off the critical first-paint path.
+const Softphone = dynamic(
+    () => import("@/components/softphone").then((m) => m.Softphone),
+    { ssr: false }
+)
+const AiCopilotPanel = dynamic(
+    () => import("@/components/ai/ai-copilot-panel").then((m) => m.AiCopilotPanel),
+    { ssr: false }
+)
+const FcmRegistrar = dynamic(
+    () => import("@/components/providers/fcm-registrar").then((m) => m.FcmRegistrar),
+    { ssr: false }
+)
+const InstallPrompt = dynamic(
+    () => import("@/components/pwa/install-prompt").then((m) => m.InstallPrompt),
+    { ssr: false }
+)
+const NotificationPermissionPrompt = dynamic(
+    () =>
+        import("@/components/pwa/notification-permission-prompt").then(
+            (m) => m.NotificationPermissionPrompt
+        ),
+    { ssr: false }
+)
 
 export default function DashboardLayout({
     children,
