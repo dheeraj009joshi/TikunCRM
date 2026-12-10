@@ -159,7 +159,7 @@ export default function SettingsPage() {
             
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {filteredSections.map((section) => (
-                    <Link key={section.href} href={section.href}>
+                    <Link prefetch={false} key={section.href} href={section.href}>
                         <Card className={`h-full hover:bg-muted/50 transition-colors cursor-pointer ${section.highlight ? 'border-primary/50 bg-primary/5' : ''}`}>
                             <CardHeader className="pb-3">
                                 <div className="flex items-center justify-between">

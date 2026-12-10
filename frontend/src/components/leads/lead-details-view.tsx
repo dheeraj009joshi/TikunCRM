@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useParams, useSearchParams } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import {
     Phone,
     Mail,
@@ -85,6 +85,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
+import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context"
 import {
     LeadService,
     Lead,
@@ -505,8 +506,17 @@ export function LeadDetailsView({
     embedded?: boolean
 } = {}) {
     const params = useParams()
+    const router = useRouter()
     const searchParams = useSearchParams()
+    const workspaceFrame = useWorkspaceFrameOptional()
     const leadId = leadIdProp || (typeof params?.id === "string" ? params.id : "")
+    const openSms = React.useCallback(
+        (id: string) => {
+            if (!id) return
+            router.push(`/sms?lead=${encodeURIComponent(id)}`)
+        },
+        [router]
+    )
     const noteIdFromUrl = searchParams.get("note")
     const [backToLeadsHref, setBackToLeadsHref] = React.useState("/leads")
     const { canAssignToSalesperson, canAssignToDealership, canConnectToPartner, role, isDealershipLevel, isSuperAdmin, isSalesperson, isBdc } = useRole()
@@ -713,6 +723,12 @@ export function LeadDetailsView({
         voiceService.getConfig().then((c) => setVoiceEnabled(c.voice_enabled)).catch(() => setVoiceEnabled(false))
     }, [leadId])
 
+    React.useEffect(() => {
+        if (!embedded || !lead || !workspaceFrame) return
+        const name = getLeadFullName(lead)
+        if (name) workspaceFrame.setTitle(name)
+    }, [embedded, lead, workspaceFrame])
+
     // Revoke recording playback object URL on unmount
     React.useEffect(() => () => {
         if (recordingPlaybackObjectUrlRef.current) {
@@ -774,15 +790,18 @@ export function LeadDetailsView({
         }
     }, [leadId])
     
+    const activitiesLoadedForRef = React.useRef<string | null>(null)
     const fetchActivities = React.useCallback(async () => {
-        setIsLoadingActivities(true)
+        const firstLoad = activitiesLoadedForRef.current !== leadId
+        if (firstLoad) setIsLoadingActivities(true)
         try {
             const data = await ActivityService.getLeadTimeline(leadId)
             setActivities(Array.isArray(data?.items) ? data.items : [])
+            activitiesLoadedForRef.current = leadId
         } catch (error) {
             console.error("Failed to fetch activities:", error)
         } finally {
-            setIsLoadingActivities(false)
+            if (firstLoad) setIsLoadingActivities(false)
         }
     }, [leadId])
 
@@ -797,9 +816,11 @@ export function LeadDetailsView({
         }
     }, [leadId])
 
+    const appointmentsLoadedForRef = React.useRef<string | null>(null)
     const fetchLeadAppointmentsAndFollowUps = React.useCallback(async () => {
         if (!leadId) return
-        setLoadingAppointmentsFollowUps(true)
+        const firstLoad = appointmentsLoadedForRef.current !== leadId
+        if (firstLoad) setLoadingAppointmentsFollowUps(true)
         try {
             const [appointmentsRes, followUpsRes] = await Promise.all([
                 AppointmentService.list({ lead_id: leadId, page_size: 100 }),
@@ -807,10 +828,11 @@ export function LeadDetailsView({
             ])
             setLeadAppointments(Array.isArray(appointmentsRes?.items) ? appointmentsRes.items : [])
             setLeadFollowUps(Array.isArray(followUpsRes?.items) ? followUpsRes.items : [])
+            appointmentsLoadedForRef.current = leadId
         } catch (error) {
             console.error("Failed to fetch appointments/follow-ups:", error)
         } finally {
-            setLoadingAppointmentsFollowUps(false)
+            if (firstLoad) setLoadingAppointmentsFollowUps(false)
         }
     }, [leadId])
 
@@ -1093,28 +1115,25 @@ export function LeadDetailsView({
         }
     }, [leadId, lead?.dealership_id])
 
+    const stipsCustomerId = stipsTargetCustomer === "secondary"
+        ? (lead?.secondary_customer_id ?? lead?.secondary_customer?.id)
+        : (lead?.customer_id ?? lead?.customer?.id)
+    const stipsLoadedKeyRef = React.useRef<string | null>(null)
     const fetchStipsDocuments = React.useCallback(async () => {
-        if (!leadId || !lead) return
-        setStipsLoading(true)
+        if (!leadId) return
+        const loadKey = `${leadId}:${activeStipsCategoryId ?? ""}:${stipsTargetCustomer}:${stipsCustomerId ?? ""}`
+        const firstLoad = stipsLoadedKeyRef.current !== loadKey
+        if (firstLoad) setStipsLoading(true)
         try {
-            // Determine which customer ID to filter by based on target customer selection
-            // Use direct ID fields (customer_id, secondary_customer_id) which are always present,
-            // falling back to nested object IDs as secondary option
-            let customerId: string | undefined = undefined
-            if (stipsTargetCustomer === "secondary") {
-                customerId = lead.secondary_customer_id ?? lead.secondary_customer?.id
-            } else {
-                // Primary - always use customer_id
-                customerId = lead.customer_id ?? lead.customer?.id
-            }
-            const list = await StipsService.listDocuments(leadId, activeStipsCategoryId ?? undefined, customerId)
+            const list = await StipsService.listDocuments(leadId, activeStipsCategoryId ?? undefined, stipsCustomerId)
             setStipsDocuments(list)
+            stipsLoadedKeyRef.current = loadKey
         } catch {
             setStipsDocuments([])
         } finally {
-            setStipsLoading(false)
+            if (firstLoad) setStipsLoading(false)
         }
-    }, [leadId, activeStipsCategoryId, stipsTargetCustomer, lead])
+    }, [leadId, activeStipsCategoryId, stipsTargetCustomer, stipsCustomerId])
 
     // Reset stipsTargetCustomer to "primary" when secondary customer is removed
     React.useEffect(() => {
@@ -1849,27 +1868,29 @@ export function LeadDetailsView({
     
     useLeadUpdateEvents(leadId, handleLeadUpdate)
     
-    // Listen for real-time activity updates via WebSocket
+    // Realtime events arrive in bursts (call status, then the activity, then the recording).
+    // Fold them into one quiet refresh so the timeline does not unmount and jump.
+    const activityRefreshTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+    const scheduleActivityRefresh = React.useCallback(() => {
+        if (activityRefreshTimerRef.current) clearTimeout(activityRefreshTimerRef.current)
+        activityRefreshTimerRef.current = setTimeout(() => {
+            activityRefreshTimerRef.current = null
+            fetchActivities()
+        }, 1200)
+    }, [fetchActivities])
+    React.useEffect(() => () => {
+        if (activityRefreshTimerRef.current) clearTimeout(activityRefreshTimerRef.current)
+    }, [])
+
     const handleNewActivity = React.useCallback((data: any) => {
-        if (data.lead_id === leadId) {
-            console.log("Received new activity via WebSocket:", data)
-            
-            // Get activity type from either nested or root level
-            const activityType = data.activity?.type || data.type
-            
-            // Check if this is an assignment activity that might change Lead Context
-            const assignmentTypes = ["lead_assigned", "lead_reassigned"]
-            if (assignmentTypes.includes(activityType)) {
-                // Refresh both activities and lead data for assignment changes
-                fetchActivities()
-                fetchLead()
-            } else {
-                // For all other activities, refetch the activities to get the full data
-                // This ensures we always have the complete activity with proper formatting
-                fetchActivities()
-            }
+        if (data.lead_id !== leadId) return
+        const activityType = data.activity?.type || data.type
+        const assignmentTypes = ["lead_assigned", "lead_reassigned"]
+        if (assignmentTypes.includes(activityType)) {
+            fetchLead()
         }
-    }, [leadId, fetchActivities, fetchLead])
+        scheduleActivityRefresh()
+    }, [leadId, fetchLead, scheduleActivityRefresh])
     
     useActivityEvents(leadId, handleNewActivity)
 
@@ -1878,21 +1899,21 @@ export function LeadDetailsView({
         "call:completed",
         React.useCallback(
             (data: { lead_id?: string }) => {
-                if (data?.lead_id === leadId) fetchActivities()
+                if (data?.lead_id === leadId) scheduleActivityRefresh()
             },
-            [leadId, fetchActivities]
+            [leadId, scheduleActivityRefresh]
         ),
-        [leadId, fetchActivities]
+        [leadId, scheduleActivityRefresh]
     )
     useWebSocketEvent(
         "call:recording_ready",
         React.useCallback(
             (data: { lead_id?: string }) => {
-                if (data?.lead_id === leadId) fetchActivities()
+                if (data?.lead_id === leadId) scheduleActivityRefresh()
             },
-            [leadId, fetchActivities]
+            [leadId, scheduleActivityRefresh]
         ),
-        [leadId, fetchActivities]
+        [leadId, scheduleActivityRefresh]
     )
 
     const onStatusSelect = (newStatus: string) => {
@@ -2303,14 +2324,14 @@ export function LeadDetailsView({
         <div className={cn(
             "flex flex-col mx-auto",
             embedded
-                ? "h-full max-w-none min-h-0 overflow-y-auto lg:overflow-hidden"
+                ? "h-full max-w-none min-h-0 min-w-0 overflow-x-hidden overflow-y-auto lg:overflow-hidden"
                 : "max-w-7xl lg:h-[calc(100dvh-11rem)] lg:overflow-hidden"
         )}>
             <LeadActiveCallBanner leadId={lead.id} />
             {/* Navigation */}
-            <div className="flex items-start justify-between shrink-0 mb-3 lg:mb-4 gap-3">
+            <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-2 sm:gap-3 lg:mb-4">
                 {embedded ? (
-                    <Link href={`/leads/${lead.id}`} className="text-sm text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors duration-200 rounded-md hover:bg-muted/50 px-2 py-1 -mx-2 -my-1">
+                    <Link href={`/leads/${lead.id}`} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 -mx-2 -my-1 text-sm text-muted-foreground transition-colors duration-200 hover:bg-muted/50 hover:text-foreground">
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         Open full page
                     </Link>
@@ -2661,13 +2682,11 @@ export function LeadDetailsView({
                                             <Button
                                                 variant="outline"
                                                 className="w-full h-10 rounded-lg transition-all duration-200 hover:shadow-sm hover:bg-muted/50 active:scale-[0.99]"
-                                                asChild
                                                 title="Send a text message"
+                                                onClick={() => openSms(leadId)}
                                             >
-                                                <Link href={`/sms?lead=${leadId}`}>
-                                                    <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
-                                                    <span className="whitespace-nowrap">Text</span>
-                                                </Link>
+                                                <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
+                                                <span className="whitespace-nowrap">Text</span>
                                             </Button>
                                         </div>
                                     )}
@@ -3574,15 +3593,14 @@ export function LeadDetailsView({
                                         <Phone className="h-4 w-4 mr-2 text-green-500" />
                                         Call
                                     </Button>
-                                    <Button 
-                                        className="w-full justify-start" 
+                                    <Button
+                                        className="w-full justify-start"
                                         variant="outline"
-                                        asChild
+                                        title="Send a text message"
+                                        onClick={() => openSms(leadId)}
                                     >
-                                        <Link href={`/sms?lead=${leadId}`}>
-                                            <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
-                                            Text
-                                        </Link>
+                                        <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
+                                        Text
                                     </Button>
                                 </div>
                             )}

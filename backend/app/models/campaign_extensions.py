@@ -240,6 +240,13 @@ class MetaAdCreative(Base):
     placement_metrics: Mapped[Dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
+    # Structured ad-set targeting: locations, age, lookalikes, saved audiences, and
+    # the Meta delivery estimate of people that targeting can reach.
+    targeting_detail: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    audience_size_lower: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    audience_size_upper: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     quality_ranking: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     engagement_rate_ranking: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     conversion_rate_ranking: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)

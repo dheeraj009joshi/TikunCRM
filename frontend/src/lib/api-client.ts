@@ -11,8 +11,8 @@ const apiClient = axios.create({
     headers: {
         "Content-Type": "application/json",
     },
-    // Prevent UI spinners from hanging forever on slow or stuck mobile networks
-    timeout: 30_000,
+    // Fail before the UI feels permanently stuck on slow paths to Azure
+    timeout: 15_000,
 });
 
 // Track if we're currently refreshing to avoid multiple refresh attempts
@@ -72,7 +72,10 @@ apiClient.interceptors.response.use(
                 localStorage.removeItem("auth_token");
                 localStorage.removeItem("refresh_token");
                 if (typeof window !== "undefined") {
-                    window.location.href = "/login";
+                    void import("@/stores/auth-store").then(({ useAuthStore }) => {
+                        useAuthStore.getState().logout();
+                    });
+                    window.location.replace("/login");
                 }
                 return Promise.reject(error);
             }
@@ -104,7 +107,10 @@ apiClient.interceptors.response.use(
                 processQueue(error, null);
                 isRefreshing = false;
                 if (typeof window !== "undefined") {
-                    window.location.href = "/login";
+                    void import("@/stores/auth-store").then(({ useAuthStore }) => {
+                        useAuthStore.getState().logout();
+                    });
+                    window.location.replace("/login");
                 }
                 return Promise.reject(error);
             }
@@ -148,7 +154,10 @@ apiClient.interceptors.response.use(
                 localStorage.removeItem("auth_token");
                 localStorage.removeItem("refresh_token");
                 if (typeof window !== "undefined") {
-                    window.location.href = "/login";
+                    void import("@/stores/auth-store").then(({ useAuthStore }) => {
+                        useAuthStore.getState().logout();
+                    });
+                    window.location.replace("/login");
                 }
                 return Promise.reject(refreshError);
             }

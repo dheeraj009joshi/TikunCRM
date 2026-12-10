@@ -7,7 +7,7 @@
  */
 
 // SW Version for cache busting
-const SW_VERSION = '2.5';
+const SW_VERSION = '2.6';
 
 // Import Firebase scripts (required for getToken() to work)
 importScripts('https://www.gstatic.com/firebasejs/9.0.0/firebase-app-compat.js');
@@ -192,5 +192,17 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   console.log('[SW] Activated version:', SW_VERSION);
-  event.waitUntil(clients.claim());
+  // Push-only worker: drop any leftover page/JS caches that can freeze the app on stale shells.
+  event.waitUntil(
+    Promise.all([
+      clients.claim(),
+      caches.keys().then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => /tikun|workbox|next|precache|pages/i.test(key))
+            .map((key) => caches.delete(key))
+        )
+      ),
+    ])
+  );
 });

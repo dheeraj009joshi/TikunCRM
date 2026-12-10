@@ -163,6 +163,9 @@ class CreativeItemResponse(BaseModel):
     video_url: Optional[str] = None
     is_video: bool = False
     targeting_summary: Optional[str] = None
+    targeting_detail: Dict[str, Any] = Field(default_factory=dict)
+    audience_size_lower: Optional[int] = None
+    audience_size_upper: Optional[int] = None
     adset_daily_budget_usd: Optional[float] = None
     spend_usd: float = 0.0
     impressions: int = 0
@@ -348,9 +351,12 @@ async def get_campaigns_analysis(
         }
     )
     for sp in spend_rows:
+        # Campaigns Analysis spend is Meta's own daily delivery. A paused
+        # campaign with no Meta row in this range must not be filled from budget.
+        if sp.source != "meta_api":
+            continue
         agg = meta_agg[sp.campaign_mapping_id]
-        if sp.source == "meta_api":
-            agg["has_meta_api"] = True
+        agg["has_meta_api"] = True
         amt = float(sp.amount or 0)
         impr = int(sp.impressions or 0)
         reach = int(sp.reach or 0)
@@ -599,6 +605,9 @@ async def get_campaigns_analysis(
                 video_url=cr.video_url,
                 is_video=bool(cr.is_video),
                 targeting_summary=cr.targeting_summary,
+                targeting_detail=cr.targeting_detail if isinstance(cr.targeting_detail, dict) else {},
+                audience_size_lower=cr.audience_size_lower,
+                audience_size_upper=cr.audience_size_upper,
                 adset_daily_budget_usd=float(cr.adset_daily_budget_usd) if cr.adset_daily_budget_usd is not None else None,
                 spend_usd=round(sp_u, 2),
                 impressions=int(metrics["impressions"]),
@@ -708,8 +717,9 @@ async def get_campaigns_analysis(
             spend_val = round(ma["spend_usd"], 2)
             spend_est = False
         else:
-            spend_val = c.total_spend
-            spend_est = c.spend_estimated
+            # No Meta delivery in this range. Do not invent spend from the daily budget.
+            spend_val = 0.0
+            spend_est = False
         ctr_val = round((clicks / impr) * 100.0, 2) if impr > 0 else None
         cpc_val = round(spend_val / clicks, 2) if (spend_val > 0 and clicks > 0) else None
         cpm_val = round((spend_val / impr) * 1000.0, 2) if (spend_val > 0 and impr > 0) else None
@@ -730,8 +740,8 @@ async def get_campaigns_analysis(
                 )
 
         row_dict = c.model_dump()
-        # CampaignMatrixRow already carries these delivery fields. Set them on
-        # the dict so they are not passed twice into EnrichedCampaignRow.
+        # CampaignMatrixRow already includes delivery/daily fields — mutate the
+        # dump in place so EnrichedCampaignRow never gets duplicate kwargs.
         if cm and (cm.meta_status or "").strip():
             row_dict["is_active"] = (cm.meta_status or "").strip().upper() == "ACTIVE"
             row_dict["meta_status"] = cm.meta_status
@@ -745,24 +755,22 @@ async def get_campaigns_analysis(
         row_dict["clicks"] = clicks
         row_dict["meta_leads"] = m_leads
         row_dict["meta_cpl"] = meta_cpl_val
-        enriched = EnrichedCampaignRow(
-            **row_dict,
-            meta_campaign_id=cm.meta_campaign_id if cm else None,
-            meta_ad_account_id=cm.meta_ad_account_id if cm else None,
-            meta_ad_account_name=cm.meta_ad_account_name if cm else None,
-            meta_last_synced_at=cm.meta_last_synced_at if cm else None,
-            frequency=freq,
-            ctr=ctr_val,
-            cpc=cpc_val,
-            cpm=cpm_val,
-            creatives_count=creatives_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0,
-            video_creatives_count=video_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0,
-            daily_series=daily_pts,
-        )
+        row_dict["meta_campaign_id"] = cm.meta_campaign_id if cm else None
+        row_dict["meta_ad_account_id"] = cm.meta_ad_account_id if cm else None
+        row_dict["meta_ad_account_name"] = cm.meta_ad_account_name if cm else None
+        row_dict["meta_last_synced_at"] = cm.meta_last_synced_at if cm else None
+        row_dict["frequency"] = freq
+        row_dict["ctr"] = ctr_val
+        row_dict["cpc"] = cpc_val
+        row_dict["cpm"] = cpm_val
+        row_dict["creatives_count"] = creatives_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0
+        row_dict["video_creatives_count"] = video_count_by_cm.get(cm_uuid, 0) if cm_uuid else 0
+        row_dict["daily_series"] = daily_pts
+        enriched = EnrichedCampaignRow(**row_dict)
         enriched_campaigns.append(enriched)
 
         kpi_spend += spend_val
-        if c.spend_estimated and spend_val > 0:
+        if spend_est and spend_val > 0:
             kpi_est_any = True
         kpi_impr += impr
         kpi_reach += reach
@@ -931,7 +939,7 @@ async def trigger_meta_leads_poll(
 
 @router.post("/sync")
 async def trigger_meta_sync(
-    days_back: int = Query(7, ge=1, le=90),
+    days_back: int = Query(7, ge=1, le=186),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
 ):
