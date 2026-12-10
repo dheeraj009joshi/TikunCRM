@@ -531,7 +531,7 @@ export function LeadDetailsView({
 
     const [lead, setLead] = React.useState<Lead | null>(null)
     const [sentPartnerStoreIds, setSentPartnerStoreIds] = React.useState<string[]>([])
-    const [fetchError, setFetchError] = React.useState<"not_found" | "forbidden" | null>(null)
+    const [fetchError, setFetchError] = React.useState<"not_found" | "forbidden" | "unavailable" | null>(null)
     const [activities, setActivities] = React.useState<Activity[]>([])
     const [isLoading, setIsLoading] = React.useState(true)
     const [isLoadingActivities, setIsLoadingActivities] = React.useState(false)
@@ -784,7 +784,8 @@ export function LeadDetailsView({
             setLead(null)
             const status = (error as { response?: { status?: number } })?.response?.status
             if (status === 403) setFetchError("forbidden")
-            else setFetchError("not_found")
+            else if (status === 404) setFetchError("not_found")
+            else setFetchError("unavailable")
         } finally {
             setIsLoading(false)
         }
@@ -2280,22 +2281,38 @@ export function LeadDetailsView({
 
     if (!lead) {
         const isForbidden = fetchError === "forbidden"
+        const isUnavailable = fetchError === "unavailable"
         return (
             <div className="flex h-[50vh] items-center justify-center">
                 <Card className="max-w-md">
                     <CardContent className="p-6 text-center">
                         <AlertCircle className="mx-auto h-12 w-12 text-muted-foreground/20" />
                         <h2 className="mt-4 text-lg font-semibold">
-                            {isForbidden ? "Access Denied" : "Lead Not Found"}
+                            {isForbidden ? "Access Denied" : isUnavailable ? "Couldn't load this lead" : "Lead Not Found"}
                         </h2>
                         <p className="mt-2 text-sm text-muted-foreground">
                             {isForbidden
                                 ? "You don't have permission to view this lead. Contact your manager if you believe this is an error."
-                                : "The lead you're looking for doesn't exist or may have been removed."}
+                                : isUnavailable
+                                    ? "The server took too long to respond or the connection dropped. Check your connection and try again."
+                                    : "The lead you're looking for doesn't exist or may have been removed."}
                         </p>
-                        <Link href={backToLeadsHref}>
-                            <Button className="mt-4">Back to Leads</Button>
-                        </Link>
+                        {isUnavailable ? (
+                            <Button
+                                className="mt-4"
+                                onClick={() => {
+                                    setIsLoading(true)
+                                    void fetchLead()
+                                }}
+                            >
+                                <RefreshCw className="mr-2 h-4 w-4" />
+                                Try again
+                            </Button>
+                        ) : (
+                            <Link href={backToLeadsHref}>
+                                <Button className="mt-4">Back to Leads</Button>
+                            </Link>
+                        )}
                     </CardContent>
                 </Card>
             </div>
