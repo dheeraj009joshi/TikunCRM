@@ -558,7 +558,7 @@ export function MessageComposer({
           )}
         </div>
       ) : (
-        <div className="flex items-end gap-1.5 p-3">
+        <div className="flex items-end gap-1 p-2 sm:gap-1.5 sm:p-3">
           {enableMedia && (
             <>
               <input
@@ -695,7 +695,7 @@ export function MessageComposer({
             onPaste={handlePaste}
             placeholder={placeholder}
             disabled={disabled || sending}
-            className="min-h-[40px] max-h-[120px] resize-none focus-visible:ring-0 focus-visible:ring-offset-0 focus:ring-0 focus:outline-none"
+            className="min-h-[40px] max-h-[120px] min-w-0 flex-1 resize-none focus-visible:ring-0 focus-visible:ring-offset-0 focus:ring-0 focus:outline-none"
             rows={1}
           />
 

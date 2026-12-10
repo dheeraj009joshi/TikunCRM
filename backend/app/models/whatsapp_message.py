@@ -142,7 +142,8 @@ class WhatsAppMessage(Base):
         index=True
     )
     body: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    media_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # Changed to Text for base64 data URLs
+    # Public HTTPS URL only — never store data: / base64 payloads (TOAST bloat).
+    media_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     media_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     
     # Status
