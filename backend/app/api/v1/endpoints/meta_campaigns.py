@@ -163,6 +163,9 @@ class CreativeItemResponse(BaseModel):
     video_url: Optional[str] = None
     is_video: bool = False
     targeting_summary: Optional[str] = None
+    targeting_detail: Dict[str, Any] = Field(default_factory=dict)
+    audience_size_lower: Optional[int] = None
+    audience_size_upper: Optional[int] = None
     adset_daily_budget_usd: Optional[float] = None
     spend_usd: float = 0.0
     impressions: int = 0
@@ -599,6 +602,9 @@ async def get_campaigns_analysis(
                 video_url=cr.video_url,
                 is_video=bool(cr.is_video),
                 targeting_summary=cr.targeting_summary,
+                targeting_detail=cr.targeting_detail if isinstance(cr.targeting_detail, dict) else {},
+                audience_size_lower=cr.audience_size_lower,
+                audience_size_upper=cr.audience_size_upper,
                 adset_daily_budget_usd=float(cr.adset_daily_budget_usd) if cr.adset_daily_budget_usd is not None else None,
                 spend_usd=round(sp_u, 2),
                 impressions=int(metrics["impressions"]),

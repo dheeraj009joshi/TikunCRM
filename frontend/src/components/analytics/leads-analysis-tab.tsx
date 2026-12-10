@@ -2609,6 +2609,8 @@ export function LeadsAnalysisTab({
                                                                     sold={row.converted}
                                                                     costPerSale={row.cost_per_sale}
                                                                     publications={row.publications ?? []}
+                                                                    dailySeries={row.daily_series ?? []}
+                                                                    audiences={row.audiences ?? []}
                                                                     videos={row.videos ?? []}
                                                                     placements={row.placements ?? []}
                                                                     rankings={row.ad_rankings ?? []}
