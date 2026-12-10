@@ -134,12 +134,6 @@ jobs:
             # Restart services with zero downtime
             echo "Restarting services..."
             docker compose -f docker-compose.prod.yml up -d --remove-orphans
-
-            # nginx.conf is bind-mounted, so a new file is not read until reload.
-            # This is what drops the page-wide rate limit that stalled JS chunks.
-            echo "Reloading nginx..."
-            docker compose -f docker-compose.prod.yml exec -T nginx nginx -t
-            docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
             
             # Run database migrations (if any)
             echo "Running migrations..."

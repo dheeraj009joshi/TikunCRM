@@ -1,8 +1,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // The production image runs `node server.js` from `.next/standalone`.
-  output: "standalone",
   // Prefer fewer/larger chunks over dozens of tiny parallel requests —
   // important behind nginx rate limits / high-latency links.
   experimental: {
