@@ -15,7 +15,7 @@ import { BdcDealershipProvider } from "@/contexts/bdc-dealership-context"
 import { CallLeadProvider, useCallLeadOptional } from "@/contexts/call-lead-context"
 import { AiCopilotProvider, useAiCopilotOptional } from "@/contexts/ai-copilot-context"
 import { useAuthStore } from "@/stores/auth-store"
-import { WorkspaceStackProvider } from "@/components/workspace/workspace-stack"
+import { LeadDetailDialogProvider } from "@/components/leads/lead-detail-dialog"
 
 // Twilio Softphone + Copilot are memory-heavy. Never mount them on first paint —
 // Chrome was hitting Aw Snap (OOM) when dashboard + Twilio + charts loaded together.
@@ -137,9 +137,7 @@ function DashboardContent({
                 <Header />
                 <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 pb-20 sm:p-6 md:pb-6">
                     <ErrorBoundary>
-                        <React.Suspense fallback={null}>
-                            <WorkspaceStackProvider>{children}</WorkspaceStackProvider>
-                        </React.Suspense>
+                        <LeadDetailDialogProvider>{children}</LeadDetailDialogProvider>
                     </ErrorBoundary>
                 </main>
             </div>

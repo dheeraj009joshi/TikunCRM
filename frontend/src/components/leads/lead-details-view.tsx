@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useParams, useSearchParams } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import {
     Phone,
     Mail,
@@ -85,7 +85,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
-import { useWorkspaceFrameOptional, useWorkspaceStack } from "@/components/workspace/workspace-context"
+import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context"
 import {
     LeadService,
     Lead,
@@ -506,10 +506,17 @@ export function LeadDetailsView({
     embedded?: boolean
 } = {}) {
     const params = useParams()
+    const router = useRouter()
     const searchParams = useSearchParams()
-    const { openSms } = useWorkspaceStack()
     const workspaceFrame = useWorkspaceFrameOptional()
     const leadId = leadIdProp || (typeof params?.id === "string" ? params.id : "")
+    const openSms = React.useCallback(
+        (id: string) => {
+            if (!id) return
+            router.push(`/sms?lead=${encodeURIComponent(id)}`)
+        },
+        [router]
+    )
     const noteIdFromUrl = searchParams.get("note")
     const [backToLeadsHref, setBackToLeadsHref] = React.useState("/leads")
     const { canAssignToSalesperson, canAssignToDealership, canConnectToPartner, role, isDealershipLevel, isSuperAdmin, isSalesperson, isBdc } = useRole()
@@ -2676,7 +2683,7 @@ export function LeadDetailsView({
                                                 variant="outline"
                                                 className="w-full h-10 rounded-lg transition-all duration-200 hover:shadow-sm hover:bg-muted/50 active:scale-[0.99]"
                                                 title="Send a text message"
-                                                onClick={() => openSms(leadId, getLeadFullName(lead))}
+                                                onClick={() => openSms(leadId)}
                                             >
                                                 <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
                                                 <span className="whitespace-nowrap">Text</span>
@@ -3590,7 +3597,7 @@ export function LeadDetailsView({
                                         className="w-full justify-start"
                                         variant="outline"
                                         title="Send a text message"
-                                        onClick={() => openSms(leadId, getLeadFullName(lead))}
+                                        onClick={() => openSms(leadId)}
                                     >
                                         <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
                                         Text
