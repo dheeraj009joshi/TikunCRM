@@ -46,23 +46,30 @@ const NotificationPermissionPrompt = dynamic(
 function useDeferredMount(delayMs: number) {
     const [ready, setReady] = React.useState(false)
     React.useEffect(() => {
-        let idleId: number | undefined
-        let timeoutId: number | undefined
         const arm = () => setReady(true)
-
-        if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-            idleId = window.requestIdleCallback(arm, { timeout: delayMs })
-        } else {
-            timeoutId = window.setTimeout(arm, delayMs)
-        }
-        // Hard fallback so softphone still comes online for inbound calls
-        const hard = window.setTimeout(arm, delayMs + 2000)
-        return () => {
-            if (idleId !== undefined && "cancelIdleCallback" in window) {
-                window.cancelIdleCallback(idleId)
+        let idleId: number | undefined
+        const requestIdle = (
+            window as Window & {
+                requestIdleCallback?: (
+                    cb: IdleRequestCallback,
+                    opts?: IdleRequestOptions
+                ) => number
+                cancelIdleCallback?: (id: number) => void
             }
-            if (timeoutId !== undefined) window.clearTimeout(timeoutId)
-            window.clearTimeout(hard)
+        ).requestIdleCallback
+
+        if (typeof requestIdle === "function") {
+            idleId = requestIdle(arm, { timeout: delayMs })
+        }
+        // Always schedule a timer so softphone still comes online for inbound calls
+        const timeoutId = window.setTimeout(arm, requestIdle ? delayMs + 2000 : delayMs)
+        return () => {
+            if (idleId !== undefined) {
+                ;(
+                    window as Window & { cancelIdleCallback?: (id: number) => void }
+                ).cancelIdleCallback?.(idleId)
+            }
+            window.clearTimeout(timeoutId)
         }
     }, [delayMs])
     return ready
