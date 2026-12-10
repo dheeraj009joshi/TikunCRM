@@ -47,30 +47,9 @@ function useDeferredMount(delayMs: number) {
     const [ready, setReady] = React.useState(false)
     React.useEffect(() => {
         const arm = () => setReady(true)
-        let idleId: number | undefined
-        const requestIdle = (
-            window as Window & {
-                requestIdleCallback?: (
-                    cb: IdleRequestCallback,
-                    opts?: IdleRequestOptions
-                ) => number
-                cancelIdleCallback?: (id: number) => void
-            }
-        ).requestIdleCallback
-
-        if (typeof requestIdle === "function") {
-            idleId = requestIdle(arm, { timeout: delayMs })
-        }
-        // Always schedule a timer so softphone still comes online for inbound calls
-        const timeoutId = window.setTimeout(arm, requestIdle ? delayMs + 2000 : delayMs)
-        return () => {
-            if (idleId !== undefined) {
-                ;(
-                    window as Window & { cancelIdleCallback?: (id: number) => void }
-                ).cancelIdleCallback?.(idleId)
-            }
-            window.clearTimeout(timeoutId)
-        }
+        // Prefer a plain timer — avoids IdleCallback typing quirks across TS/DOM libs.
+        const timeoutId = window.setTimeout(arm, delayMs)
+        return () => window.clearTimeout(timeoutId)
     }, [delayMs])
     return ready
 }
