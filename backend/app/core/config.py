@@ -56,13 +56,12 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("DATABASE_URL", "DATABASE_URL_33"),
     )
-    # Connection pool — keep a small QueuePool by default.
-    # Azure flexible server allows high max_connections; NullPool forces a new
-    # TLS handshake per request (multi-second from remote clients). Set
-    # DB_USE_NULL_POOL=true only if you are hitting connection-limit errors.
-    db_pool_size: int = 10
-    db_max_overflow: int = 10
-    db_use_null_pool: bool = False
+    # Connection pool — default NullPool for Azure's low connection limit.
+    # A QueuePool plus the background pool caused intermittent 500s. Set
+    # DB_USE_NULL_POOL=false only with PgBouncer or a higher connection limit.
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    db_use_null_pool: bool = True
     db_command_timeout: int = 60
     db_background_command_timeout: int = 300
     dashboard_cache_ttl_seconds: int = 45

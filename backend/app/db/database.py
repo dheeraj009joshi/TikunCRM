@@ -1,8 +1,12 @@
 """
 Database configuration and session management
 
-Default: small QueuePool (reuses TLS connections to Azure Postgres).
-Set DB_USE_NULL_POOL=true only if the server hits max_connections errors.
+Azure Postgres has a low connection limit. Holding a QueuePool (plus a
+second background pool) caused intermittent 500s: the first request worked,
+then later ones failed.
+
+Default: NullPool (open one connection per request, close it when done).
+Set DB_USE_NULL_POOL=false only with PgBouncer or a higher connection limit.
 Background jobs always use NullPool so they do not hold a second pool.
 """
 import logging
@@ -47,7 +51,7 @@ def get_engine_url_and_connect_args():
 
 
 def create_app_engine(*, command_timeout: Optional[int] = None, force_null_pool: bool = False):
-    """Create an async engine. QueuePool by default; NullPool when configured."""
+    """Create an async engine. NullPool by default so Azure connections are not held."""
     url, connect_args = get_engine_url_and_connect_args()
     if command_timeout is not None:
         connect_args = {**connect_args, "command_timeout": command_timeout}
