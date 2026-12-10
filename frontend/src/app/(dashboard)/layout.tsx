@@ -124,7 +124,9 @@ function DashboardContent({
 
     return (
         <div className="flex min-h-screen bg-background text-foreground">
-            <Sidebar />
+            <React.Suspense fallback={null}>
+                <Sidebar />
+            </React.Suspense>
             <div
                 className={
                     collapsed
@@ -135,7 +137,9 @@ function DashboardContent({
                 <Header />
                 <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 pb-20 sm:p-6 md:pb-6">
                     <ErrorBoundary>
-                        <WorkspaceStackProvider>{children}</WorkspaceStackProvider>
+                        <React.Suspense fallback={null}>
+                            <WorkspaceStackProvider>{children}</WorkspaceStackProvider>
+                        </React.Suspense>
                     </ErrorBoundary>
                 </main>
             </div>

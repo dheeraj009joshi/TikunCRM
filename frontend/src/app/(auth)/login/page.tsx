@@ -12,6 +12,20 @@ import { registerFCMToken } from "@/hooks/use-fcm-notifications"
 type Step = "email" | "password"
 
 export default function LoginPage() {
+    return (
+        <React.Suspense
+            fallback={
+                <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+                    Loading…
+                </div>
+            }
+        >
+            <LoginContent />
+        </React.Suspense>
+    )
+}
+
+function LoginContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const setAuth = useAuthStore((state) => state.setAuth)

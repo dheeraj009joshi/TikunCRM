@@ -9,6 +9,20 @@ import { Mail, ArrowLeft, CheckCircle } from "lucide-react"
 import { AuthService } from "@/services/auth-service"
 
 export default function ForgotPasswordPage() {
+    return (
+        <React.Suspense
+            fallback={
+                <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+                    Loading…
+                </div>
+            }
+        >
+            <ForgotPasswordContent />
+        </React.Suspense>
+    )
+}
+
+function ForgotPasswordContent() {
     const searchParams = useSearchParams()
     const [isLoading, setIsLoading] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
