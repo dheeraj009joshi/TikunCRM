@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { useParams, useSearchParams } from "next/navigation"
 import {
     Phone,
@@ -10,6 +11,7 @@ import {
     CalendarCheck,
     Clock,
     ChevronLeft,
+    ArrowLeft,
     MessageSquare,
     Send,
     User,
@@ -155,6 +157,18 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+
+const ConversationThread = dynamic(
+    () => import("@/components/sms/conversation-thread").then((mod) => mod.ConversationThread),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="flex h-full min-h-[240px] items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            </div>
+        ),
+    }
+)
 
 // Time slots for reschedule (same as book appointment: 6 AM–11 PM, 15-min intervals)
 const RESCHEDULE_TIME_SLOTS: { value: string; label: string }[] = []
@@ -534,6 +548,7 @@ export function LeadDetailsView({
     const [voiceEnabled, setVoiceEnabled] = React.useState(false)
     const callLeadCtx = useCallLeadOptional()
     const [showEmailComposer, setShowEmailComposer] = React.useState(false)
+    const [showTextDialog, setShowTextDialog] = React.useState(false)
     
     // Follow-up scheduling
     const [showScheduleFollowUp, setShowScheduleFollowUp] = React.useState(false)
@@ -2661,13 +2676,11 @@ export function LeadDetailsView({
                                             <Button
                                                 variant="outline"
                                                 className="w-full h-10 rounded-lg transition-all duration-200 hover:shadow-sm hover:bg-muted/50 active:scale-[0.99]"
-                                                asChild
                                                 title="Send a text message"
+                                                onClick={() => setShowTextDialog(true)}
                                             >
-                                                <Link href={`/sms?lead=${leadId}`}>
-                                                    <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
-                                                    <span className="whitespace-nowrap">Text</span>
-                                                </Link>
+                                                <MessageSquare className="h-4 w-4 mr-2 shrink-0 text-primary" />
+                                                <span className="whitespace-nowrap">Text</span>
                                             </Button>
                                         </div>
                                     )}
@@ -3577,12 +3590,10 @@ export function LeadDetailsView({
                                     <Button 
                                         className="w-full justify-start" 
                                         variant="outline"
-                                        asChild
+                                        onClick={() => setShowTextDialog(true)}
                                     >
-                                        <Link href={`/sms?lead=${leadId}`}>
-                                            <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
-                                            Text
-                                        </Link>
+                                        <MessageSquare className="h-4 w-4 mr-2 text-purple-500" />
+                                        Text
                                     </Button>
                                 </div>
                             )}
@@ -5700,6 +5711,67 @@ export function LeadDetailsView({
                 onSuccess={fetchLead}
             />
             
+            {lead && (
+                <Dialog open={showTextDialog} onOpenChange={setShowTextDialog}>
+                    <DialogContent
+                        hideCloseButton
+                        overlayLayer="text"
+                        overlayClassName="z-[60] bg-black/45"
+                        className="z-[60] !flex h-[min(940px,calc(100dvh-1.5rem))] w-[min(1100px,calc(100vw-1.5rem))] max-w-none !flex-col gap-0 overflow-hidden border bg-background p-0 shadow-2xl sm:rounded-xl"
+                        onPointerDownOutside={(event) => {
+                            const target = event.target
+                            if (!(target instanceof Element) || target.getAttribute("data-dialog-layer") !== "text") {
+                                event.preventDefault()
+                            }
+                        }}
+                        onInteractOutside={(event) => {
+                            const target = event.target
+                            if (!(target instanceof Element) || target.getAttribute("data-dialog-layer") !== "text") {
+                                event.preventDefault()
+                            }
+                        }}
+                    >
+                        <DialogHeader className="!h-12 !flex-row shrink-0 items-center gap-2 space-y-0 border-b bg-muted/30 px-3 text-left">
+                            <button
+                                type="button"
+                                onClick={() => setShowTextDialog(false)}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                                aria-label="Back to lead details"
+                            >
+                                <ArrowLeft className="h-4 w-4" />
+                                Back
+                            </button>
+                            <div className="min-w-0 flex-1">
+                                <DialogTitle className="text-sm font-semibold">Text</DialogTitle>
+                                <DialogDescription className="truncate text-xs">
+                                    {getLeadFullName(lead)}
+                                </DialogDescription>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowTextDialog(false)}
+                                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                aria-label="Close text"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </DialogHeader>
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                            {showTextDialog ? (
+                                <ConversationThread
+                                    leadId={lead.id}
+                                    leadName={getLeadFullName(lead)}
+                                    leadPhone={getLeadPhone(lead)}
+                                    onMessageSent={() => {
+                                        void fetchActivities()
+                                    }}
+                                />
+                            ) : null}
+                        </div>
+                    </DialogContent>
+                </Dialog>
+            )}
+
             {/* Email Composer Modal */}
             <EmailComposerModal
                 isOpen={showEmailComposer}
