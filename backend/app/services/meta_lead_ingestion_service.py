@@ -7,6 +7,7 @@ Direct Meta (Facebook) Lead Ads Ingestion Service.
   1. Uses `external_id = "l:<leadgen_id>"` (identical to existing Google Sheets leads -> zero dupes)
   2. Exact `external_id` already exists -> non-destructive backfill only, skipped as duplicate
   3. Same phone + same dealership already exists (repeat form submit with new leadgen_id):
+     - The same leadgen id is logged once. Later polls of that submission do not add another note.
      - Different campaign -> links a new LeadCampaign row, stars lead, updates last_inbound_at,
        reopens Lost -> New (leaves Interested & other stages untouched), notifies repeat interest
      - Same campaign -> stars lead, updates last_inbound_at, reopens Lost -> New
@@ -482,6 +483,24 @@ async def _resolve_default_dealership_id(db: AsyncSession) -> Optional[UUID]:
     return cid or rows[0][0]
 
 
+async def _repeat_submission_already_logged(
+    db: AsyncSession,
+    lead_id: UUID,
+    external_id: str,
+) -> bool:
+    """True when this Meta leadgen id was already written onto the lead."""
+    res = await db.execute(
+        select(Activity.id)
+        .where(
+            Activity.lead_id == lead_id,
+            Activity.type == ActivityType.NOTE_ADDED,
+            Activity.meta_data["external_id"].astext == external_id,
+        )
+        .limit(1)
+    )
+    return res.scalar_one_or_none() is not None
+
+
 async def ingest_meta_lead_payload(
     db: AsyncSession,
     raw_lead: Dict[str, Any],
@@ -596,6 +615,16 @@ async def ingest_meta_lead_payload(
         phone_map = await load_leads_by_phone_dealership_pairs(db, [(phone, target_dealership_id)])
         existing_lead = phone_map.get((phone, target_dealership_id))
         if existing_lead is not None:
+            # The fallback poll re-reads the last 24h every few minutes. The lead's
+            # external_id stays on the original submission, so this leadgen id would
+            # otherwise be treated as new and get another note on every poll.
+            if await _repeat_submission_already_logged(db, existing_lead.id, external_id):
+                return {
+                    "status": "duplicate_exact",
+                    "lead_id": str(existing_lead.id),
+                    "external_id": external_id,
+                }
+
             campaign_name = (
                 matched_mapping.display_name if matched_mapping else (raw_cname or "Meta Lead Ad")
             )
