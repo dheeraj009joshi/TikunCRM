@@ -25,6 +25,7 @@ interface AuthState {
     refreshToken: string | null;
     isAuthenticated: boolean;
     isLoading: boolean;
+    /** False until zustand persist has rehydrated from localStorage */
     hasHydrated: boolean;
     setAuth: (user: User, token: string, refreshToken?: string) => void;
     setTokens: (token: string, refreshToken: string) => void;
@@ -78,6 +79,13 @@ export const useAuthStore = create<AuthState>()(
             }),
             onRehydrateStorage: () => (state) => {
                 state?.setHasHydrated(true);
+                // Keep legacy token keys in sync with persisted session
+                if (state?.token) {
+                    localStorage.setItem('auth_token', state.token);
+                }
+                if (state?.refreshToken) {
+                    localStorage.setItem('refresh_token', state.refreshToken);
+                }
             },
         }
     )

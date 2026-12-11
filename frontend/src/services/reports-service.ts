@@ -505,6 +505,24 @@ export interface CampaignMatrixRow {
     stores_sold?: CampaignStoreSoldRow[];
     customers?: CampaignCustomerRow[];
     publications?: CampaignPublicationMatrixRow[];
+    daily_series?: { date: string; spend_usd: number; impressions: number; clicks: number; meta_leads: number }[];
+    audiences?: {
+        meta_adset_id: string;
+        adset_name: string;
+        summary?: string | null;
+        age_min?: number | null;
+        age_max?: number | null;
+        genders?: string[];
+        locations?: string[];
+        languages?: string[];
+        lookalikes?: { id?: string | null; name: string }[];
+        specific_audiences?: { id?: string | null; name: string }[];
+        excluded_audiences?: { id?: string | null; name: string }[];
+        interests?: string[];
+        advantage_audience?: boolean;
+        audience_size_lower?: number | null;
+        audience_size_upper?: number | null;
+    }[];
     videos?: {
         video_id: string;
         video_name: string;

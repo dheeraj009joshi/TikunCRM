@@ -12,6 +12,20 @@ import { registerFCMToken } from "@/hooks/use-fcm-notifications"
 type Step = "email" | "password"
 
 export default function LoginPage() {
+    return (
+        <React.Suspense
+            fallback={
+                <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+                    Loading…
+                </div>
+            }
+        >
+            <LoginContent />
+        </React.Suspense>
+    )
+}
+
+function LoginContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const setAuth = useAuthStore((state) => state.setAuth)
@@ -71,12 +85,14 @@ export default function LoginPage() {
 
             setAuth(data.user, data.access_token, data.refresh_token)
 
+            // Don't block navigation on FCM / token registration
             registerFCMToken().catch(console.error)
 
             if (data.user?.must_change_password) {
-                router.push("/change-password?required=true")
+                router.replace("/change-password?required=true")
             } else {
-                router.push("/dashboard")
+                router.prefetch("/dashboard")
+                router.replace("/dashboard")
             }
         } catch (err: any) {
             console.error("Login failed:", err)

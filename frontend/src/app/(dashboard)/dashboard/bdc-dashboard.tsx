@@ -74,7 +74,7 @@ function DealershipRow({ d, maxUnassigned }: { d: BdcDealershipBreakdown; maxUna
     return (
         <TableRow>
             <TableCell>
-                <Link href={`/partner-stores/${d.id}`} className="font-medium hover:text-primary hover:underline">
+                <Link prefetch={false} href={`/partner-stores/${d.id}`} className="font-medium hover:text-primary hover:underline">
                     {d.name}
                 </Link>
                 <div className="mt-2 h-1.5 max-w-[180px] rounded-full bg-muted overflow-hidden">
@@ -84,7 +84,7 @@ function DealershipRow({ d, maxUnassigned }: { d: BdcDealershipBreakdown; maxUna
             <TableCell className="text-right tabular-nums">{d.total_leads.toLocaleString()}</TableCell>
             <TableCell className="text-right">
                 {d.unassigned_leads > 0 ? (
-                    <Link href="/leads?filter=unassigned">
+                    <Link prefetch={false} href="/leads?filter=unassigned">
                         <Badge variant="outline" className="border-amber-300 text-amber-700 hover:bg-amber-50">
                             {d.unassigned_leads}
                         </Badge>
@@ -95,7 +95,7 @@ function DealershipRow({ d, maxUnassigned }: { d: BdcDealershipBreakdown; maxUna
             </TableCell>
             <TableCell className="text-right">
                 {d.fresh_leads > 0 ? (
-                    <Link href="/leads?filter=fresh">
+                    <Link prefetch={false} href="/leads?filter=fresh">
                         <Badge variant="outline" className="border-emerald-300 text-emerald-700 hover:bg-emerald-50">
                             {d.fresh_leads}
                         </Badge>
@@ -106,7 +106,7 @@ function DealershipRow({ d, maxUnassigned }: { d: BdcDealershipBreakdown; maxUna
             </TableCell>
             <TableCell className="text-right">
                 {d.overdue_follow_ups > 0 ? (
-                    <Link href="/follow-ups?filter=overdue">
+                    <Link prefetch={false} href="/follow-ups?filter=overdue">
                         <Badge variant="outline" className="border-rose-300 text-rose-700">
                             {d.overdue_follow_ups}
                         </Badge>
@@ -231,14 +231,14 @@ export function BdcDashboard() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {scoped.unassigned > 0 && (
-                        <Link href={unassignedHref}>
+                        <Link prefetch={false} href={unassignedHref}>
                             <Button variant="outline" className="border-amber-500 text-amber-600 hover:bg-amber-50">
                                 <AlertTriangle className="mr-2 h-4 w-4" />
                                 {scoped.unassigned} Leads Need Assignment
                             </Button>
                         </Link>
                     )}
-                    <Link href="/leads">
+                    <Link prefetch={false} href="/leads">
                         <Button leftIcon={<Inbox className="h-4 w-4" />}>
                             View All Leads
                         </Button>
@@ -269,7 +269,7 @@ export function BdcDashboard() {
                                 {showroomSoldToday} sold
                             </p>
                         </div>
-                        <Link href="/showroom">
+                        <Link prefetch={false} href="/showroom">
                             <Button variant="outline" className="border-teal-300 text-teal-700">
                                 View Dealership
                             </Button>
@@ -295,7 +295,7 @@ export function BdcDashboard() {
                                         Scheduled for today
                                     </p>
                                 </div>
-                                <Link href="/follow-ups?filter=pending&date_preset=today" className="ml-auto">
+                                <Link prefetch={false} href="/follow-ups?filter=pending&date_preset=today" className="ml-auto">
                                     <Button variant="outline" size="sm" className="border-amber-300 text-amber-700">
                                         View All
                                     </Button>
@@ -317,7 +317,7 @@ export function BdcDashboard() {
                                         Requires immediate attention
                                     </p>
                                 </div>
-                                <Link href="/follow-ups?filter=overdue" className="ml-auto">
+                                <Link prefetch={false} href="/follow-ups?filter=overdue" className="ml-auto">
                                     <Button variant="outline" size="sm" className="border-rose-300 text-rose-700">
                                         View All
                                     </Button>
@@ -342,7 +342,7 @@ export function BdcDashboard() {
                                         Today&apos;s Appointments ({todayAppointments.length})
                                     </CardTitle>
                                 </div>
-                                <Link href="/appointments?filter=today">
+                                <Link prefetch={false} href="/appointments?filter=today">
                                     <Button variant="outline" size="sm" className="border-blue-300 text-blue-700">
                                         View All
                                     </Button>
@@ -351,7 +351,7 @@ export function BdcDashboard() {
                             <CardContent>
                                 <div className="space-y-2">
                                     {todayAppointments.slice(0, 4).map((apt) => (
-                                        <Link
+                                        <Link prefetch={false}
                                             key={apt.id}
                                             href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
                                             onClick={(event) => {
@@ -401,7 +401,7 @@ export function BdcDashboard() {
                                         Upcoming Appointments
                                     </CardTitle>
                                 </div>
-                                <Link href="/appointments?status=scheduled">
+                                <Link prefetch={false} href="/appointments?status=scheduled">
                                     <Button variant="outline" size="sm" className="border-purple-300 text-purple-700">
                                         View All
                                     </Button>
@@ -410,7 +410,7 @@ export function BdcDashboard() {
                             <CardContent>
                                 <div className="space-y-2">
                                     {upcomingAppointments.map((apt) => (
-                                        <Link
+                                        <Link prefetch={false}
                                             key={apt.id}
                                             href={apt.lead_id ? `/leads/${apt.lead_id}` : "/appointments"}
                                             onClick={(event) => {
@@ -466,7 +466,7 @@ export function BdcDashboard() {
                                 </p>
                             </div>
                         </div>
-                        <Link href={freshHref}>
+                        <Link prefetch={false} href={freshHref}>
                             <Button variant="outline" size="sm" className="border-emerald-300 text-emerald-700">
                                 View Fresh Leads
                             </Button>

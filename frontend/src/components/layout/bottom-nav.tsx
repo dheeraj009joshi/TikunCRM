@@ -19,6 +19,11 @@ const TABS = [
  */
 export function BottomNav() {
     const pathname = usePathname()
+    const [pendingHref, setPendingHref] = React.useState<string | null>(null)
+
+    React.useEffect(() => {
+        setPendingHref(null)
+    }, [pathname])
 
     return (
         <nav
@@ -27,12 +32,15 @@ export function BottomNav() {
             aria-label="Primary"
         >
             {TABS.map((tab) => {
-                const active =
-                    pathname === tab.href || (tab.href !== "/dashboard" && pathname.startsWith(tab.href + "/"))
+                const active = pendingHref
+                    ? pendingHref === tab.href
+                    : pathname === tab.href ||
+                      (tab.href !== "/dashboard" && pathname.startsWith(tab.href + "/"))
                 return (
                     <Link
                         key={tab.href}
                         href={tab.href}
+                        onPointerDown={() => setPendingHref(tab.href)}
                         className={cn(
                             "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors",
                             active ? "text-primary" : "text-muted-foreground hover:text-foreground"

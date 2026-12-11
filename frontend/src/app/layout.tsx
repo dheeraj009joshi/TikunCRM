@@ -6,7 +6,12 @@ import { ServiceWorkerRegistration } from "@/components/pwa/service-worker-regis
 import { Toaster } from "@/components/ui/toaster";
 import { QueryProvider } from "@/components/providers/query-provider";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+  preload: true,
+});
 
 const APP_NAME = "TikunCRM";
 const APP_DESCRIPTION = "Next-gen CRM for multi-level lead management";
