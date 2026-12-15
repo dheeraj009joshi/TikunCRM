@@ -368,14 +368,8 @@ async def search_leads_for_whatsapp(
     ]
 
 
-async def _publish_conversation_read(db: AsyncSession, lead: Lead, *, notify_customer: bool) -> None:
-    """Refresh unread badges. Tell the customer's WhatsApp it was seen only when something was newly read."""
-    if notify_customer:
-        service = get_whatsapp_conversation_service(db)
-        try:
-            await service.send_customer_read_receipt(lead.id)
-        except Exception as exc:
-            logger.info("WhatsApp read receipt skipped: %s", exc)
+async def _publish_conversation_read(db: AsyncSession, lead: Lead) -> None:
+    """Refresh unread badges. Opening a chat does not send a typing indicator to the customer."""
     if lead.dealership_id:
         try:
             await ws_manager.broadcast_to_dealership(
@@ -1147,9 +1141,9 @@ async def get_whatsapp_conversation(
     
     # Mark messages as read only on initial load (not pagination)
     if not before:
-        marked = await service.mark_conversation_as_read(lead_id)
+        await service.mark_conversation_as_read(lead_id)
         await db.commit()
-        await _publish_conversation_read(db, lead, notify_customer=marked > 0)
+        await _publish_conversation_read(db, lead)
     
     # Use whatsapp field (full E.164) if available, otherwise phone
     lead_whatsapp = lead.customer.whatsapp if lead.customer else None
@@ -1262,7 +1256,7 @@ async def send_whatsapp_typing(
     current_user: User = Depends(deps.get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Show a typing indicator on the customer's WhatsApp and mark their last message read."""
+    """Show a typing indicator on the customer's WhatsApp. Call this only while the agent is typing."""
     result = await db.execute(select(Lead).where(Lead.id == lead_id))
     lead = result.scalar_one_or_none()
     if not lead:
@@ -1390,9 +1384,9 @@ async def get_whatsapp_timeline(
     # Mark messages as read (only on initial load, not pagination)
     if not before:
         service = get_whatsapp_conversation_service(db)
-        marked = await service.mark_conversation_as_read(lead_id)
+        await service.mark_conversation_as_read(lead_id)
         await db.commit()
-        await _publish_conversation_read(db, lead, notify_customer=marked > 0)
+        await _publish_conversation_read(db, lead)
 
     # Use whatsapp field (full E.164) if available, otherwise phone
     lead_whatsapp = lead.customer.whatsapp if lead.customer else None

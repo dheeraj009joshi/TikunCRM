@@ -370,12 +370,13 @@ function MediaThumbnail({
   onDownload,
   originalUrl,
 }: MediaThumbnailProps) {
+  const directUrl =
+    originalUrl && /^(https?:|blob:)/.test(originalUrl) ? originalUrl : null;
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!directUrl);
   const [error, setError] = useState(false);
-  
-  // Check if this is a pending/uploading media (optimistic update)
-  const isPending = url.includes("pending") || url.includes("temp_");
+  // Pending only when we have no local or public file to show yet.
+  const isPending = !directUrl && (url.includes("pending") || url.includes("temp_") || (originalUrl || "").includes("pending"));
 
   // Extract filename from original URL
   const getFilename = (): string => {
@@ -388,11 +389,8 @@ function MediaThumbnail({
       const segments = pathname.split("/").filter(Boolean);
       if (segments.length > 0) {
         const lastSegment = segments[segments.length - 1];
-        // Decode URI component and clean up
         const decoded = decodeURIComponent(lastSegment);
-        // Remove any UUID prefix if present (format: uuid_filename.ext)
-        const uuidPattern = /^[a-f0-9-]{36}_/i;
-        const cleaned = decoded.replace(uuidPattern, "");
+        const cleaned = decoded.replace(/^(?:[a-f0-9]{12}|[a-f0-9-]{36})_/i, "");
         if (cleaned && cleaned !== decoded.split(".").pop()) {
           return cleaned;
         }
@@ -404,6 +402,12 @@ function MediaThumbnail({
   };
 
   useEffect(() => {
+    // Public Azure URLs and local previews can render directly.
+    if (directUrl) {
+      setLoading(false);
+      setError(false);
+      return;
+    }
     // Don't fetch if it's a pending media URL
     if (isPending) {
       setLoading(true);
@@ -438,7 +442,7 @@ function MediaThumbnail({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, contentType]);
+  }, [url, contentType, directUrl, isPending]);
 
   const thumbnailClass = cn(
     "relative rounded-lg overflow-hidden cursor-pointer group",
@@ -449,22 +453,23 @@ function MediaThumbnail({
   if (category === "image") {
     return (
       <div className={thumbnailClass} onClick={isPending ? undefined : onClick}>
-        {loading ? (
+        {loading && !directUrl ? (
           <div className="w-full h-32 flex flex-col items-center justify-center text-[#8696a0] gap-1">
             {isPending ? <Upload className="h-5 w-5" /> : <Loader2 className="h-6 w-6 animate-spin" />}
             {isPending && <span className="text-xs">Sending...</span>}
           </div>
-        ) : error || !blobUrl ? (
-          <div className="w-full h-32 flex items-center justify-center text-[#8696a0]">
+        ) : error || !(directUrl || blobUrl) ? (
+          <div className="w-full h-32 flex flex-col items-center justify-center text-[#8696a0] gap-1">
             <FileText className="h-8 w-8" />
+            <span className="text-xs">Couldn&apos;t load image</span>
           </div>
         ) : (
           <img
-            src={blobUrl}
-            alt="Media"
+            src={directUrl || blobUrl || ""}
+            alt="Photo"
             className={cn(
-              "object-cover",
-              isSingle ? "w-full max-h-[300px]" : "w-full h-full"
+              "object-cover bg-black",
+              isSingle ? "w-full max-h-[320px] min-h-[120px]" : "w-full h-full"
             )}
             onError={() => setError(true)}
           />
@@ -485,19 +490,19 @@ function MediaThumbnail({
   if (category === "video") {
     return (
       <div className={thumbnailClass} onClick={isPending ? undefined : onClick}>
-        {loading ? (
+        {loading && !directUrl ? (
           <div className="w-full h-32 flex flex-col items-center justify-center text-[#8696a0] gap-1">
             {isPending ? <Upload className="h-5 w-5" /> : <Loader2 className="h-6 w-6 animate-spin" />}
             {isPending && <span className="text-xs">Sending...</span>}
           </div>
-        ) : error || !blobUrl ? (
+        ) : error || !(directUrl || blobUrl) ? (
           <div className="w-full h-32 flex items-center justify-center text-[#8696a0]">
             <FileText className="h-8 w-8" />
           </div>
         ) : (
           <>
             <video
-              src={blobUrl}
+              src={directUrl || blobUrl || ""}
               className={cn(
                 "object-cover",
                 isSingle ? "w-full max-h-[300px]" : "w-full h-full"
@@ -525,7 +530,7 @@ function MediaThumbnail({
   if (category === "audio") {
     return (
       <AudioPlayer
-        url={blobUrl || url}
+        url={directUrl || blobUrl || url}
         loading={loading}
         isPending={isPending}
         isOutbound={isOutbound}

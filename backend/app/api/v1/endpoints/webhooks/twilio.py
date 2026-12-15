@@ -574,7 +574,8 @@ async def handle_incoming_whatsapp(
         except Exception as e:
             logger.warning("lead:created broadcast failed: %s", e, exc_info=True)
 
-    # An agent already looking at this chat has read it. Mark it and tell WhatsApp.
+    # An agent already looking at this chat has read it in the CRM.
+    # Do not send Twilio's typing indicator just because the thread is open.
     viewer_open = bool(wa_log.lead_id and ws_manager.anyone_viewing_whatsapp_lead(str(wa_log.lead_id)))
     if viewer_open and not wa_log.is_read:
         from app.core.timezone import utc_now
@@ -582,10 +583,6 @@ async def handle_incoming_whatsapp(
         wa_log.is_read = True
         wa_log.read_at = utc_now()
         await db.commit()
-        try:
-            await service.send_customer_read_receipt(wa_log.lead_id)
-        except Exception as e:
-            logger.info("WhatsApp read receipt on open thread failed: %s", e)
 
     # Broadcast whatsapp:received for the message
     if wa_log.lead_id and wa_log.dealership_id:

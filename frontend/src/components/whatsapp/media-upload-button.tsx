@@ -24,8 +24,8 @@ interface MediaUploadButtonProps {
   leadId: string;
   disabled?: boolean;
   onMediaSent?: () => void;
-  onOptimisticSend?: (tempId: string, contentType: string, caption?: string) => void;
-  onSendSuccess?: (tempId: string, realId: string) => void;
+  onOptimisticSend?: (tempId: string, contentType: string, caption?: string, previewUrl?: string) => void;
+  onSendSuccess?: (tempId: string, realId: string, mediaUrl?: string, contentType?: string) => void;
   onSendFailed?: (tempId: string) => void;
 }
 
@@ -103,12 +103,16 @@ export function MediaUploadButton({
     const captionText = caption;
     const file = selectedFile;
     const tempId = generateTempId();
+    const localPreview = previewUrl || URL.createObjectURL(file);
 
     // Notify parent for optimistic update immediately
-    onOptimisticSend?.(tempId, fileType, captionText || undefined);
+    onOptimisticSend?.(tempId, fileType, captionText || undefined, localPreview);
 
-    // Close dialog immediately
-    handleClose();
+    // Close dialog without revoking the preview the bubble is showing
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setCaption("");
+    setDialogOpen(false);
 
     // Upload and send in background
     whatsappService.uploadMedia(file)
@@ -118,13 +122,18 @@ export function MediaUploadButton({
           uploadResult.url,
           uploadResult.content_type,
           captionText || undefined
-        );
+        ).then((sendResult) => ({ sendResult, uploadResult }));
       })
-      .then((sendResult) => {
+      .then(({ sendResult, uploadResult }) => {
+        const releasePreview = () => {
+          if (localPreview.startsWith("blob:")) URL.revokeObjectURL(localPreview);
+        };
         if (sendResult.success && sendResult.message_id) {
-          onSendSuccess?.(tempId, sendResult.message_id);
+          onSendSuccess?.(tempId, sendResult.message_id, uploadResult.url, uploadResult.content_type);
           onMediaSent?.();
+          window.setTimeout(releasePreview, 1000);
         } else {
+          releasePreview();
           onSendFailed?.(tempId);
           toast({
             title: "Failed to send",
@@ -135,6 +144,7 @@ export function MediaUploadButton({
       })
       .catch((error) => {
         console.error("Media upload/send failed:", error);
+        if (localPreview.startsWith("blob:")) URL.revokeObjectURL(localPreview);
         onSendFailed?.(tempId);
         toast({
           title: "Error",
@@ -246,48 +256,45 @@ export function MediaUploadButton({
 
           <div className="space-y-4">
             {selectedFile && (
-              <div className="relative rounded-lg overflow-hidden bg-[#0b141a]">
-                {previewUrl && getMediaCategory(selectedFile.type) === "image" && (
-                  <img
-                    src={previewUrl}
-                    alt="Preview"
-                    className="w-full max-h-[300px] object-contain"
-                  />
-                )}
-                {previewUrl && getMediaCategory(selectedFile.type) === "video" && (
-                  <video
-                    src={previewUrl}
-                    controls
-                    className="w-full max-h-[300px]"
-                  />
-                )}
-                {getMediaCategory(selectedFile.type) === "audio" && (
-                  <div className="p-6 flex flex-col items-center gap-4">
-                    <Mic className="h-12 w-12 text-[#00a884]" />
-                    <p className="text-sm text-[#8696a0]">{selectedFile.name}</p>
-                    <audio
-                      src={previewUrl || URL.createObjectURL(selectedFile)}
-                      controls
-                      className="w-full"
+              <div className="space-y-2">
+                <div className="rounded-xl overflow-hidden bg-[#0b141a]">
+                  {previewUrl && getMediaCategory(selectedFile.type) === "image" && (
+                    <img
+                      src={previewUrl}
+                      alt={selectedFile.name}
+                      className="w-full max-h-[360px] object-contain bg-black"
                     />
-                  </div>
-                )}
-                {getMediaCategory(selectedFile.type) === "document" && (
-                  <div className="p-6 flex flex-col items-center gap-2">
-                    <FileText className="h-12 w-12 text-[#00a884]" />
-                    <p className="text-sm text-[#8696a0]">{selectedFile.name}</p>
-                    <p className="text-xs text-[#8696a0]">
-                      {(selectedFile.size / 1024).toFixed(1)} KB
-                    </p>
-                  </div>
-                )}
-
-                <div className="absolute bottom-0 left-0 right-0 bg-black/50 px-3 py-2 flex items-center justify-between">
-                  <span className="text-xs text-white truncate max-w-[200px]">
-                    {selectedFile.name}
-                  </span>
-                  <span className="text-xs text-[#8696a0]">
-                    {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                  )}
+                  {previewUrl && getMediaCategory(selectedFile.type) === "video" && (
+                    <video
+                      src={previewUrl}
+                      controls
+                      className="w-full max-h-[360px] bg-black"
+                    />
+                  )}
+                  {getMediaCategory(selectedFile.type) === "audio" && (
+                    <div className="p-6 flex flex-col items-center gap-4">
+                      <Mic className="h-12 w-12 text-[#00a884]" />
+                      <audio
+                        src={previewUrl || URL.createObjectURL(selectedFile)}
+                        controls
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+                  {getMediaCategory(selectedFile.type) === "document" && (
+                    <div className="p-8 flex flex-col items-center gap-2">
+                      <FileText className="h-12 w-12 text-[#00a884]" />
+                      <p className="text-sm text-[#e9edef] text-center break-all">{selectedFile.name}</p>
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <span className="text-xs text-[#e9edef] truncate">{selectedFile.name}</span>
+                  <span className="text-xs text-[#8696a0] shrink-0">
+                    {selectedFile.size >= 1024 * 1024
+                      ? `${(selectedFile.size / 1024 / 1024).toFixed(1)} MB`
+                      : `${Math.max(1, Math.round(selectedFile.size / 1024))} KB`}
                   </span>
                 </div>
               </div>

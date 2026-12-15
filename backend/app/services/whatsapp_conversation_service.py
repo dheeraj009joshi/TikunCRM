@@ -926,48 +926,6 @@ class WhatsAppConversationService:
         res = await self.db.execute(q)
         return res.scalar() or 0
 
-    async def send_customer_read_receipt(self, lead_id: UUID) -> bool:
-        """Tell WhatsApp the latest inbound message was seen. Twilio does this via the typing indicator."""
-        inbound = (
-            await self.db.execute(
-                select(WhatsAppLog)
-                .where(
-                    WhatsAppLog.lead_id == lead_id,
-                    WhatsAppLog.direction == WhatsAppDirection.INBOUND,
-                )
-                .order_by(WhatsAppLog.created_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        sid = (inbound.twilio_message_sid if inbound else "") or ""
-        if not sid.startswith(("SM", "MM")):
-            return False
-        lead = await self.db.get(Lead, lead_id)
-        dealership_id = lead.dealership_id if lead else (inbound.dealership_id if inbound else None)
-        effective = await get_effective_twilio_config(self.db, dealership_id)
-        if not effective.is_whatsapp_ready():
-            return False
-        try:
-            import httpx
-
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                response = await client.post(
-                    "https://messaging.twilio.com/v3/Indicators/Typing.json",
-                    auth=(effective.account_sid, effective.auth_token),
-                    json={"channel": "WHATSAPP", "messageId": sid},
-                )
-            if response.status_code >= 400:
-                logger.info(
-                    "WhatsApp read receipt rejected: %s %s",
-                    response.status_code,
-                    response.text[:200],
-                )
-                return False
-            return True
-        except Exception as exc:
-            logger.info("WhatsApp read receipt failed: %s", exc)
-            return False
-
     async def mark_as_read(self, message_id: UUID) -> Optional[WhatsAppLog]:
         """Mark a single message as read."""
         r = await self.db.execute(select(WhatsAppLog).where(WhatsAppLog.id == message_id))

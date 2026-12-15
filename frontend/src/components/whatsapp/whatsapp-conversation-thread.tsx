@@ -1214,7 +1214,7 @@ export function WhatsAppConversationThread({
                 leadId={leadId}
                 disabled={sessionWindowLoading || !freeFormAllowed}
                 onMediaSent={loadConversation}
-                onOptimisticSend={(tempId, contentType, caption) => {
+                onOptimisticSend={(tempId, contentType, caption, previewUrl) => {
                   const optimisticMessage: WhatsAppMessage = {
                     id: tempId,
                     lead_id: leadId,
@@ -1229,7 +1229,7 @@ export function WhatsAppConversationThread({
                     created_at: new Date().toISOString(),
                     sent_at: null,
                     delivered_at: null,
-                    media_urls: ["media-pending"],
+                    media_urls: [previewUrl || "media-pending"],
                     media_content_types: [contentType],
                   };
                   setTimelineItems((prev) => [...prev, {
@@ -1239,7 +1239,7 @@ export function WhatsAppConversationThread({
                     message: optimisticMessage,
                   }]);
                 }}
-                onSendSuccess={(tempId, realId) => {
+                onSendSuccess={(tempId, realId, mediaUrl, contentType) => {
                   sentMessageIdsRef.current.add(realId);
                   setTimelineItems((prev) =>
                     prev.map((item) =>
@@ -1248,7 +1248,16 @@ export function WhatsAppConversationThread({
                             ...item,
                             id: realId,
                             message: item.message
-                              ? { ...item.message, id: realId, status: "sent", sent_at: new Date().toISOString() }
+                              ? {
+                                  ...item.message,
+                                  id: realId,
+                                  status: "sent",
+                                  sent_at: new Date().toISOString(),
+                                  media_urls: mediaUrl ? [mediaUrl] : item.message.media_urls,
+                                  media_content_types: contentType
+                                    ? [contentType]
+                                    : item.message.media_content_types,
+                                }
                               : undefined,
                           }
                         : item
