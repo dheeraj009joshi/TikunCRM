@@ -955,8 +955,9 @@ async def _sync_store(
             failed += 1
             continue
         success_url_ids.add(url_row.id)
+        dealership_id = await org_dealership_id(db)
         for vehicle in vehicles:
-            await _upsert_vehicle(db, store_id, url_row.id, vehicle)
+            await _upsert_vehicle(db, store_id, url_row.id, vehicle, dealership_id)
             seen.add(vehicle["vehicle_key"])
             saved += 1
     sold = 0
@@ -992,7 +993,32 @@ async def _sync_row(db: AsyncSession, url_id: UUID) -> PartnerInventorySync:
     return row
 
 
-async def _upsert_vehicle(db: AsyncSession, store_id: UUID, url_id: UUID, vehicle: dict[str, Any]) -> None:
+async def org_dealership_id(db: AsyncSession) -> Optional[UUID]:
+    """Carvamonos is the company these partner lots belong to."""
+    from app.models.dealership import Dealership
+
+    found = (
+        await db.execute(
+            select(Dealership.id).where(
+                Dealership.is_active.is_(True),
+                Dealership.slug.in_(("carvamonos", "carvaminos")),
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if found is not None:
+        return found
+    return (
+        await db.execute(select(Dealership.id).where(Dealership.is_active.is_(True)).limit(1))
+    ).scalar_one_or_none()
+
+
+async def _upsert_vehicle(
+    db: AsyncSession,
+    store_id: UUID,
+    url_id: Optional[UUID],
+    vehicle: dict[str, Any],
+    dealership_id: Optional[UUID] = None,
+) -> None:
     row = (
         await db.execute(
             select(PartnerVehicle).where(
@@ -1011,6 +1037,8 @@ async def _upsert_vehicle(db: AsyncSession, store_id: UUID, url_id: UUID, vehicl
         )
         db.add(row)
     row.inventory_url_id = url_id
+    if dealership_id is not None:
+        row.dealership_id = dealership_id
     list_fields = {"dealer_fees", "features", "packages", "options", "incentives", "photo_urls"}
     for field in (
         "vin", "stock_number", "year", "make", "model", "trim", "series", "model_code", "title",
@@ -1042,8 +1070,11 @@ async def apply_inventory_push(
     vehicles: list[dict[str, Any]],
     *,
     replace_missing: bool,
+    dealership_id: Optional[UUID] = None,
 ) -> dict[str, int]:
     """Save a store's daily crawl. Cars left out of a full push are marked sold."""
+    if dealership_id is None:
+        dealership_id = await org_dealership_id(db)
     seen: set[str] = set()
     saved = 0
     skipped = 0
@@ -1055,7 +1086,7 @@ async def apply_inventory_push(
         if parsed is None:
             skipped += 1
             continue
-        await _upsert_vehicle(db, store.id, None, parsed)
+        await _upsert_vehicle(db, store.id, None, parsed, dealership_id)
         seen.add(parsed["vehicle_key"])
         saved += 1
     sold = 0

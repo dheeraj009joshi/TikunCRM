@@ -1,5 +1,5 @@
 """Daily inventory upload from a per-store crawl."""
-from typing import Any
+from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import deps
 from app.core.permissions import Permission
 from app.db.database import get_db
+from app.models.dealership import Dealership
 from app.models.partner_store import PartnerStore
 from app.models.user import User
 from app.services.partner_inventory import apply_inventory_push
@@ -17,6 +18,7 @@ router = APIRouter()
 
 
 class InventoryPush(BaseModel):
+    dealership_id: Optional[UUID] = None
     vehicles: list[dict[str, Any]] = Field(default_factory=list, max_length=3000)
     replace_missing: bool = True
 
@@ -44,7 +46,17 @@ async def push_store_inventory(
     store = await db.get(PartnerStore, store_id)
     if store is None or not store.is_active:
         raise HTTPException(status_code=404, detail="Partner store not found.")
-    result = await apply_inventory_push(db, store, body.vehicles, replace_missing=body.replace_missing)
+    if body.dealership_id is not None:
+        dealership = await db.get(Dealership, body.dealership_id)
+        if dealership is None or not dealership.is_active:
+            raise HTTPException(status_code=404, detail="Dealership not found.")
+    result = await apply_inventory_push(
+        db,
+        store,
+        body.vehicles,
+        replace_missing=body.replace_missing,
+        dealership_id=body.dealership_id,
+    )
     if result["saved"] == 0:
         raise HTTPException(status_code=400, detail="None of the vehicles had a VIN, stock number, or year, make, and model.")
     await db.commit()

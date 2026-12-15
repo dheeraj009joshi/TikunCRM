@@ -34,6 +34,12 @@ class PartnerVehicle(Base):
         nullable=True,
         index=True,
     )
+    dealership_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("dealerships.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     vehicle_key: Mapped[str] = mapped_column(String(320), nullable=False)
     vin: Mapped[Optional[str]] = mapped_column(String(17), nullable=True, index=True)
     stock_number: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
