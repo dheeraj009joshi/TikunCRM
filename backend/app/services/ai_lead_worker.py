@@ -797,15 +797,29 @@ async def _analyze(
     return parse_model_payload(content)
 
 
-async def _complete(prompt: str, user_text: str, image_urls: list[str]) -> str:
-    from openai import AsyncAzureOpenAI
+def _chat_client():
+    """Foundry's /openai/v1 URL uses the normal OpenAI client. Older resources use Azure's client."""
+    from openai import AsyncAzureOpenAI, AsyncOpenAI
 
-    client = AsyncAzureOpenAI(
+    endpoint = (settings.azure_openai_endpoint or "").strip().rstrip("/")
+    if endpoint.endswith("/openai/v1") or ".services.ai.azure.com" in endpoint:
+        if not endpoint.endswith("/openai/v1"):
+            endpoint = f"{endpoint}/openai/v1"
+        return AsyncOpenAI(
+            api_key=settings.azure_openai_api_key,
+            base_url=endpoint,
+            timeout=12.0,
+        )
+    return AsyncAzureOpenAI(
         api_key=settings.azure_openai_api_key,
-        azure_endpoint=settings.azure_openai_endpoint,
+        azure_endpoint=endpoint,
         api_version=settings.azure_openai_api_version,
         timeout=12.0,
     )
+
+
+async def _complete(prompt: str, user_text: str, image_urls: list[str]) -> str:
+    client = _chat_client()
     content: Any = user_text
     if image_urls:
         content = [{"type": "text", "text": user_text}]
