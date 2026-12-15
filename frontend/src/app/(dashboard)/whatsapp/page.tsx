@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { MessageCircle, Loader2, RefreshCw, Search, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,11 +12,31 @@ import {
   whatsappService,
   WhatsAppConversationListItem,
   WhatsAppConfig,
+  WhatsAppDeliveryCounts,
   WhatsAppLeadSearchItem,
+  WhatsAppListCounts,
+  WhatsAppListView,
 } from "@/services/whatsapp-service";
 import { useWebSocketEvent } from "@/hooks/use-websocket";
 import { useToast } from "@/hooks/use-toast";
 import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
+import { useAuthStore } from "@/stores/auth-store";
+
+const LIST_FILTERS: { id: WhatsAppListView; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "unread", label: "Unread" },
+  { id: "pending_reply", label: "Pending reply" },
+  { id: "automatic", label: "Automatic" },
+  { id: "campaigns", label: "Campaigns" },
+];
+
+const EMPTY_BY_VIEW: Record<WhatsAppListView, string> = {
+  all: "No WhatsApp chats yet",
+  unread: "No unread chats",
+  pending_reply: "No messages pending reply",
+  automatic: "No automatic WhatsApp messages yet",
+  campaigns: "No campaign messages yet",
+};
 
 /** WebSocket payload for whatsapp:received and whatsapp:sent events */
 interface WsMessagePayload {
@@ -54,11 +74,28 @@ export default function WhatsAppInboxPage() {
   const { openLead } = useLeadDetailDialog();
   const searchParams = useSearchParams();
   const { toast } = useToast();
+  const { user } = useAuthStore();
   const [config, setConfig] = useState<WhatsAppConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [conversations, setConversations] = useState<WhatsAppConversationListItem[]>([]);
   const [totalUnread, setTotalUnread] = useState(0);
+  const [listView, setListView] = useState<WhatsAppListView>("all");
+  const [counts, setCounts] = useState<WhatsAppListCounts>({
+    all: 0,
+    unread: 0,
+    pending_reply: 0,
+    automatic: 0,
+    campaigns: 0,
+  });
+  const [delivery, setDelivery] = useState<WhatsAppDeliveryCounts>({
+    delivered: 0,
+    sent: 0,
+    undelivered: 0,
+    failed: 0,
+  });
   const [loading, setLoading] = useState(false);
+  const [typingMap, setTypingMap] = useState<Record<string, Record<string, string>>>({});
+  const typingTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [leadSearchResults, setLeadSearchResults] = useState<WhatsAppLeadSearchItem[]>([]);
@@ -87,9 +124,11 @@ export default function WhatsAppInboxPage() {
     const silent = opts?.silent === true;
     try {
       if (!silent) setLoading(true);
-      const response = await whatsappService.listConversations();
+      const response = await whatsappService.listConversations({ view: listView });
       setConversations(response.items);
       setTotalUnread(response.total_unread);
+      if (response.counts) setCounts(response.counts);
+      if (response.delivery) setDelivery(response.delivery);
     } catch (err) {
       console.error("Failed to load WhatsApp conversations:", err);
       if (!silent) {
@@ -102,7 +141,7 @@ export default function WhatsAppInboxPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [config?.whatsapp_enabled, toast]);
+  }, [config?.whatsapp_enabled, listView, toast]);
 
   useEffect(() => {
     if (config?.whatsapp_enabled) {
@@ -256,6 +295,71 @@ export default function WhatsAppInboxPage() {
     [config?.whatsapp_enabled]
   );
 
+  useWebSocketEvent<{ lead_id?: string; user_id?: string; user_name?: string; is_typing?: boolean }>(
+    "whatsapp:typing",
+    useCallback(
+      (data) => {
+        if (!data?.lead_id || !data?.user_id) return;
+        const leadId = String(data.lead_id);
+        const uid = String(data.user_id);
+        if (user?.id && uid === String(user.id)) return;
+
+        const key = `${leadId}:${uid}`;
+        if (typingTimersRef.current[key]) {
+          clearTimeout(typingTimersRef.current[key]);
+          delete typingTimersRef.current[key];
+        }
+
+        if (data.is_typing) {
+          const name = data.user_name || "Someone";
+          setTypingMap((prev) => ({
+            ...prev,
+            [leadId]: { ...(prev[leadId] || {}), [uid]: name },
+          }));
+          typingTimersRef.current[key] = setTimeout(() => {
+            setTypingMap((prev) => {
+              const leadTypers = { ...(prev[leadId] || {}) };
+              delete leadTypers[uid];
+              const next = { ...prev };
+              if (Object.keys(leadTypers).length === 0) delete next[leadId];
+              else next[leadId] = leadTypers;
+              return next;
+            });
+            delete typingTimersRef.current[key];
+          }, 4000);
+        } else {
+          setTypingMap((prev) => {
+            if (!prev[leadId] || !(uid in prev[leadId])) return prev;
+            const leadTypers = { ...prev[leadId] };
+            delete leadTypers[uid];
+            const next = { ...prev };
+            if (Object.keys(leadTypers).length === 0) delete next[leadId];
+            else next[leadId] = leadTypers;
+            return next;
+          });
+        }
+      },
+      [user?.id]
+    ),
+    [user?.id]
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(typingTimersRef.current).forEach(clearTimeout);
+      typingTimersRef.current = {};
+    };
+  }, []);
+
+  const typingByLead = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    for (const [lid, users] of Object.entries(typingMap)) {
+      const names = Object.values(users);
+      if (names.length > 0) out[lid] = names;
+    }
+    return out;
+  }, [typingMap]);
+
   // Real-time: new lead created from WhatsApp - refresh conversations list
   useWebSocketEvent<{
     lead_id: string;
@@ -392,6 +496,33 @@ export default function WhatsAppInboxPage() {
               className="flex-1 bg-transparent text-sm text-[#111b21] placeholder:text-[#8696a0] outline-none min-w-0"
             />
           </div>
+          <div className="mt-2 flex gap-1 overflow-x-auto px-1 pb-1">
+            {LIST_FILTERS.map((filter) => {
+              const active = listView === filter.id;
+              const count = counts[filter.id];
+              return (
+                <button
+                  key={filter.id}
+                  type="button"
+                  onClick={() => setListView(filter.id)}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active ? "bg-white text-[#00a884]" : "bg-white/20 text-white hover:bg-white/30"
+                  }`}
+                >
+                  {filter.label}
+                  {count > 0 && <span className="ml-1 tabular-nums">{count}</span>}
+                </button>
+              );
+            })}
+          </div>
+          {listView === "campaigns" && (
+            <p className="px-1 pt-1 text-[11px] leading-relaxed text-white/90">
+              <span>{delivery.delivered} delivered</span>
+              {delivery.sent > 0 && <span> · {delivery.sent} waiting</span>}
+              {delivery.undelivered > 0 && <span> · {delivery.undelivered} not delivered</span>}
+              {delivery.failed > 0 && <span> · {delivery.failed} failed</span>}
+            </p>
+          )}
         </div>
         {/* Chat list */}
         <div
@@ -461,6 +592,8 @@ export default function WhatsAppInboxPage() {
                 selectedLeadId={selectedLeadId || undefined}
                 onSelect={handleSelect}
                 searchQuery={searchQuery}
+                typingByLead={typingByLead}
+                emptyMessage={EMPTY_BY_VIEW[listView]}
                 hideEmptyStateForNewChatSearch={
                   showStartNewChatSection && conversations.length === 0
                 }

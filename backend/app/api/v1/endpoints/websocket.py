@@ -154,7 +154,7 @@ async def websocket_endpoint(
                 ws_manager.set_active_sms_thread(
                     websocket, user_id, str(active_lead_id) if active_lead_id else None
                 )
-            elif msg_type == "sms:typing":
+            elif msg_type in ("sms:typing", "whatsapp:typing"):
                 msg_payload = msg.get("payload") or {}
                 lead_id = msg_payload.get("lead_id")
                 is_typing = bool(msg_payload.get("is_typing"))
@@ -164,7 +164,7 @@ async def websocket_endpoint(
                         await ws_manager.broadcast_to_dealership(
                             did,
                             {
-                                "type": "sms:typing",
+                                "type": msg_type,
                                 "payload": {
                                     "lead_id": str(lead_id),
                                     "user_id": str(user_id),

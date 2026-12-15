@@ -113,11 +113,30 @@ class WhatsAppConversationListItem(BaseModel):
     lead_phone: Optional[str]
     last_message: dict
     unread_count: int
+    needs_reply: bool = False
+    opted_out: bool = False
+
+
+class WhatsAppConversationTabCounts(BaseModel):
+    all: int = 0
+    unread: int = 0
+    pending_reply: int = 0
+    automatic: int = 0
+    campaigns: int = 0
+
+
+class WhatsAppCampaignDeliveryCounts(BaseModel):
+    delivered: int = 0
+    sent: int = 0
+    undelivered: int = 0
+    failed: int = 0
 
 
 class WhatsAppConversationsListResponse(BaseModel):
     items: List[WhatsAppConversationListItem]
     total_unread: int
+    counts: WhatsAppConversationTabCounts = WhatsAppConversationTabCounts()
+    delivery: WhatsAppCampaignDeliveryCounts = WhatsAppCampaignDeliveryCounts()
 
 
 class WhatsAppUnreadCountResponse(BaseModel):
@@ -767,12 +786,16 @@ async def send_whatsapp(
 @router.get("/conversations", response_model=WhatsAppConversationsListResponse)
 async def list_whatsapp_conversations(
     unread_only: bool = Query(False),
+    view: str = Query("all"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(deps.get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
+    """List WhatsApp conversations. view is all, unread, pending_reply, automatic, or campaigns."""
     service = get_whatsapp_conversation_service(db)
+    if view not in ("all", "unread", "pending_reply", "automatic", "campaigns"):
+        view = "all"
     user_id = None
     dealership_id = None
     if current_user.role == UserRole.SALESPERSON:
@@ -783,16 +806,19 @@ async def list_whatsapp_conversations(
         user_id=user_id,
         dealership_id=dealership_id,
         unread_only=unread_only,
+        view=view,
         limit=limit,
         offset=offset
     )
-    total_unread = await service.get_unread_count(
-        user_id=user_id,
-        dealership_id=dealership_id
-    )
+    scope = dict(user_id=user_id, dealership_id=dealership_id)
+    total_unread = await service.get_unread_count(**scope)
+    counts = await service.conversation_tab_counts(**scope)
+    delivery = await service.campaign_delivery_counts(**scope)
     return WhatsAppConversationsListResponse(
         items=[WhatsAppConversationListItem(**c) for c in conversations],
-        total_unread=total_unread
+        total_unread=total_unread,
+        counts=WhatsAppConversationTabCounts(**counts),
+        delivery=WhatsAppCampaignDeliveryCounts(**delivery),
     )
 
 

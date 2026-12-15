@@ -22,6 +22,7 @@ import {
 import { LeadService } from "@/services/lead-service";
 import { useToast } from "@/hooks/use-toast";
 import { useWebSocketEvent } from "@/hooks/use-websocket";
+import { wsService } from "@/lib/websocket";
 import { useCallLeadOptional } from "@/contexts/call-lead-context";
 import { useAuthStore } from "@/stores/auth-store";
 import {
@@ -126,6 +127,8 @@ export function WhatsAppConversationThread({
   const [templateQuote, setTemplateQuote] = useState<WhatsAppQuote | null>(null);
   const [sessionWindow, setSessionWindow] = useState<SessionWindowResponse | null>(null);
   const lastTypingAtRef = useRef(0);
+  const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
+  const typingTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [isVoiceRecording, setIsVoiceRecording] = useState(false);
 
   // Lead edit modal state
@@ -640,12 +643,59 @@ export function WhatsAppConversationThread({
     `${currentUser?.first_name || ""} ${currentUser?.last_name || ""}`.trim() || null;
 
   const handleTyping = useCallback((isTyping: boolean) => {
+    wsService.sendEvent("whatsapp:typing", { lead_id: leadId, is_typing: isTyping });
     if (!isTyping || !freeFormAllowed) return;
     const now = Date.now();
     if (now - lastTypingAtRef.current < 20000) return;
     lastTypingAtRef.current = now;
     void whatsappService.sendTyping(leadId);
   }, [freeFormAllowed, leadId]);
+
+  useWebSocketEvent<{ lead_id?: string; user_id?: string; user_name?: string; is_typing?: boolean }>(
+    "whatsapp:typing",
+    useCallback(
+      (data) => {
+        if (!data?.lead_id || String(data.lead_id) !== leadId || !data.user_id) return;
+        const uid = String(data.user_id);
+        if (currentUser?.id && uid === String(currentUser.id)) return;
+        if (typingTimersRef.current[uid]) {
+          clearTimeout(typingTimersRef.current[uid]);
+          delete typingTimersRef.current[uid];
+        }
+        if (data.is_typing) {
+          const name = data.user_name || "Someone";
+          setTypingUsers((prev) => ({ ...prev, [uid]: name }));
+          typingTimersRef.current[uid] = setTimeout(() => {
+            setTypingUsers((prev) => {
+              const next = { ...prev };
+              delete next[uid];
+              return next;
+            });
+            delete typingTimersRef.current[uid];
+          }, 4000);
+        } else {
+          setTypingUsers((prev) => {
+            if (!(uid in prev)) return prev;
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+          });
+        }
+      },
+      [leadId, currentUser?.id]
+    ),
+    [leadId, currentUser?.id]
+  );
+
+  useEffect(() => {
+    setTypingUsers({});
+    return () => {
+      Object.values(typingTimersRef.current).forEach(clearTimeout);
+      typingTimersRef.current = {};
+    };
+  }, [leadId]);
+
+  const activeTypers = Object.values(typingUsers);
 
   // Generate temporary ID for optimistic updates
   const generateTempId = () => `temp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -1073,6 +1123,22 @@ export function WhatsAppConversationThread({
               </div>
             </div>
           ))
+        )}
+        {activeTypers.length > 0 && (
+          <div className="flex items-center gap-2 pt-2">
+            <div className="inline-flex items-center gap-2 rounded-lg bg-[#202c33] px-3 py-2 text-xs text-[#00a884]">
+              <span className="flex items-center gap-1" aria-hidden="true">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#00a884] animate-bounce [animation-delay:-0.3s]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-[#00a884] animate-bounce [animation-delay:-0.15s]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-[#00a884] animate-bounce" />
+              </span>
+              <span>
+                {activeTypers.length === 1
+                  ? `${activeTypers[0]} is typing...`
+                  : `${activeTypers.slice(0, 2).join(" and ")} are typing...`}
+              </span>
+            </div>
+          </div>
         )}
         <div ref={messagesEndRef} />
         </div>

@@ -19,6 +19,8 @@ interface WhatsAppConversationListProps {
   selectedLeadId?: string;
   onSelect: (leadId: string) => void;
   searchQuery?: string;
+  typingByLead?: Record<string, string[]>;
+  emptyMessage?: string;
   /**
    * When there are no existing chats but the parent is showing “Start new chat” search hits,
    * hide the large empty placeholder so the list area does not duplicate empty UI.
@@ -31,6 +33,8 @@ export function WhatsAppConversationList({
   selectedLeadId,
   onSelect,
   searchQuery = "",
+  typingByLead = {},
+  emptyMessage = "No WhatsApp chats yet",
   hideEmptyStateForNewChatSearch = false,
 }: WhatsAppConversationListProps) {
   const { openLead } = useLeadDetailDialog()
@@ -77,7 +81,7 @@ export function WhatsAppConversationList({
       >
         <MessageCircle className="h-16 w-16 mb-4 opacity-60" />
         <p className="text-sm font-medium" style={{ color: WA_TEXT_SECONDARY }}>
-          No WhatsApp chats yet
+          {emptyMessage}
         </p>
       </div>
     );
@@ -99,7 +103,14 @@ export function WhatsAppConversationList({
 
   return (
     <div className="flex flex-col">
-      {filteredConversations.map((conv) => (
+      {filteredConversations.map((conv) => {
+        const typers = typingByLead[conv.lead_id] || [];
+        const isTyping = typers.length > 0;
+        const needsReply =
+          conv.needs_reply !== undefined
+            ? conv.needs_reply
+            : conv.last_message.direction === "inbound" && !conv.opted_out;
+        return (
         <div
           key={conv.lead_id}
           role="button"
@@ -143,6 +154,13 @@ export function WhatsAppConversationList({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 mt-0.5">
+              {isTyping ? (
+                <p className="text-sm italic truncate flex-1 min-w-0" style={{ color: WA_GREEN }}>
+                  {typers.length === 1
+                    ? `${typers[0]} is typing...`
+                    : `${typers[0]} and others are typing...`}
+                </p>
+              ) : (
               <p
                 className="text-sm truncate flex-1 min-w-0 flex items-center gap-1"
                 style={{ color: WA_TEXT_SECONDARY }}
@@ -227,6 +245,15 @@ export function WhatsAppConversationList({
                   return <span className="truncate">{body}</span>;
                 })()}
               </p>
+              )}
+              {needsReply && !isTyping && (
+                <span
+                  className="shrink-0 rounded-full border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700"
+                  title="Customer sent the last message"
+                >
+                  Needs reply
+                </span>
+              )}
               {conv.unread_count > 0 && (
                 <span
                   className="shrink-0 h-5 min-w-[20px] rounded-full flex items-center justify-center text-xs font-medium text-white px-1.5"
@@ -238,7 +265,8 @@ export function WhatsAppConversationList({
             </div>
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

@@ -66,6 +66,23 @@ export interface WhatsAppConversation {
   messages: WhatsAppMessage[];
 }
 
+export type WhatsAppListView = "all" | "unread" | "pending_reply" | "automatic" | "campaigns";
+
+export interface WhatsAppListCounts {
+  all: number;
+  unread: number;
+  pending_reply: number;
+  automatic: number;
+  campaigns: number;
+}
+
+export interface WhatsAppDeliveryCounts {
+  delivered: number;
+  sent: number;
+  undelivered: number;
+  failed: number;
+}
+
 export interface WhatsAppConversationListItem {
   lead_id: string;
   lead_name: string;
@@ -80,11 +97,15 @@ export interface WhatsAppConversationListItem {
     media_content_types?: string[];
   };
   unread_count: number;
+  needs_reply?: boolean;
+  opted_out?: boolean;
 }
 
 export interface WhatsAppConversationsListResponse {
   items: WhatsAppConversationListItem[];
   total_unread: number;
+  counts?: WhatsAppListCounts;
+  delivery?: WhatsAppDeliveryCounts;
 }
 
 export interface WhatsAppLeadSearchItem {
@@ -268,6 +289,7 @@ class WhatsAppService {
 
   async listConversations(params?: {
     unread_only?: boolean;
+    view?: WhatsAppListView;
     limit?: number;
     offset?: number;
   }): Promise<WhatsAppConversationsListResponse> {

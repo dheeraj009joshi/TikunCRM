@@ -9,7 +9,7 @@ from uuid import UUID
 
 from sqlalchemy import select, or_, func, and_, literal_column
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.core.config import settings
 from app.core.timezone import utc_now
@@ -675,15 +675,132 @@ class WhatsAppConversationService:
         within, _ = await self.get_session_window_state(lead_id)
         return within
 
+    def _apply_list_scope(self, query, user_id: Optional[UUID], dealership_id: Optional[UUID]):
+        if user_id:
+            return query.where(Lead.assigned_to == user_id)
+        if dealership_id:
+            return query.where(Lead.dealership_id == dealership_id)
+        return query
+
+    def _pending_reply_condition(self, log=WhatsAppLog, customer=Customer):
+        """Last inbound message that still needs a salesperson, excluding STOP."""
+        return and_(
+            log.direction == literal_column("'inbound'::whatsappdirection"),
+            customer.whatsapp_opted_out.is_(False),
+            func.upper(func.trim(func.coalesce(log.body, ""))).notin_(list(WHATSAPP_OPT_OUT)),
+        )
+
+    async def _count_leads_with(
+        self,
+        extra,
+        *,
+        user_id: Optional[UUID],
+        dealership_id: Optional[UUID],
+    ) -> int:
+        query = (
+            select(func.count(func.distinct(Lead.id)))
+            .select_from(Lead)
+            .join(WhatsAppLog, WhatsAppLog.lead_id == Lead.id)
+        )
+        if extra is not None:
+            query = query.where(extra)
+        query = self._apply_list_scope(query, user_id, dealership_id)
+        return (await self.db.execute(query)).scalar() or 0
+
+    async def _count_pending_reply(
+        self,
+        user_id: Optional[UUID] = None,
+        dealership_id: Optional[UUID] = None,
+    ) -> int:
+        subq = (
+            select(
+                WhatsAppLog.lead_id,
+                func.max(WhatsAppLog.created_at).label("last_message_at"),
+            )
+            .where(WhatsAppLog.lead_id.isnot(None))
+            .group_by(WhatsAppLog.lead_id)
+        ).subquery()
+        query = (
+            select(func.count(func.distinct(WhatsAppLog.lead_id)))
+            .select_from(WhatsAppLog)
+            .join(
+                subq,
+                and_(
+                    WhatsAppLog.lead_id == subq.c.lead_id,
+                    WhatsAppLog.created_at == subq.c.last_message_at,
+                ),
+            )
+            .join(Lead, WhatsAppLog.lead_id == Lead.id)
+            .join(Customer, Lead.customer_id == Customer.id)
+            .where(self._pending_reply_condition())
+        )
+        query = self._apply_list_scope(query, user_id, dealership_id)
+        return (await self.db.execute(query)).scalar() or 0
+
+    async def conversation_tab_counts(
+        self,
+        user_id: Optional[UUID] = None,
+        dealership_id: Optional[UUID] = None,
+    ) -> Dict[str, int]:
+        scope = dict(user_id=user_id, dealership_id=dealership_id)
+        outbound = literal_column("'outbound'::whatsappdirection")
+        return {
+            "all": await self._count_leads_with(None, **scope),
+            "unread": await self._count_leads_with(
+                and_(
+                    WhatsAppLog.is_read.is_(False),
+                    WhatsAppLog.direction == literal_column("'inbound'::whatsappdirection"),
+                ),
+                **scope,
+            ),
+            "pending_reply": await self._count_pending_reply(**scope),
+            "automatic": await self._count_leads_with(
+                and_(WhatsAppLog.direction == outbound, WhatsAppLog.user_id.is_(None)),
+                **scope,
+            ),
+            "campaigns": await self._count_leads_with(
+                and_(WhatsAppLog.direction == outbound, WhatsAppLog.pricing_category == "marketing"),
+                **scope,
+            ),
+        }
+
+    async def campaign_delivery_counts(
+        self,
+        user_id: Optional[UUID] = None,
+        dealership_id: Optional[UUID] = None,
+    ) -> Dict[str, int]:
+        query = (
+            select(WhatsAppLog.status, func.count())
+            .join(Lead, WhatsAppLog.lead_id == Lead.id)
+            .where(WhatsAppLog.pricing_category == "marketing")
+            .group_by(WhatsAppLog.status)
+        )
+        query = self._apply_list_scope(query, user_id, dealership_id)
+        buckets = {"delivered": 0, "sent": 0, "undelivered": 0, "failed": 0}
+        for status, count in (await self.db.execute(query)).all():
+            key = status.value if hasattr(status, "value") else str(status)
+            if key in ("queued", "sending", "sent"):
+                buckets["sent"] += count
+            elif key == "read":
+                buckets["delivered"] += count
+            elif key in buckets:
+                buckets[key] += count
+        return buckets
+
     async def get_conversations_list(
         self,
         user_id: Optional[UUID] = None,
         dealership_id: Optional[UUID] = None,
         unread_only: bool = False,
+        view: str = "all",
         limit: int = 50,
         offset: int = 0
     ) -> List[Dict[str, Any]]:
         """List of WhatsApp conversations with last message and unread count (by lead)."""
+        if view not in ("all", "unread", "pending_reply", "automatic", "campaigns"):
+            view = "all"
+        if view == "unread":
+            unread_only = True
         subq = (
             select(
                 WhatsAppLog.lead_id,
@@ -699,6 +816,7 @@ class WhatsAppConversationService:
                 Customer.last_name,
                 Customer.phone,
                 Customer.whatsapp,
+                Customer.whatsapp_opted_out,
                 func.count().filter(
                     and_(
                         WhatsAppLog.is_read == False,
@@ -722,14 +840,44 @@ class WhatsAppConversationService:
                 WhatsAppLog.is_read == False,
                 WhatsAppLog.direction == literal_column("'inbound'::whatsappdirection")
             )
+        other = aliased(WhatsAppLog)
+        outbound = literal_column("'outbound'::whatsappdirection")
+        if view == "pending_reply":
+            query = query.where(self._pending_reply_condition())
+        elif view == "automatic":
+            query = query.where(
+                select(other.id)
+                .where(
+                    other.lead_id == WhatsAppLog.lead_id,
+                    other.direction == outbound,
+                    other.user_id.is_(None),
+                )
+                .exists()
+            )
+        elif view == "campaigns":
+            query = query.where(
+                select(other.id)
+                .where(
+                    other.lead_id == WhatsAppLog.lead_id,
+                    other.direction == outbound,
+                    other.pricing_category == "marketing",
+                )
+                .exists()
+            )
         query = query.order_by(WhatsAppLog.created_at.desc()).offset(offset).limit(limit)
         result = await self.db.execute(query)
         rows = result.all()
         conversations = []
         for row in rows:
-            wa, first_name, last_name, phone, whatsapp, unread_count = row
+            wa, first_name, last_name, phone, whatsapp, opted_out, unread_count = row
             # Use whatsapp field (full E.164) if available, otherwise phone
             lead_phone = whatsapp or phone
+            keyword = (wa.body or "").strip().upper()
+            needs_reply = (
+                wa.direction == WhatsAppDirection.INBOUND
+                and not bool(opted_out)
+                and keyword not in WHATSAPP_OPT_OUT
+            )
             conversations.append({
                 "lead_id": str(wa.lead_id),
                 "customer_id": str(wa.customer_id) if wa.customer_id else None,
@@ -744,7 +892,9 @@ class WhatsAppConversationService:
                     "media_urls": wa.media_urls or [],
                     "media_content_types": wa.media_content_types or [],
                 },
-                "unread_count": unread_count
+                "unread_count": unread_count,
+                "needs_reply": needs_reply,
+                "opted_out": bool(opted_out),
             })
         return conversations
 
