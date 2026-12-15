@@ -27,10 +27,10 @@ def digits_last10(phone: Optional[str]) -> str:
 
 
 def normalize_twilio_to_number(raw: str) -> str:
-    """Strip whatsapp: prefix for display/storage consistency."""
+    """Strip every leading whatsapp: prefix so Twilio gets a bare E.164 number."""
     s = raw.strip()
-    if s.lower().startswith("whatsapp:"):
-        return s[9:].strip()
+    while s.lower().startswith("whatsapp:"):
+        s = s[9:].strip()
     return s
 
 

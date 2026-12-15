@@ -1922,13 +1922,9 @@ async def upload_whatsapp_media(
             detail=f"File too large. Maximum size: {MAX_MEDIA_SIZE // (1024*1024)}MB"
         )
 
-    # Convert webm/wav to AAC (WhatsApp natively supports AAC/MP4)
-    # Skip conversion for audio/mp4 and audio/m4a - WhatsApp accepts these natively
     original_filename = file.filename or "media"
-    # Convert ALL browser-recorded audio to AAC-LC for WhatsApp compatibility
-    # Safari may output HE-AAC or other codecs that WhatsApp rejects
-    # Chrome/Firefox output webm/opus which also needs conversion
-    audio_formats_to_convert = {"audio/webm", "audio/wav", "audio/mp4", "audio/x-m4a", "audio/m4a"}
+    # WhatsApp accepts mp3, ogg/opus, aac, and mp4 audio. Only browser webm/wav need converting.
+    audio_formats_to_convert = {"audio/webm", "audio/wav"}
     logger.info(f"Upload media: content_type={content_type}, filename={original_filename}, size={len(content)} bytes")
     
     if content_type in audio_formats_to_convert:
@@ -2059,14 +2055,35 @@ async def send_whatsapp_media_to_lead(
         client = Client(effective.account_sid, effective.auth_token)
 
         # Run Twilio API call in thread pool to avoid blocking
-        logger.info(f"Calling Twilio messages.create with media_url={request.media_url}, verified content-type={azure_content_type}")
-        message = await asyncio.to_thread(
-            client.messages.create,
-            from_=f"whatsapp:{effective.whatsapp_from_number}",
-            to=f"whatsapp:{lead.phone}",
-            media_url=[request.media_url],
-            body=request.caption or "",
+        from app.services.whatsapp_service import whatsapp_service
+        from app.services.dealership_twilio_config_service import normalize_twilio_to_number
+        from app.core.config import settings
+
+        from_e164 = whatsapp_service.format_phone_number(
+            normalize_twilio_to_number(effective.whatsapp_from_number)
+        ) or normalize_twilio_to_number(effective.whatsapp_from_number)
+        to_e164 = whatsapp_service.format_phone_number(
+            normalize_twilio_to_number(lead.phone)
+        ) or normalize_twilio_to_number(lead.phone)
+        if not from_e164 or not to_e164:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="WhatsApp sender or recipient number is not a valid phone number",
+            )
+        params = {
+            "from_": f"whatsapp:{from_e164}",
+            "to": f"whatsapp:{to_e164}",
+            "media_url": [request.media_url],
+            "status_callback": f"{settings.backend_url.rstrip('/')}/api/v1/webhooks/twilio/whatsapp/status",
+        }
+        if request.caption:
+            params["body"] = request.caption
+        logger.info(
+            "Calling Twilio messages.create media from=whatsapp:%s to=whatsapp:%s",
+            from_e164,
+            to_e164,
         )
+        message = await asyncio.to_thread(client.messages.create, **params)
         logger.info(f"Twilio message created successfully: sid={message.sid}, status={message.status}")
 
         # Use content_type from request if provided, otherwise try to detect from URL
@@ -2095,8 +2112,8 @@ async def send_whatsapp_media_to_lead(
             user_id=current_user.id,
             twilio_message_sid=message.sid,
             direction=WhatsAppDirection.OUTBOUND,
-            from_number=effective.whatsapp_from_number,
-            to_number=lead.phone,
+            from_number=from_e164,
+            to_number=to_e164,
             body=request.caption or "",
             media_urls=[request.media_url],
             media_content_types=[content_type],

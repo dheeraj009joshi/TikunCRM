@@ -4,8 +4,41 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { Mic, Square, Play, Pause, Send, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Mp3Encoder } from "@breezystack/lamejs";
 import { whatsappService } from "@/services/whatsapp-service";
 import { useToast } from "@/hooks/use-toast";
+
+async function voiceBlobToMp3(blob: Blob): Promise<File> {
+  if (blob.type.startsWith("audio/mpeg")) {
+    return new File([blob], "voice-message.mp3", { type: "audio/mpeg" });
+  }
+  const audioCtx = new AudioContext();
+  try {
+    const decoded = await audioCtx.decodeAudioData(await blob.arrayBuffer());
+    const channel = decoded.getChannelData(0);
+    const samples = new Int16Array(channel.length);
+    for (let i = 0; i < channel.length; i++) {
+      const sample = Math.max(-1, Math.min(1, channel[i]));
+      samples[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+    }
+    const encoder = new Mp3Encoder(1, decoded.sampleRate, 64);
+    const block = 1152;
+    const parts: BlobPart[] = [];
+    const chunk = (bytes: Uint8Array): ArrayBuffer =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    for (let i = 0; i < samples.length; i += block) {
+      const encoded = encoder.encodeBuffer(samples.subarray(i, i + block));
+      if (encoded.length) parts.push(chunk(encoded));
+    }
+    const end = encoder.flush();
+    if (end.length) parts.push(chunk(end));
+    return new File([new Blob(parts, { type: "audio/mpeg" })], "voice-message.mp3", {
+      type: "audio/mpeg",
+    });
+  } finally {
+    await audioCtx.close();
+  }
+}
 
 interface VoiceRecorderProps {
   leadId: string;
@@ -167,7 +200,6 @@ export function VoiceRecorder({
     }
 
     const mimeType = mediaRecorderRef.current?.mimeType || "audio/webm";
-    const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("webm") ? "webm" : "wav";
     const blob = new Blob(chunksRef.current, { type: mimeType });
     
     // Check if blob has content
@@ -181,10 +213,9 @@ export function VoiceRecorder({
       return;
     }
     
-    const file = new File([blob], `voice-message.${extension}`, { type: mimeType });
     const recordedDuration = recordedDurationRef.current;
 
-    console.log("Sending voice message:", { mimeType, extension, blobSize: blob.size, fileSize: file.size });
+    console.log("Sending voice message:", { mimeType, blobSize: blob.size });
 
     // Generate temp ID for optimistic update
     const tempId = generateTempId();
@@ -195,8 +226,9 @@ export function VoiceRecorder({
     // Close the recorder UI immediately
     cancelRecording();
 
-    // Upload and send in background
-    whatsappService.uploadMedia(file)
+    // Encode to MP3 in the browser so the server does not need ffmpeg
+    void voiceBlobToMp3(blob)
+      .then((file) => whatsappService.uploadMedia(file))
       .then((uploadResult) => {
         return whatsappService.sendMediaToLead(
           leadId,
