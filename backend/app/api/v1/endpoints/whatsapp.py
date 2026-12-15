@@ -368,6 +368,33 @@ async def search_leads_for_whatsapp(
     ]
 
 
+async def _publish_conversation_read(db: AsyncSession, lead: Lead, *, notify_customer: bool) -> None:
+    """Refresh unread badges. Tell the customer's WhatsApp it was seen only when something was newly read."""
+    if notify_customer:
+        service = get_whatsapp_conversation_service(db)
+        try:
+            await service.send_customer_read_receipt(lead.id)
+        except Exception as exc:
+            logger.info("WhatsApp read receipt skipped: %s", exc)
+    if lead.dealership_id:
+        try:
+            await ws_manager.broadcast_to_dealership(
+                str(lead.dealership_id),
+                {
+                    "type": "whatsapp:read",
+                    "payload": {"lead_id": str(lead.id)},
+                },
+            )
+        except Exception as exc:
+            logger.warning("whatsapp:read broadcast failed: %s", exc)
+        try:
+            from app.services.whatsapp_unread_realtime import push_whatsapp_unread_for_dealership
+
+            await push_whatsapp_unread_for_dealership(db, str(lead.dealership_id))
+        except Exception as exc:
+            logger.warning("whatsapp unread push failed: %s", exc)
+
+
 @router.get("/config", response_model=WhatsAppConfigResponse)
 async def get_whatsapp_config(
     current_user: User = Depends(deps.get_current_active_user),
@@ -1120,34 +1147,9 @@ async def get_whatsapp_conversation(
     
     # Mark messages as read only on initial load (not pagination)
     if not before:
-        await service.mark_conversation_as_read(lead_id)
+        marked = await service.mark_conversation_as_read(lead_id)
         await db.commit()
-        
-        # Broadcast updated unread count via WebSocket
-        if lead.dealership_id:
-            try:
-                from sqlalchemy import func
-                unread_query = select(func.count()).select_from(WhatsAppLog).where(
-                    WhatsAppLog.dealership_id == lead.dealership_id,
-                    WhatsAppLog.direction == WhatsAppDirection.INBOUND,
-                    WhatsAppLog.is_read == False
-                )
-                unread_result = await db.execute(unread_query)
-                total_unread = unread_result.scalar() or 0
-                
-                await ws_manager.broadcast_to_dealership(
-                    str(lead.dealership_id),
-                    {
-                        "type": "whatsapp:read",
-                        "data": {
-                            "lead_id": str(lead_id),
-                            "total_unread": total_unread,
-                        },
-                    },
-                )
-                logger.info(f"Broadcast whatsapp:read with total_unread={total_unread} for lead {lead_id}")
-            except Exception as e:
-                logger.warning("whatsapp:read broadcast failed: %s", e)
+        await _publish_conversation_read(db, lead, notify_customer=marked > 0)
     
     # Use whatsapp field (full E.164) if available, otherwise phone
     lead_whatsapp = lead.customer.whatsapp if lead.customer else None
@@ -1388,34 +1390,9 @@ async def get_whatsapp_timeline(
     # Mark messages as read (only on initial load, not pagination)
     if not before:
         service = get_whatsapp_conversation_service(db)
-        await service.mark_conversation_as_read(lead_id)
+        marked = await service.mark_conversation_as_read(lead_id)
         await db.commit()
-        
-        # Broadcast updated unread count via WebSocket
-        if lead.dealership_id:
-            try:
-                from sqlalchemy import func
-                unread_query = select(func.count()).select_from(WhatsAppLog).where(
-                    WhatsAppLog.dealership_id == lead.dealership_id,
-                    WhatsAppLog.direction == WhatsAppDirection.INBOUND,
-                    WhatsAppLog.is_read == False
-                )
-                unread_result = await db.execute(unread_query)
-                total_unread = unread_result.scalar() or 0
-                
-                await ws_manager.broadcast_to_dealership(
-                    str(lead.dealership_id),
-                    {
-                        "type": "whatsapp:read",
-                        "data": {
-                            "lead_id": str(lead_id),
-                            "total_unread": total_unread,
-                        },
-                    },
-                )
-                logger.info(f"Broadcast whatsapp:read with total_unread={total_unread} for lead {lead_id}")
-            except Exception as e:
-                logger.warning("whatsapp:read broadcast failed: %s", e)
+        await _publish_conversation_read(db, lead, notify_customer=marked > 0)
 
     # Use whatsapp field (full E.164) if available, otherwise phone
     lead_whatsapp = lead.customer.whatsapp if lead.customer else None

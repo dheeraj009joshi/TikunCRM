@@ -5,7 +5,6 @@ import { format, isToday, isYesterday } from "date-fns";
 import { MessageCircle, User, Image, Video, Mic, FileText, Check, CheckCheck, Clock, AlertCircle, FileStack } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { WhatsAppConversationListItem } from "@/services/whatsapp-service";
-import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 // WhatsApp Desktop colors
 const WA_BORDER = "#e9edef";
@@ -37,7 +36,6 @@ export function WhatsAppConversationList({
   emptyMessage = "No WhatsApp chats yet",
   hideEmptyStateForNewChatSearch = false,
 }: WhatsAppConversationListProps) {
-  const { openLead } = useLeadDetailDialog()
   const formatTime = (dateStr: string) => {
     const date = new Date(dateStr);
     if (isToday(date)) return format(date, "h:mm a");
@@ -138,17 +136,12 @@ export function WhatsAppConversationList({
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                className="font-medium truncate text-[15px] hover:underline text-left"
+              <p
+                className="font-medium truncate text-[15px] text-left min-w-0"
                 style={{ color: WA_TEXT_PRIMARY }}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  openLead(conv.lead_id)
-                }}
               >
                 {conv.lead_name}
-              </button>
+              </p>
               <span className="text-xs shrink-0" style={{ color: WA_TEXT_SECONDARY }}>
                 {formatTime(conv.last_message.created_at)}
               </span>

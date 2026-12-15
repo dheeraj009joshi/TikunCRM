@@ -19,7 +19,6 @@ import {
 } from "@/services/whatsapp-service";
 import { useWebSocketEvent } from "@/hooks/use-websocket";
 import { useToast } from "@/hooks/use-toast";
-import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 import { useAuthStore } from "@/stores/auth-store";
 
 const LIST_FILTERS: { id: WhatsAppListView; label: string }[] = [
@@ -71,7 +70,6 @@ const WA_EMPTY_RIGHT_BG = "#0b141a";
 const WA_EMPTY_TEXT = "#8696a0";
 
 export default function WhatsAppInboxPage() {
-  const { openLead } = useLeadDetailDialog();
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const { user } = useAuthStore();
@@ -168,6 +166,21 @@ export default function WhatsAppInboxPage() {
     }, 300);
     return () => clearTimeout(t);
   }, [searchQuery, config?.whatsapp_enabled]);
+
+  useWebSocketEvent<{ lead_id?: string }>(
+    "whatsapp:read",
+    useCallback((data) => {
+      if (!data?.lead_id) return;
+      const leadId = String(data.lead_id);
+      setConversations((prev) => {
+        const unread = prev.find((c) => c.lead_id === leadId)?.unread_count || 0;
+        if (!unread) return prev;
+        queueMicrotask(() => setTotalUnread((count) => Math.max(0, count - unread)));
+        return prev.map((c) => (c.lead_id === leadId ? { ...c, unread_count: 0 } : c));
+      });
+    }, []),
+    []
+  );
 
   // Real-time: new incoming message - update conversation list instantly
   useWebSocketEvent<WsMessagePayload>(
@@ -567,16 +580,9 @@ export default function WhatsAppInboxPage() {
                           <MessageCircle className="h-5 w-5" style={{ color: WA_HEADER_BG }} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <button
-                            type="button"
-                            className="font-medium text-sm text-[#111b21] truncate hover:underline text-left"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openLead(lead.lead_id);
-                            }}
-                          >
+                          <p className="font-medium text-sm text-[#111b21] truncate text-left min-w-0">
                             {lead.lead_name}
-                          </button>
+                          </p>
                           {lead.lead_phone && (
                             <p className="text-xs text-[#667781] truncate">{lead.lead_phone}</p>
                           )}

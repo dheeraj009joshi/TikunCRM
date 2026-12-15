@@ -8,7 +8,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import select, func
+from sqlalchemy import or_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -574,19 +574,22 @@ async def handle_incoming_whatsapp(
         except Exception as e:
             logger.warning("lead:created broadcast failed: %s", e, exc_info=True)
 
+    # An agent already looking at this chat has read it. Mark it and tell WhatsApp.
+    viewer_open = bool(wa_log.lead_id and ws_manager.anyone_viewing_whatsapp_lead(str(wa_log.lead_id)))
+    if viewer_open and not wa_log.is_read:
+        from app.core.timezone import utc_now
+
+        wa_log.is_read = True
+        wa_log.read_at = utc_now()
+        await db.commit()
+        try:
+            await service.send_customer_read_receipt(wa_log.lead_id)
+        except Exception as e:
+            logger.info("WhatsApp read receipt on open thread failed: %s", e)
+
     # Broadcast whatsapp:received for the message
     if wa_log.lead_id and wa_log.dealership_id:
         try:
-            # Get total unread count for the dealership to include in broadcast
-            from app.models.whatsapp_log import WhatsAppLog, WhatsAppDirection
-            unread_query = select(func.count()).select_from(WhatsAppLog).where(
-                WhatsAppLog.dealership_id == wa_log.dealership_id,
-                WhatsAppLog.direction == WhatsAppDirection.INBOUND,
-                WhatsAppLog.is_read == False
-            )
-            unread_result = await db.execute(unread_query)
-            total_unread = unread_result.scalar() or 0
-            
             await ws_manager.broadcast_to_dealership(
                 str(wa_log.dealership_id),
                 {
@@ -598,7 +601,6 @@ async def handle_incoming_whatsapp(
                         "body_preview": body[:100] if body else "",
                         "has_media": len(media_urls) > 0,
                         "is_new_lead": is_new_lead,
-                        "total_unread": total_unread,
                         "message": {
                             "id": str(wa_log.id),
                             "lead_id": str(wa_log.lead_id),
@@ -666,8 +668,7 @@ async def handle_incoming_whatsapp(
             from app.models.notification import NotificationType
             
             if lead and lead.assigned_to:
-                # Lead is assigned - notify only the assigned salesperson
-                # Send push immediately, schedule delayed email (only if unread after 3 min)
+                # Lead is assigned - notify the assigned salesperson, unless they already have the chat open
                 notif_title = "New WhatsApp Message"
                 notif_message = f"Message from {lead_name}: {body[:50]}..." if len(body) > 50 else f"Message from {lead_name}: {body}"
                 notif_link = f"/whatsapp?lead={wa_log.lead_id}"
@@ -676,35 +677,45 @@ async def handle_incoming_whatsapp(
                     "message_id": str(wa_log.id),
                     "from_number": from_number,
                 }
-                
-                await notification_service.create_notification(
-                    user_id=lead.assigned_to,
-                    title=notif_title,
-                    message=notif_message,
-                    link=notif_link,
-                    notification_type=NotificationType.WHATSAPP_RECEIVED,
-                    meta_data=notif_meta,
-                    send_push=True,
-                    send_email=False,  # Don't send email immediately
-                    send_sms=False
-                )
-                
-                # Schedule delayed email (only sent if message still unread after 3 minutes)
-                asyncio.create_task(send_delayed_whatsapp_email(
-                    message_id=wa_log.id,
-                    user_id=lead.assigned_to,
-                    title=notif_title,
-                    message=notif_message,
-                    link=notif_link,
-                    notification_type_value=NotificationType.WHATSAPP_RECEIVED.value,
-                    meta_data=notif_meta
-                ))
+                if not ws_manager.is_viewing_whatsapp_lead(str(lead.assigned_to), str(wa_log.lead_id)):
+                    await notification_service.create_notification(
+                        user_id=lead.assigned_to,
+                        title=notif_title,
+                        message=notif_message,
+                        link=notif_link,
+                        notification_type=NotificationType.WHATSAPP_RECEIVED,
+                        meta_data=notif_meta,
+                        send_push=True,
+                        send_email=False,  # Don't send email immediately
+                        send_sms=False
+                    )
+                    asyncio.create_task(send_delayed_whatsapp_email(
+                        message_id=wa_log.id,
+                        user_id=lead.assigned_to,
+                        title=notif_title,
+                        message=notif_message,
+                        link=notif_link,
+                        notification_type_value=NotificationType.WHATSAPP_RECEIVED.value,
+                        meta_data=notif_meta
+                    ))
             else:
                 # Lead is unassigned - notify ALL salespeople, admins, and owners in the dealership
                 users_query = select(User).where(
-                    User.dealership_id == wa_log.dealership_id,
                     User.is_active == True,
-                    User.role.in_([UserRole.SALESPERSON, UserRole.DEALERSHIP_ADMIN, UserRole.DEALERSHIP_OWNER])
+                    or_(
+                        User.dealership_id == wa_log.dealership_id,
+                        User.role.in_([
+                            UserRole.BDC,
+                            UserRole.DEALERSHIP_ADMIN,
+                            UserRole.DEALERSHIP_OWNER,
+                        ]),
+                    ),
+                    User.role.in_([
+                        UserRole.SALESPERSON,
+                        UserRole.BDC,
+                        UserRole.DEALERSHIP_ADMIN,
+                        UserRole.DEALERSHIP_OWNER,
+                    ]),
                 )
                 users_result = await db.execute(users_query)
                 users = users_result.scalars().all()
@@ -715,6 +726,10 @@ async def handle_incoming_whatsapp(
                 notif_link = f"/whatsapp?lead={wa_log.lead_id}"
                 
                 # Send push notifications to all users in parallel (no email immediately)
+                notify_users = [
+                    user for user in users
+                    if not ws_manager.is_viewing_whatsapp_lead(str(user.id), str(wa_log.lead_id))
+                ]
                 notification_tasks = [
                     notification_service.create_notification(
                         user_id=user.id,
@@ -733,11 +748,11 @@ async def handle_incoming_whatsapp(
                         send_email=False,  # Don't send email immediately
                         send_sms=False
                     )
-                    for user in users
+                    for user in notify_users
                 ]
                 
-                # Schedule delayed emails for all users (only sent if message still unread after 3 minutes)
-                for user in users:
+                # Schedule delayed emails for users who do not already have the chat open
+                for user in notify_users:
                     asyncio.create_task(send_delayed_whatsapp_email(
                         message_id=wa_log.id,
                         user_id=user.id,
@@ -758,6 +773,14 @@ async def handle_incoming_whatsapp(
         except Exception as e:
             await db.rollback()  # Rollback to reset session state
             logger.warning("WhatsApp notification failed (message already stored): %s", e, exc_info=True)
+
+    if wa_log.dealership_id:
+        try:
+            from app.services.whatsapp_unread_realtime import push_whatsapp_unread_for_dealership
+
+            await push_whatsapp_unread_for_dealership(db, str(wa_log.dealership_id))
+        except Exception as e:
+            logger.warning("whatsapp unread push failed: %s", e)
 
     return Response(
         content='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',

@@ -28,7 +28,7 @@ from app.models.lead_stage import LeadStage
 from app.models.user import User
 from app.services.notification_service import NotificationService
 from app.services.sms_unread_realtime import sms_unread_count_for_user
-from app.services.whatsapp_conversation_service import WhatsAppConversationService
+from app.services.whatsapp_unread_realtime import whatsapp_unread_count_for_user
 from app.utils.timezone import DEFAULT_DEALERSHIP_TIMEZONE, resolve_dealership_timezone
 
 logger = logging.getLogger(__name__)
@@ -128,19 +128,9 @@ async def shell_badges_for_user(db: AsyncSession, user: User) -> dict:
         if user.dealership_id:
             missed_q = missed_q.where(CallLog.dealership_id == user.dealership_id)
 
-    wa_user_id = user.id if user.role == UserRole.SALESPERSON else None
-    wa_dealership_id = (
-        user.dealership_id
-        if user.role in (UserRole.DEALERSHIP_ADMIN, UserRole.DEALERSHIP_OWNER)
-        else None
-    )
-
     notifications = await NotificationService(db).get_unread_count(user.id)
     sms = await sms_unread_count_for_user(db, user)
-    whatsapp = await WhatsAppConversationService(db).get_unread_count(
-        user_id=wa_user_id,
-        dealership_id=wa_dealership_id,
-    )
+    whatsapp = await whatsapp_unread_count_for_user(db, user)
 
     return {
         "appointments": await _count(db, appointments_q),

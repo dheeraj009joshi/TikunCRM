@@ -77,12 +77,10 @@ function bindSocket() {
     wsService.on("notification:new", onNotification)
     wsService.on("notification:read", onNotification)
 
-    const onWhatsApp = (data: unknown) => {
-        const count = num(asRecord(data).total_unread)
+    wsService.on("whatsapp:unread", (data: unknown) => {
+        const count = num(asRecord(data).count)
         if (count !== null) patch({ whatsappUnread: count })
-    }
-    wsService.on("whatsapp:received", onWhatsApp)
-    wsService.on("whatsapp:read", onWhatsApp)
+    })
 }
 
 export function subscribeShellBadges(listener: (badges: ShellBadges) => void): () => void {

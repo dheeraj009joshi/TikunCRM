@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils";
 import { ConversationListItem } from "@/services/sms-service";
 import { Badge } from "@/components/ui/badge";
 import { classifyMedia, mediaLabel, MediaKind } from "./media-utils";
-import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 interface ConversationListProps {
   conversations: ConversationListItem[];
@@ -63,7 +62,6 @@ export function ConversationList({
   emptyMessage = "No conversations yet",
   showDelivery = false,
 }: ConversationListProps) {
-  const { openLead } = useLeadDetailDialog()
   const formatTime = (dateStr: string) => {
     const date = new Date(dateStr);
     if (isToday(date)) {
@@ -139,16 +137,9 @@ export function ConversationList({
             {/* Content */}
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  className="font-medium truncate hover:underline text-left"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    openLead(conversation.lead_id)
-                  }}
-                >
+                <p className="font-medium truncate text-left min-w-0">
                   {conversation.lead_name}
-                </button>
+                </p>
                 <span className="flex items-center gap-2 shrink-0">
                   {showDelivery && last.direction === "outbound" && DELIVERY_LABEL[last.status] && (
                     <span className={cn("text-[10px] font-medium", deliveryClass(last.status))}>

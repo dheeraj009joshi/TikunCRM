@@ -20,7 +20,6 @@ import {
 } from "@/services/sms-service";
 import { useWebSocketEvent, useWebSocketResync } from "@/hooks/use-websocket";
 import { useAuthStore } from "@/stores/auth-store";
-import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
 
 const CAMPAIGN_ROLES = new Set(["super_admin", "dealership_admin", "dealership_owner"]);
 
@@ -43,7 +42,6 @@ const EMPTY_BY_VIEW: Record<SMSListView, string> = {
 const CONVERSATIONS_PAGE_SIZE = 25;
 
 export default function SMSPage() {
-  const { openLead } = useLeadDetailDialog();
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
   const canManageCampaigns = !!user && CAMPAIGN_ROLES.has(user.role);
@@ -423,16 +421,9 @@ export default function SMSPage() {
                           <User className="h-4 w-4 text-primary" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <button
-                            type="button"
-                            className="font-medium text-sm truncate hover:underline text-left"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openLead(lead.lead_id);
-                            }}
-                          >
+                          <p className="font-medium text-sm truncate text-left min-w-0">
                             {lead.lead_name}
-                          </button>
+                          </p>
                           {lead.lead_phone && (
                             <p className="text-xs text-muted-foreground truncate">{lead.lead_phone}</p>
                           )}

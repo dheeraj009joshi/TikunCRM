@@ -600,14 +600,14 @@ class WhatsAppConversationService:
         if not lead:
             return 0
         customer_id = lead.customer_id
+        scope = [WhatsAppLog.lead_id == lead_id]
+        if customer_id:
+            scope.append(WhatsAppLog.customer_id == customer_id)
         q = select(WhatsAppLog).where(
             WhatsAppLog.is_read == False,
-            WhatsAppLog.direction == literal_column("'inbound'::whatsappdirection")
+            WhatsAppLog.direction == literal_column("'inbound'::whatsappdirection"),
+            or_(*scope),
         )
-        if customer_id:
-            q = q.where(WhatsAppLog.customer_id == customer_id)
-        else:
-            q = q.where(WhatsAppLog.lead_id == lead_id)
         res = await self.db.execute(q)
         messages = res.scalars().all()
         for msg in messages:
@@ -901,31 +901,72 @@ class WhatsAppConversationService:
     async def get_unread_count(
         self,
         user_id: Optional[UUID] = None,
-        dealership_id: Optional[UUID] = None
+        dealership_id: Optional[UUID] = None,
+        dealership_ids: Optional[List[UUID]] = None,
     ) -> int:
         """Total unread WhatsApp count for user/dealership."""
         q = select(func.count(func.distinct(WhatsAppLog.id))).where(
             WhatsAppLog.is_read == False,
             WhatsAppLog.direction == literal_column("'inbound'::whatsappdirection")
         )
-        if user_id:
+        if user_id or dealership_id or dealership_ids:
             q = q.join(
                 Lead,
                 or_(
                     WhatsAppLog.lead_id == Lead.id,
                     and_(WhatsAppLog.customer_id.isnot(None), Lead.customer_id == WhatsAppLog.customer_id)
                 )
-            ).where(Lead.assigned_to == user_id)
-        elif dealership_id:
-            q = q.join(
-                Lead,
-                or_(
-                    WhatsAppLog.lead_id == Lead.id,
-                    and_(WhatsAppLog.customer_id.isnot(None), Lead.customer_id == WhatsAppLog.customer_id)
-                )
-            ).where(Lead.dealership_id == dealership_id)
+            )
+            if user_id:
+                q = q.where(Lead.assigned_to == user_id)
+            elif dealership_ids:
+                q = q.where(Lead.dealership_id.in_(dealership_ids))
+            elif dealership_id:
+                q = q.where(Lead.dealership_id == dealership_id)
         res = await self.db.execute(q)
         return res.scalar() or 0
+
+    async def send_customer_read_receipt(self, lead_id: UUID) -> bool:
+        """Tell WhatsApp the latest inbound message was seen. Twilio does this via the typing indicator."""
+        inbound = (
+            await self.db.execute(
+                select(WhatsAppLog)
+                .where(
+                    WhatsAppLog.lead_id == lead_id,
+                    WhatsAppLog.direction == WhatsAppDirection.INBOUND,
+                )
+                .order_by(WhatsAppLog.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        sid = (inbound.twilio_message_sid if inbound else "") or ""
+        if not sid.startswith(("SM", "MM")):
+            return False
+        lead = await self.db.get(Lead, lead_id)
+        dealership_id = lead.dealership_id if lead else (inbound.dealership_id if inbound else None)
+        effective = await get_effective_twilio_config(self.db, dealership_id)
+        if not effective.is_whatsapp_ready():
+            return False
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                response = await client.post(
+                    "https://messaging.twilio.com/v3/Indicators/Typing.json",
+                    auth=(effective.account_sid, effective.auth_token),
+                    json={"channel": "WHATSAPP", "messageId": sid},
+                )
+            if response.status_code >= 400:
+                logger.info(
+                    "WhatsApp read receipt rejected: %s %s",
+                    response.status_code,
+                    response.text[:200],
+                )
+                return False
+            return True
+        except Exception as exc:
+            logger.info("WhatsApp read receipt failed: %s", exc)
+            return False
 
     async def mark_as_read(self, message_id: UUID) -> Optional[WhatsAppLog]:
         """Mark a single message as read."""

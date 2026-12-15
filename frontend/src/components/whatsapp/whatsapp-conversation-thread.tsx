@@ -155,6 +155,24 @@ export function WhatsAppConversationThread({
     setCurrentLeadPhone(leadPhone);
   }, [leadName, leadPhone]);
 
+  useEffect(() => {
+    const sendActive = (activeLeadId: string | null) => {
+      wsService.sendEvent("whatsapp:active_thread", { lead_id: activeLeadId });
+    };
+    const syncVisibility = () => {
+      const visible = typeof document === "undefined" || document.visibilityState === "visible";
+      sendActive(visible ? leadId : null);
+    };
+    syncVisibility();
+    const unsubOpen = wsService.on("connection:open", syncVisibility);
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      unsubOpen();
+      document.removeEventListener("visibilitychange", syncVisibility);
+      sendActive(null);
+    };
+  }, [leadId]);
+
   // Load lead assignment status
   const loadLeadAssignment = useCallback(async () => {
     try {

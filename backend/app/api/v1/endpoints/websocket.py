@@ -154,6 +154,12 @@ async def websocket_endpoint(
                 ws_manager.set_active_sms_thread(
                     websocket, user_id, str(active_lead_id) if active_lead_id else None
                 )
+            elif msg_type == "whatsapp:active_thread":
+                msg_payload = msg.get("payload") or {}
+                active_lead_id = msg_payload.get("lead_id")
+                ws_manager.set_active_whatsapp_thread(
+                    websocket, user_id, str(active_lead_id) if active_lead_id else None
+                )
             elif msg_type in ("sms:typing", "whatsapp:typing"):
                 msg_payload = msg.get("payload") or {}
                 lead_id = msg_payload.get("lead_id")
