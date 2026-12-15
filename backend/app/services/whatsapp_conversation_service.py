@@ -125,9 +125,10 @@ class WhatsAppConversationService:
         self,
         to_number: str,
         body: str,
-        user_id: UUID,
+        user_id: Optional[UUID] = None,
         lead_id: Optional[UUID] = None,
-        dealership_id: Optional[UUID] = None
+        dealership_id: Optional[UUID] = None,
+        log_activity: bool = True,
     ) -> Tuple[bool, Optional[WhatsAppLog], Optional[str]]:
         """Send WhatsApp and store log. Returns (success, log, error)."""
         formatted = whatsapp_service.format_phone_number(to_number)
@@ -203,11 +204,12 @@ class WhatsAppConversationService:
             wa_log.twilio_message_sid = result["message_sid"]
             wa_log.status = WhatsAppStatus.SENT
             await self.db.flush()
-            await self._log_activity(
-                wa_log,
-                ActivityType.WHATSAPP_SENT,
-                f"WhatsApp sent to {formatted}"
-            )
+            if log_activity:
+                await self._log_activity(
+                    wa_log,
+                    ActivityType.WHATSAPP_SENT,
+                    f"WhatsApp sent to {formatted}"
+                )
             return True, wa_log, None
         wa_log.status = WhatsAppStatus.FAILED
         wa_log.error_message = result.get("error", "Unknown error")
@@ -220,10 +222,11 @@ class WhatsAppConversationService:
         to_number: str,
         content_sid: str,
         content_variables: Dict[str, str],
-        user_id: UUID,
+        user_id: Optional[UUID] = None,
         lead_id: Optional[UUID] = None,
         dealership_id: Optional[UUID] = None,
         template_name: Optional[str] = None,
+        log_activity: bool = True,
     ) -> Tuple[bool, Optional[WhatsAppLog], Optional[str]]:
         """Send WhatsApp template (Content SID + variables). Returns (success, log, error)."""
         formatted = whatsapp_service.format_phone_number(to_number)
@@ -323,11 +326,12 @@ class WhatsAppConversationService:
             wa_log.twilio_message_sid = result["message_sid"]
             wa_log.status = WhatsAppStatus.SENT
             await self.db.flush()
-            await self._log_activity(
-                wa_log,
-                ActivityType.WHATSAPP_SENT,
-                f"WhatsApp template sent to {formatted}",
-            )
+            if log_activity:
+                await self._log_activity(
+                    wa_log,
+                    ActivityType.WHATSAPP_SENT,
+                    f"WhatsApp template sent to {formatted}",
+                )
             return True, wa_log, None
         wa_log.status = WhatsAppStatus.FAILED
         wa_log.error_message = result.get("error", "Unknown error")

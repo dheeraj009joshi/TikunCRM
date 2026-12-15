@@ -230,6 +230,16 @@ class Settings(BaseSettings):
     # STT/LLM/TTS API Keys for AI Voice
     deepgram_api_key: str = ""  # Speech-to-Text
     openai_api_key: str = ""  # LLM for conversation + Tikun AI assistant
+
+    # Azure OpenAI — lead worker reads SMS/WhatsApp and fills the lead
+    ai_lead_worker_enabled: bool = True
+    ai_lead_worker_debounce_seconds: int = 2
+    azure_openai_endpoint: str = ""  # https://YOUR_RESOURCE.openai.azure.com
+    azure_openai_api_key: str = ""
+    azure_openai_deployment: str = ""  # deployment name, not the model family
+    azure_openai_api_version: str = "2024-10-21"
+    # Optional approved WhatsApp template used once the 24-hour window has closed
+    ai_lead_worker_whatsapp_template_sid: str = ""
     cartesia_api_key: str = ""  # Text-to-Speech (or use elevenlabs_api_key)
     elevenlabs_api_key: str = ""  # Alternative TTS provider
 
@@ -270,6 +280,16 @@ class Settings(BaseSettings):
             self.sms_notifications_enabled
         )
     
+    @property
+    def ai_lead_worker_ready(self) -> bool:
+        """True when the chat worker may call Azure OpenAI."""
+        return bool(
+            self.ai_lead_worker_enabled
+            and self.azure_openai_endpoint
+            and self.azure_openai_api_key
+            and self.azure_openai_deployment
+        )
+
     @property
     def is_whatsapp_configured(self) -> bool:
         """Check if Twilio WhatsApp is configured"""

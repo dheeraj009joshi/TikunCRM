@@ -179,6 +179,30 @@ def setup_scheduler():
         misfire_grace_time=600,
     )
 
+    from app.tasks.partner_inventory import run_partner_inventory_sync
+    scheduler.add_job(
+        run_partner_inventory_sync,
+        trigger=IntervalTrigger(hours=12, start_date=datetime.now() + timedelta(minutes=2)),
+        id="partner_inventory_sync",
+        name="Pull partner store inventory twice a day",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+    )
+
+    from app.tasks.ai_lead_worker import run_ai_lead_nudges
+    scheduler.add_job(
+        run_ai_lead_nudges,
+        trigger=IntervalTrigger(minutes=5, start_date=datetime.now() + timedelta(minutes=1)),
+        id="ai_lead_worker_nudges",
+        name="AI lead worker follow-up texts",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=120,
+    )
+
     from app.services.sms_broadcast_service import run_sms_broadcasts
     scheduler.add_job(
         run_sms_broadcasts,
@@ -201,6 +225,8 @@ def setup_scheduler():
     logger.info("  - Partner lead routing retry (every 2 minutes)")
     logger.info("  - CRM search backfill (every 24 hours, Azure only)")
     logger.info("  - Move call recordings off Twilio onto Azure (every 10 minutes)")
+    logger.info("  - Partner inventory pull (every 12 hours)")
+    logger.info("  - AI lead worker nudges (every 5 minutes, Azure OpenAI only)")
     logger.info("  - DISABLED: IMAP email sync, WhatsApp bulk worker")
 
 

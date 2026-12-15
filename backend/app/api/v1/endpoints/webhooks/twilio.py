@@ -402,7 +402,12 @@ async def handle_incoming_sms(
         await push_sms_unread_for_dealership(
             db, str(sms_log.dealership_id) if sms_log.dealership_id else None
         )
-    
+
+    if sms_log.lead_id and (body or "").strip() and not keyword:
+        from app.services.ai_lead_worker import schedule_ai_lead_worker
+
+        schedule_ai_lead_worker(sms_log.lead_id, "sms", message_sid)
+
     # Empty TwiML: Twilio answers English keywords itself, the CRM sends everything else via the API
     return Response(content=_EMPTY_TWIML, media_type="application/xml")
 
@@ -778,6 +783,13 @@ async def handle_incoming_whatsapp(
             await push_whatsapp_unread_for_dealership(db, str(wa_log.dealership_id))
         except Exception as e:
             logger.warning("whatsapp unread push failed: %s", e)
+
+    if wa_log.lead_id and (body or "").strip():
+        from app.services.ai_lead_worker import schedule_ai_lead_worker
+        from app.services.whatsapp_conversation_service import WHATSAPP_OPT_IN, WHATSAPP_OPT_OUT
+
+        if (body or "").strip().upper() not in WHATSAPP_OPT_OUT | WHATSAPP_OPT_IN:
+            schedule_ai_lead_worker(wa_log.lead_id, "whatsapp", message_sid)
 
     return Response(
         content='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',

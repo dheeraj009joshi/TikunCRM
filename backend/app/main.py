@@ -207,6 +207,9 @@ async def lifespan(app: FastAPI):
     try:
         async with async_session_maker() as db:
             await LeadStageService.seed_default_stages(db)
+            from app.services.ai_lead_worker import ensure_ai_bdc_user_id
+
+            await ensure_ai_bdc_user_id(db)
             await db.commit()
     except Exception as e:
         logger.warning("Startup seed of default lead stages failed (non-fatal): %s", e)
