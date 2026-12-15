@@ -26,6 +26,7 @@ export interface Customer {
     preferred_contact_method?: string;
     preferred_contact_time?: string;
     source_first_touch?: string;
+    credit_score?: number | null;
     lifetime_value: number;
     meta_data: Record<string, unknown>;
     created_at: string;

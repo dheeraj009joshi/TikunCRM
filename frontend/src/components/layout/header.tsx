@@ -33,6 +33,7 @@ const SEGMENT_LABELS: Record<string, string> = {
     team: "Team",
     "team-activity": "Team Activity",
     integrations: "Integrations",
+    inventory: "Inventory",
     analytics: "Analytics",
     salesperson: "Salesperson",
     "sold-cars": "Sold Cars",

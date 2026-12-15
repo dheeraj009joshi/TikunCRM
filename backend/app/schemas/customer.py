@@ -132,6 +132,7 @@ class CustomerResponse(BaseModel):
     preferred_contact_method: Optional[str] = None
     preferred_contact_time: Optional[str] = None
     source_first_touch: Optional[str] = None
+    credit_score: Optional[int] = None
     lifetime_value: Decimal = Decimal("0")
     meta_data: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime

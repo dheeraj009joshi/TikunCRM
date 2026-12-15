@@ -102,8 +102,14 @@ const allSidebarItems: SidebarItem[] = [
         roles: ["super_admin", "dealership_admin"],
     },
     {
-        name: "Partner Stores",
+        name: "Inventory",
         icon: Car,
+        href: "/inventory",
+        roles: ["super_admin", "dealership_owner", "dealership_admin", "salesperson", "bdc"],
+    },
+    {
+        name: "Partner Stores",
+        icon: Store,
         href: "/partner-stores",
         roles: ["super_admin", "dealership_admin"],
     },
