@@ -60,6 +60,11 @@ export function WhatsAppMessageBubble({ message }: WhatsAppMessageBubbleProps) {
             : "bg-[#202c33] text-[#e9edef] rounded-bl-[4px] rounded-br-lg"
         )}
       >
+        {isOutbound && (
+          <p className={cn("text-[10px] font-medium uppercase tracking-wide text-white/60 mb-0.5", hasMedia && "px-1.5 pt-0.5")}>
+            {message.sender_name || "Automatic"}
+          </p>
+        )}
         {/* Media content */}
         {hasMedia && (
           <WhatsAppMediaPreview
@@ -95,7 +100,12 @@ export function WhatsAppMessageBubble({ message }: WhatsAppMessageBubbleProps) {
             isOutbound ? "text-white/70" : "text-[#8696a0]"
           )}
         >
-          <span className="text-[11px]">{format(new Date(message.created_at), "h:mm a")}</span>
+          <span className="text-[11px]">
+            {format(new Date(message.created_at), "h:mm a")}
+            {isOutbound && message.estimated_cost_usd != null
+              ? ` · $${Number(message.estimated_cost_usd).toFixed(4)}`
+              : ""}
+          </span>
           {isOutbound && getTick()}
         </div>
       </div>

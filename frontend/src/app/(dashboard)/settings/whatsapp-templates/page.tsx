@@ -5,6 +5,7 @@ import {
     Plus,
     Pencil,
     Trash2,
+    RefreshCw,
     Loader2,
     AlertCircle,
     MessageSquare,
@@ -60,6 +61,7 @@ export default function WhatsAppTemplatesPage() {
         variable_names: "",
     })
     const [isSaving, setIsSaving] = React.useState(false)
+    const [isSyncing, setIsSyncing] = React.useState(false)
     
     const { isSuperAdmin, isDealershipAdmin, isDealershipOwner } = useRole()
     const canManage = isSuperAdmin || isDealershipAdmin || isDealershipOwner
@@ -177,6 +179,27 @@ export default function WhatsAppTemplatesPage() {
         }
     }
 
+    const handleSync = async () => {
+        setIsSyncing(true)
+        try {
+            const items = await whatsappService.syncTemplates()
+            setTemplates(items)
+            const approved = items.filter((item) => item.approval_status === "approved").length
+            toast({
+                title: "Templates synced",
+                description: `${approved} approved of ${items.length} from Twilio`,
+            })
+        } catch (error: any) {
+            toast({
+                title: "Sync failed",
+                description: error.response?.data?.detail || "Could not reach Twilio",
+                variant: "destructive",
+            })
+        } finally {
+            setIsSyncing(false)
+        }
+    }
+
     const handleDelete = async () => {
         if (!selectedTemplate) return
 
@@ -230,13 +253,19 @@ export default function WhatsAppTemplatesPage() {
                         WhatsApp Templates
                     </h1>
                     <p className="text-muted-foreground">
-                        Register pre-approved Twilio Content Templates for use in campaigns.
+                        Synced from Twilio. Only approved templates can be sent to leads.
                     </p>
                 </div>
-                <Button onClick={openCreateDialog} className="bg-green-600 hover:bg-green-700">
-                    <Plus className="h-4 w-4 mr-2" />
-                    Add Template
-                </Button>
+                <div className="flex items-center gap-2">
+                    <Button variant="outline" onClick={handleSync} disabled={isSyncing}>
+                        {isSyncing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                        Sync from Twilio
+                    </Button>
+                    <Button onClick={openCreateDialog} className="bg-green-600 hover:bg-green-700">
+                        <Plus className="h-4 w-4 mr-2" />
+                        Add Template
+                    </Button>
+                </div>
             </div>
 
             {templates.length === 0 ? (
@@ -262,8 +291,26 @@ export default function WhatsAppTemplatesPage() {
                             <CardContent className="py-4">
                                 <div className="flex items-start justify-between gap-4">
                                     <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-2 mb-1">
+                                        <div className="flex items-center gap-2 mb-1 flex-wrap">
                                             <h3 className="font-medium">{template.name}</h3>
+                                            {template.approval_status && (
+                                                <Badge
+                                                    variant={template.approval_status === "approved" ? "default" : "secondary"}
+                                                    className="text-[10px] capitalize"
+                                                >
+                                                    {template.approval_status}
+                                                </Badge>
+                                            )}
+                                            {template.category && (
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {template.category}
+                                                </Badge>
+                                            )}
+                                            {template.language && (
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {template.language}
+                                                </Badge>
+                                            )}
                                             {template.dealership_id ? (
                                                 <Badge variant="secondary" className="text-[10px]">
                                                     <Building2 className="h-2.5 w-2.5 mr-0.5" />
@@ -278,6 +325,12 @@ export default function WhatsAppTemplatesPage() {
                                         <p className="text-sm text-muted-foreground font-mono">
                                             {template.content_sid}
                                         </p>
+                                        {template.body && (
+                                            <p className="text-sm mt-2 whitespace-pre-wrap">{template.body}</p>
+                                        )}
+                                        {template.rejection_reason && (
+                                            <p className="text-xs text-destructive mt-2">{template.rejection_reason}</p>
+                                        )}
                                         {template.variable_names.length > 0 && (
                                             <div className="flex items-center gap-1 mt-2">
                                                 <span className="text-xs text-muted-foreground">Variables:</span>

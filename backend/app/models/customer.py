@@ -74,6 +74,10 @@ class Customer(Base):
     sms_promo_confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     sms_opted_out: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     sms_opted_out_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    whatsapp_opted_out: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    whatsapp_opted_out_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Metadata
     meta_data: Mapped[dict] = mapped_column(JSONB, name="meta_data", default=dict, nullable=False)

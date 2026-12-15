@@ -31,7 +31,6 @@ import {
     Car,
     FileBarChart,
     Target,
-    Send,
     QrCode,
     Timer,
     Smartphone,
@@ -145,12 +144,6 @@ const allSidebarItems: SidebarItem[] = [
                 icon: Timer,
                 href: "/time-tracking",
                 roles: ["bdc", "super_admin", "dealership_admin"],
-            },
-            {
-                name: "Auto WhatsApp",
-                icon: Send,
-                href: "/auto-whatsapp",
-                roles: ["super_admin", "dealership_admin"],
             },
         ],
     },
@@ -298,7 +291,7 @@ export function Sidebar() {
     const isReportsSectionActive = reportPaths.some(
         (p) => pathname === p || pathname.startsWith(`${p}/`)
     )
-    const morePaths = ["/team", "/schedules", "/tasks", "/time-tracking", "/auto-whatsapp"]
+    const morePaths = ["/team", "/schedules", "/tasks", "/time-tracking"]
     const isMoreSectionActive = morePaths.some(
         (p) => pathname === p || pathname.startsWith(`${p}/`)
     )

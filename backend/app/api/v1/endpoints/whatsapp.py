@@ -2,7 +2,7 @@
 WhatsApp API Endpoints - Conversation-style messaging (WhatsApp-like)
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, List, Dict
 from uuid import UUID
 
@@ -66,6 +66,8 @@ class SendWhatsAppResponse(BaseModel):
     message_id: Optional[UUID] = None
     error: Optional[str] = None
     error_code: Optional[str] = None
+    estimated_cost_usd: Optional[float] = None
+    pricing_category: Optional[str] = None
 
 
 class WhatsAppMessageResponse(BaseModel):
@@ -83,6 +85,9 @@ class WhatsAppMessageResponse(BaseModel):
     delivered_at: Optional[datetime]
     media_urls: List[str] = []
     media_content_types: List[str] = []
+    sender_name: Optional[str] = None
+    estimated_cost_usd: Optional[float] = None
+    pricing_category: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -159,6 +164,19 @@ class CreateLeadFromUnknownResponse(BaseModel):
 class SessionWindowResponse(BaseModel):
     within_window: bool
     last_inbound_at: Optional[datetime] = None
+    window_closes_at: Optional[datetime] = None
+    opted_out: bool = False
+    session_estimate_usd: Optional[float] = None
+    session_pricing_label: Optional[str] = None
+
+
+class WhatsAppQuoteResponse(BaseModel):
+    sendable: bool
+    category: str
+    within_window: bool
+    estimated_cost_usd: float
+    label: str
+    detail: Optional[str] = None
 
 
 class CallLogResponse(BaseModel):
@@ -203,6 +221,72 @@ class WhatsAppTemplateItem(BaseModel):
     name: str
     variable_names: List[str]
     dealership_id: Optional[UUID] = None
+    body: Optional[str] = None
+    language: Optional[str] = None
+    category: Optional[str] = None
+    approval_status: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    content_type: Optional[str] = None
+    last_synced_at: Optional[datetime] = None
+
+
+def _template_item(template: WhatsAppTemplate) -> WhatsAppTemplateItem:
+    return WhatsAppTemplateItem(
+        id=template.id,
+        content_sid=template.content_sid,
+        name=template.name,
+        variable_names=template.variable_names or [],
+        dealership_id=template.dealership_id,
+        body=template.body,
+        language=template.language,
+        category=template.category,
+        approval_status=template.approval_status,
+        rejection_reason=template.rejection_reason,
+        content_type=template.content_type,
+        last_synced_at=template.last_synced_at,
+    )
+
+
+def _cost_fields(log: Optional[WhatsAppLog]) -> Dict:
+    if log is None:
+        return {}
+    return {
+        "estimated_cost_usd": float(log.estimated_cost_usd) if log.estimated_cost_usd is not None else None,
+        "pricing_category": log.pricing_category,
+    }
+
+
+async def _sender_name_map(db: AsyncSession, user_ids: List[Optional[UUID]]) -> Dict[UUID, str]:
+    ids = {user_id for user_id in user_ids if user_id}
+    if not ids:
+        return {}
+    rows = (await db.execute(select(User).where(User.id.in_(ids)))).scalars().all()
+    return {
+        user.id: f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email
+        for user in rows
+    }
+
+
+def _message_response(msg: WhatsAppLog, sender_names: Dict[UUID, str]) -> WhatsAppMessageResponse:
+    return WhatsAppMessageResponse(
+        id=msg.id,
+        lead_id=msg.lead_id,
+        user_id=msg.user_id,
+        direction=msg.direction.value,
+        from_number=msg.from_number,
+        to_number=msg.to_number,
+        body=msg.body,
+        status=msg.status.value,
+        is_read=msg.is_read,
+        created_at=msg.created_at,
+        sent_at=msg.sent_at,
+        delivered_at=msg.delivered_at,
+        media_urls=msg.media_urls or [],
+        media_content_types=msg.media_content_types or [],
+        sender_name=sender_names.get(msg.user_id) if msg.user_id else None,
+        estimated_cost_usd=float(msg.estimated_cost_usd) if msg.estimated_cost_usd is not None else None,
+        pricing_category=msg.pricing_category,
+    )
 
 
 class WhatsAppTemplatesListResponse(BaseModel):
@@ -338,6 +422,7 @@ async def check_ffmpeg_status(
 
 @router.get("/templates", response_model=WhatsAppTemplatesListResponse)
 async def list_whatsapp_templates(
+    approved_only: bool = Query(False, description="Only Meta-approved templates"),
     current_user: User = Depends(deps.get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -348,20 +433,41 @@ async def list_whatsapp_templates(
             WhatsAppTemplate.dealership_id == current_user.dealership_id,
         )
     )
+    if approved_only:
+        q = q.where(WhatsAppTemplate.approval_status == "approved")
     result = await db.execute(q)
     templates = result.scalars().all()
-    return WhatsAppTemplatesListResponse(
-        items=[
-            WhatsAppTemplateItem(
-                id=t.id,
-                content_sid=t.content_sid,
-                name=t.name,
-                variable_names=t.variable_names or [],
-                dealership_id=t.dealership_id,
+    return WhatsAppTemplatesListResponse(items=[_template_item(t) for t in templates])
+
+
+@router.post("/templates/sync", response_model=WhatsAppTemplatesListResponse)
+async def sync_templates_from_twilio(
+    current_user: User = Depends(deps.get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Refresh template body, category, and Meta approval status from Twilio."""
+    if current_user.role == UserRole.SALESPERSON:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only admins can sync templates")
+    effective = await get_effective_twilio_config(db, current_user.dealership_id)
+    if not effective.account_sid or not effective.auth_token:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Twilio is not configured")
+    from app.services.whatsapp_template_sync import sync_whatsapp_templates
+
+    try:
+        await sync_whatsapp_templates(db, effective.account_sid, effective.auth_token)
+        await db.commit()
+    except Exception as exc:
+        logger.exception("WhatsApp template sync failed")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Twilio template sync failed: {exc}")
+    result = await db.execute(
+        select(WhatsAppTemplate).where(
+            or_(
+                WhatsAppTemplate.dealership_id.is_(None),
+                WhatsAppTemplate.dealership_id == current_user.dealership_id,
             )
-            for t in templates
-        ]
+        )
     )
+    return WhatsAppTemplatesListResponse(items=[_template_item(t) for t in result.scalars().all()])
 
 
 @router.post("/templates", response_model=WhatsAppTemplateItem, status_code=status.HTTP_201_CREATED)
@@ -416,13 +522,7 @@ async def create_whatsapp_template(
 
     logger.info(f"WhatsApp template created: {template.id} by user {current_user.id}")
 
-    return WhatsAppTemplateItem(
-        id=template.id,
-        content_sid=template.content_sid,
-        name=template.name,
-        variable_names=template.variable_names or [],
-        dealership_id=template.dealership_id,
-    )
+    return _template_item(template)
 
 
 @router.get("/templates/{template_id}", response_model=WhatsAppTemplateItem)
@@ -444,13 +544,7 @@ async def get_whatsapp_template(
         if current_user.role != UserRole.SUPER_ADMIN and template.dealership_id != current_user.dealership_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
-    return WhatsAppTemplateItem(
-        id=template.id,
-        content_sid=template.content_sid,
-        name=template.name,
-        variable_names=template.variable_names or [],
-        dealership_id=template.dealership_id,
-    )
+    return _template_item(template)
 
 
 @router.put("/templates/{template_id}", response_model=WhatsAppTemplateItem)
@@ -524,13 +618,7 @@ async def update_whatsapp_template(
 
     logger.info(f"WhatsApp template updated: {template.id} by user {current_user.id}")
 
-    return WhatsAppTemplateItem(
-        id=template.id,
-        content_sid=template.content_sid,
-        name=template.name,
-        variable_names=template.variable_names or [],
-        dealership_id=template.dealership_id,
-    )
+    return _template_item(template)
 
 
 @router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -656,13 +744,19 @@ async def send_whatsapp(
                                 "delivered_at": wa_log.delivered_at.isoformat() if wa_log.delivered_at else None,
                                 "media_urls": wa_log.media_urls or [],
                                 "media_content_types": wa_log.media_content_types or [],
+                                "sender_name": (
+                                    f"{current_user.first_name or ''} {current_user.last_name or ''}".strip()
+                                    or current_user.email
+                                ),
+                                "estimated_cost_usd": float(wa_log.estimated_cost_usd) if wa_log.estimated_cost_usd is not None else None,
+                                "pricing_category": wa_log.pricing_category,
                             },
                         }
                     }
                 )
             except Exception as e:
                 logger.warning("whatsapp:sent broadcast failed: %s", e)
-        return SendWhatsAppResponse(success=True, message_id=wa_log.id)
+        return SendWhatsAppResponse(success=True, message_id=wa_log.id, **_cost_fields(wa_log))
     return SendWhatsAppResponse(
         success=False,
         error=error,
@@ -1031,29 +1125,12 @@ async def get_whatsapp_conversation(
     
     # Use whatsapp field (full E.164) if available, otherwise phone
     lead_whatsapp = lead.customer.whatsapp if lead.customer else None
+    sender_names = await _sender_name_map(db, [msg.user_id for msg in messages])
     return WhatsAppConversationResponse(
         lead_id=lead.id,
         lead_name=f"{lead.first_name} {lead.last_name or ''}".strip(),
         lead_phone=lead_whatsapp or lead.phone,
-        messages=[
-            WhatsAppMessageResponse(
-                id=msg.id,
-                lead_id=msg.lead_id,
-                user_id=msg.user_id,
-                direction=msg.direction.value,
-                from_number=msg.from_number,
-                to_number=msg.to_number,
-                body=msg.body,
-                status=msg.status.value,
-                is_read=msg.is_read,
-                created_at=msg.created_at,
-                sent_at=msg.sent_at,
-                delivered_at=msg.delivered_at,
-                media_urls=msg.media_urls or [],
-                media_content_types=msg.media_content_types or [],
-            )
-            for msg in messages
-        ]
+        messages=[_message_response(msg, sender_names) for msg in messages],
     )
 
 
@@ -1072,7 +1149,129 @@ async def get_whatsapp_session_window(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     service = get_whatsapp_conversation_service(db)
     within_window, last_inbound_at = await service.get_session_window_state(lead_id)
-    return SessionWindowResponse(within_window=within_window, last_inbound_at=last_inbound_at)
+    window_closes_at = (
+        last_inbound_at + timedelta(hours=24) if last_inbound_at else None
+    )
+    customer = None
+    if lead.customer_id:
+        customer = await db.get(Customer, lead.customer_id)
+    from app.services.whatsapp_pricing import quote_outbound
+
+    quote = await quote_outbound(
+        db,
+        lead.phone or "",
+        "service",
+        within_window,
+    )
+    return SessionWindowResponse(
+        within_window=within_window,
+        last_inbound_at=last_inbound_at,
+        window_closes_at=window_closes_at,
+        opted_out=bool(customer and customer.whatsapp_opted_out),
+        session_estimate_usd=quote.total_float,
+        session_pricing_label=quote.label,
+    )
+
+
+@router.get("/conversations/{lead_id}/quote", response_model=WhatsAppQuoteResponse)
+async def quote_whatsapp_send(
+    lead_id: UUID,
+    content_sid: Optional[str] = Query(None),
+    current_user: User = Depends(deps.get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Estimate the cost of the next template send to this lead."""
+    result = await db.execute(select(Lead).where(Lead.id == lead_id))
+    lead = result.scalar_one_or_none()
+    if not lead:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    if not await user_can_access_lead(db, current_user, lead.dealership_id, lead.assigned_to):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    service = get_whatsapp_conversation_service(db)
+    within_window, _ = await service.get_session_window_state(lead_id)
+    customer = await db.get(Customer, lead.customer_id) if lead.customer_id else None
+    if customer and customer.whatsapp_opted_out:
+        return WhatsAppQuoteResponse(
+            sendable=False,
+            category="blocked",
+            within_window=within_window,
+            estimated_cost_usd=0,
+            label="Opted out",
+            detail="This customer replied STOP on WhatsApp.",
+        )
+    category = "utility"
+    if content_sid:
+        template = (
+            await db.execute(select(WhatsAppTemplate).where(WhatsAppTemplate.content_sid == content_sid))
+        ).scalar_one_or_none()
+        if template is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+        if template.approval_status not in (None, "", "approved", "unknown"):
+            return WhatsAppQuoteResponse(
+                sendable=False,
+                category=(template.category or "utility").lower(),
+                within_window=within_window,
+                estimated_cost_usd=0,
+                label=f"Template is {template.approval_status}",
+                detail=template.rejection_reason,
+            )
+        category = (template.category or "utility").lower()
+    from app.services.whatsapp_pricing import quote_outbound
+
+    quote = await quote_outbound(db, lead.phone or "", category, within_window)
+    return WhatsAppQuoteResponse(
+        sendable=True,
+        category=quote.category,
+        within_window=within_window,
+        estimated_cost_usd=quote.total_float,
+        label=quote.label,
+    )
+
+
+@router.post("/conversations/{lead_id}/typing")
+async def send_whatsapp_typing(
+    lead_id: UUID,
+    current_user: User = Depends(deps.get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Show a typing indicator on the customer's WhatsApp and mark their last message read."""
+    result = await db.execute(select(Lead).where(Lead.id == lead_id))
+    lead = result.scalar_one_or_none()
+    if not lead:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    if not await user_can_access_lead(db, current_user, lead.dealership_id, lead.assigned_to):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    inbound = (
+        await db.execute(
+            select(WhatsAppLog)
+            .where(
+                WhatsAppLog.lead_id == lead_id,
+                WhatsAppLog.direction == WhatsAppDirection.INBOUND,
+            )
+            .order_by(WhatsAppLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    sid = (inbound.twilio_message_sid if inbound else "") or ""
+    if not sid.startswith(("SM", "MM")):
+        return {"success": False, "detail": "No inbound WhatsApp message to reply to"}
+    effective = await get_effective_twilio_config(db, lead.dealership_id)
+    if not effective.is_whatsapp_ready():
+        return {"success": False, "detail": "WhatsApp is not configured"}
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            response = await client.post(
+                "https://messaging.twilio.com/v3/Indicators/Typing.json",
+                auth=(effective.account_sid, effective.auth_token),
+                json={"channel": "WHATSAPP", "messageId": sid},
+            )
+        if response.status_code >= 400:
+            logger.info("WhatsApp typing indicator rejected: %s %s", response.status_code, response.text[:200])
+            return {"success": False}
+        return {"success": True}
+    except Exception as exc:
+        logger.info("WhatsApp typing indicator failed: %s", exc)
+        return {"success": False}
 
 
 @router.get("/conversations/{lead_id}/timeline", response_model=TimelineResponse)
@@ -1118,28 +1317,14 @@ async def get_whatsapp_timeline(
 
     # Build timeline items from messages
     timeline_items: List[TimelineItem] = []
+    sender_names = await _sender_name_map(db, [msg.user_id for msg in messages])
     
     for msg in messages:
         timeline_items.append(TimelineItem(
             item_type="message",
             id=msg.id,
             created_at=msg.created_at,
-            message=WhatsAppMessageResponse(
-                id=msg.id,
-                lead_id=msg.lead_id,
-                user_id=msg.user_id,
-                direction=msg.direction.value,
-                from_number=msg.from_number,
-                to_number=msg.to_number,
-                body=msg.body,
-                status=msg.status.value,
-                is_read=msg.is_read,
-                created_at=msg.created_at,
-                sent_at=msg.sent_at,
-                delivered_at=msg.delivered_at,
-                media_urls=msg.media_urls or [],
-                media_content_types=msg.media_content_types or [],
-            ),
+            message=_message_response(msg, sender_names),
         ))
 
     for call in calls:
@@ -1305,6 +1490,12 @@ async def send_whatsapp_to_lead(
                                 "delivered_at": wa_log.delivered_at.isoformat() if wa_log.delivered_at else None,
                                 "media_urls": wa_log.media_urls or [],
                                 "media_content_types": wa_log.media_content_types or [],
+                                "sender_name": (
+                                    f"{current_user.first_name or ''} {current_user.last_name or ''}".strip()
+                                    or current_user.email
+                                ),
+                                "estimated_cost_usd": float(wa_log.estimated_cost_usd) if wa_log.estimated_cost_usd is not None else None,
+                                "pricing_category": wa_log.pricing_category,
                             },
                         }
                     }
@@ -1320,13 +1511,13 @@ async def send_whatsapp_to_lead(
                     str(lead.id),
                     str(lead.dealership_id),
                     "assigned",
-                    {"assigned_to": str(current_user.id), "assigned_by": "auto_whatsapp_reply"}
+                    {"assigned_to": str(current_user.id), "assigned_by": "whatsapp_reply"}
                 )
                 await emit_badges_refresh(unassigned=True)
             except Exception as e:
                 logger.warning("lead:updated broadcast for auto-assign failed: %s", e)
         
-        return SendWhatsAppResponse(success=True, message_id=wa_log.id)
+        return SendWhatsAppResponse(success=True, message_id=wa_log.id, **_cost_fields(wa_log))
     return SendWhatsAppResponse(
         success=False,
         error=error,
@@ -1818,6 +2009,17 @@ async def send_whatsapp_media_to_lead(
     if current_user.role == UserRole.SALESPERSON and lead.assigned_to != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    service = get_whatsapp_conversation_service(db)
+    if lead.customer_id:
+        blocked = await service._opt_out_block(lead.customer_id)
+        if blocked:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=blocked)
+    if not await service.is_within_whatsapp_session_window(lead_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Outside the 24-hour WhatsApp session window. Send a template message instead.",
+        )
+
     effective = await get_effective_twilio_config(db, lead.dealership_id)
     if not effective.is_whatsapp_ready():
         raise HTTPException(
@@ -1900,6 +2102,7 @@ async def send_whatsapp_media_to_lead(
             is_read=True,
         )
         db.add(wa_log)
+        await service._stamp_outbound_cost(wa_log, lead.phone, "service", True)
         await db.commit()
         await db.refresh(wa_log)
 
@@ -1930,6 +2133,12 @@ async def send_whatsapp_media_to_lead(
                                 "delivered_at": wa_log.delivered_at.isoformat() if wa_log.delivered_at else None,
                                 "media_urls": wa_log.media_urls or [],
                                 "media_content_types": wa_log.media_content_types or [],
+                                "sender_name": (
+                                    f"{current_user.first_name or ''} {current_user.last_name or ''}".strip()
+                                    or current_user.email
+                                ),
+                                "estimated_cost_usd": float(wa_log.estimated_cost_usd) if wa_log.estimated_cost_usd is not None else None,
+                                "pricing_category": wa_log.pricing_category,
                             },
                         }
                     }
@@ -1937,7 +2146,7 @@ async def send_whatsapp_media_to_lead(
             except Exception as e:
                 logger.warning("whatsapp:sent media broadcast failed: %s", e)
 
-        return SendWhatsAppResponse(success=True, message_id=wa_log.id)
+        return SendWhatsAppResponse(success=True, message_id=wa_log.id, **_cost_fields(wa_log))
 
     except Exception as e:
         logger.error(f"Failed to send WhatsApp media: {e}")

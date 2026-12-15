@@ -10,7 +10,7 @@ Active jobs only:
 - Missed appointment detection (every 30 minutes)
 - Partner lead routing retry (every 2 minutes)
 
-IMAP email sync and WhatsApp bulk/auto workers are intentionally not scheduled.
+IMAP email sync and the WhatsApp bulk worker are intentionally not scheduled.
 """
 import logging
 from datetime import datetime, timedelta
@@ -47,7 +47,7 @@ def setup_scheduler():
     scheduler = get_scheduler()
 
     # Remove jobs we no longer want (survives replace_existing if ids change across deploys)
-    for obsolete_id in ("email_sync", "whatsapp_bulk_sends", "auto_whatsapp_worker"):
+    for obsolete_id in ("email_sync", "whatsapp_bulk_sends"):
         if scheduler.get_job(obsolete_id):
             scheduler.remove_job(obsolete_id)
             logger.info("Removed obsolete scheduler job: %s", obsolete_id)
@@ -201,7 +201,7 @@ def setup_scheduler():
     logger.info("  - Partner lead routing retry (every 2 minutes)")
     logger.info("  - CRM search backfill (every 24 hours, Azure only)")
     logger.info("  - Move call recordings off Twilio onto Azure (every 10 minutes)")
-    logger.info("  - DISABLED: IMAP email sync, WhatsApp bulk, Auto WhatsApp worker")
+    logger.info("  - DISABLED: IMAP email sync, WhatsApp bulk worker")
 
 
 def start_scheduler():

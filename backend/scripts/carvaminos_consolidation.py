@@ -187,36 +187,6 @@ def _collapse_configs(conn, cid: str) -> None:
         )
 
 
-def _collapse_auto_whatsapp(conn, cid: str) -> None:
-    best = conn.execute(text("""
-        SELECT id FROM auto_whatsapp_profiles ORDER BY created_at DESC LIMIT 1
-    """)).fetchone()
-    if not best:
-        return
-    keep_id = str(best[0])
-    conn.execute(text("""
-        DELETE FROM auto_whatsapp_job_logs
-        WHERE job_id IN (
-            SELECT j.id FROM auto_whatsapp_jobs j
-            WHERE j.dealership_id IN (
-                SELECT dealership_id FROM auto_whatsapp_profiles WHERE id != :keep_id
-            )
-        )
-    """), {"keep_id": keep_id})
-    conn.execute(text("""
-        DELETE FROM auto_whatsapp_jobs
-        WHERE dealership_id IN (
-            SELECT dealership_id FROM auto_whatsapp_profiles WHERE id != :keep_id
-        )
-    """), {"keep_id": keep_id})
-    conn.execute(text("DELETE FROM auto_whatsapp_profiles WHERE id != :keep_id"), {"keep_id": keep_id})
-    conn.execute(
-        text("UPDATE auto_whatsapp_profiles SET dealership_id = :cid WHERE id = :keep_id"),
-        {"cid": cid, "keep_id": keep_id},
-    )
-    conn.execute(text("UPDATE auto_whatsapp_jobs SET dealership_id = :cid"), {"cid": cid})
-
-
 def run_consolidation(engine: Engine) -> str:
     from scripts.ensure_partner_schema import ensure_partner_schema
 
@@ -233,7 +203,6 @@ def run_consolidation(engine: Engine) -> str:
 
         print("Step 2: Config tables")
         _collapse_configs(conn, cid)
-        _collapse_auto_whatsapp(conn, cid)
         _commit_step(conn, "Configs collapsed")
 
         print("Step 3: BDC access + users")
@@ -243,9 +212,9 @@ def run_consolidation(engine: Engine) -> str:
 
         data_tables = [
             "leads", "activities", "call_logs", "sms_logs",
-            "whatsapp_logs", "whatsapp_messages", "whatsapp_bulk_sends",
+            "whatsapp_logs", "whatsapp_bulk_sends",
             "appointments", "tasks", "guests", "email_templates",
-            "whatsapp_templates", "whatsapp_connections", "stips_categories",
+            "whatsapp_templates", "stips_categories",
             "campaign_mappings", "eligibility_criteria", "eligibility_assessment",
             "ai_outbound_calls", "ai_conversations", "lead_credit_applications",
             "showroom_visits",

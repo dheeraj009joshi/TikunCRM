@@ -18,11 +18,19 @@ from app.services.dealership_twilio_config_service import (
     normalize_twilio_to_number,
 )
 from app.models.whatsapp_log import WhatsAppLog, WhatsAppDirection, WhatsAppStatus
+from app.models.whatsapp_template import WhatsAppTemplate
 from app.models.lead import Lead, LeadSource
 from app.models.customer import Customer
 from app.models.activity import ActivityType
 from app.services.whatsapp_service import whatsapp_service
 from app.services.lead_stage_service import LeadStageService
+from app.services.whatsapp_pricing import TWILIO_FAILED_FEE, quote_outbound
+
+WHATSAPP_OPT_OUT = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "OPTOUT"}
+WHATSAPP_OPT_IN = {"START", "UNSTOP"}
+WHATSAPP_OPT_OUT_MESSAGE = (
+    "This customer replied STOP on WhatsApp. They can't be messaged until they reply START."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +40,42 @@ class WhatsAppConversationService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def _opt_out_block(self, customer_id: Optional[UUID]) -> Optional[str]:
+        if not customer_id:
+            return None
+        customer = await self.db.get(Customer, customer_id)
+        if customer and customer.whatsapp_opted_out:
+            return WHATSAPP_OPT_OUT_MESSAGE
+        return None
+
+    async def _apply_inbound_keyword(self, customer: Optional[Customer], body: str) -> None:
+        if customer is None:
+            return
+        keyword = (body or "").strip().upper()
+        if keyword in WHATSAPP_OPT_OUT:
+            customer.whatsapp_opted_out = True
+            customer.whatsapp_opted_out_at = utc_now()
+        elif keyword in WHATSAPP_OPT_IN and customer.whatsapp_opted_out:
+            customer.whatsapp_opted_out = False
+            customer.whatsapp_opted_out_at = None
+
+    async def _stamp_outbound_cost(
+        self,
+        wa_log: WhatsAppLog,
+        to_number: str,
+        category: str,
+        within_window: bool,
+    ) -> None:
+        quote = await quote_outbound(
+            self.db,
+            to_number,
+            category,
+            within_window,
+            from_number=wa_log.from_number,
+        )
+        wa_log.pricing_category = quote.category
+        wa_log.estimated_cost_usd = quote.total_usd
 
     async def find_customer_by_phone(self, phone: str) -> Optional[Customer]:
         """Normalize and find customer by phone."""
@@ -120,6 +164,10 @@ class WhatsAppConversationService:
             if customer:
                 customer_id = customer.id
 
+        blocked = await self._opt_out_block(customer_id)
+        if blocked:
+            return False, None, blocked
+
         effective = await get_effective_twilio_config(self.db, dealership_id)
         if not effective.is_whatsapp_ready():
             return False, None, "WhatsApp not configured for this dealership"
@@ -141,6 +189,7 @@ class WhatsAppConversationService:
             sent_at=utc_now()
         )
         self.db.add(wa_log)
+        await self._stamp_outbound_cost(wa_log, formatted, "service", True)
         await self.db.flush()
 
         status_callback_url = f"{settings.backend_url.rstrip('/')}/api/v1/webhooks/twilio/whatsapp/status"
@@ -211,6 +260,21 @@ class WhatsAppConversationService:
             if customer:
                 customer_id = customer.id
 
+        blocked = await self._opt_out_block(customer_id)
+        if blocked:
+            return False, None, blocked
+
+        template_row = (
+            await self.db.execute(
+                select(WhatsAppTemplate).where(WhatsAppTemplate.content_sid == content_sid)
+            )
+        ).scalar_one_or_none()
+        if template_row and template_row.approval_status not in (None, "", "approved", "unknown"):
+            return False, None, f"Template is {template_row.approval_status} and cannot be sent"
+        template_category = (template_row.category or "utility").lower() if template_row else "utility"
+        if template_row and template_row.body and not template_name:
+            template_name = template_row.name
+
         effective = await get_effective_twilio_config(self.db, dealership_id)
         if not effective.is_whatsapp_ready():
             return False, None, "WhatsApp not configured for this dealership"
@@ -219,6 +283,11 @@ class WhatsAppConversationService:
             body_display = f"[Template: {template_name}]"
         else:
             body_display = f"[Template {content_sid[:12]}...]" if len(content_sid) > 12 else f"[Template {content_sid}]"
+        if template_row and template_row.body:
+            rendered = template_row.body
+            for key, value in (content_variables or {}).items():
+                rendered = rendered.replace(f"{{{{{key}}}}}", value or "")
+            body_display = rendered
         wa_from = normalize_twilio_to_number(effective.whatsapp_from_number)
         if not wa_from:
             wa_from = (effective.whatsapp_from_number or "").strip()
@@ -236,6 +305,10 @@ class WhatsAppConversationService:
             sent_at=utc_now(),
         )
         self.db.add(wa_log)
+        within_window = False
+        if lead_id:
+            within_window, _ = await self.get_session_window_state(lead_id)
+        await self._stamp_outbound_cost(wa_log, formatted, template_category, within_window)
         await self.db.flush()
 
         status_callback_url = f"{settings.backend_url.rstrip('/')}/api/v1/webhooks/twilio/whatsapp/status"
@@ -348,6 +421,10 @@ class WhatsAppConversationService:
             is_read=False
         )
         self.db.add(wa_log)
+        await self._apply_inbound_keyword(customer if customer else None, body)
+        if lead and lead.customer_id and customer is None:
+            linked = await self.db.get(Customer, lead.customer_id)
+            await self._apply_inbound_keyword(linked, body)
         await self.db.flush()
         
         if lead:
@@ -505,6 +582,10 @@ class WhatsAppConversationService:
             wa_log.status = new_status
         if new_status == WhatsAppStatus.DELIVERED:
             wa_log.delivered_at = utc_now()
+        if new_status in (WhatsAppStatus.DELIVERED, WhatsAppStatus.READ) and wa_log.delivered_cost_usd is None:
+            wa_log.delivered_cost_usd = wa_log.estimated_cost_usd
+        if new_status == WhatsAppStatus.FAILED:
+            wa_log.delivered_cost_usd = TWILIO_FAILED_FEE
         if error_code:
             wa_log.error_code = error_code
         if error_message:

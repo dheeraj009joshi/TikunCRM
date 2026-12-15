@@ -30,8 +30,6 @@ const SEGMENT_LABELS: Record<string, string> = {
     calls: "Calls",
     inbox: "Inbox",
     communications: "Communications",
-    "auto-whatsapp": "Auto WhatsApp",
-    jobs: "Jobs",
     team: "Team",
     "team-activity": "Team Activity",
     integrations: "Integrations",

@@ -3,10 +3,11 @@ WhatsApp Log Model - Twilio WhatsApp Message Records
 """
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, Boolean, TypeDecorator
+from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text, Boolean, TypeDecorator
 from sqlalchemy.dialects.postgresql import UUID, JSONB, ENUM
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -172,6 +173,9 @@ class WhatsAppLog(Base):
         default=False,
         nullable=False
     )
+    pricing_category: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    estimated_cost_usd: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    delivered_cost_usd: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,

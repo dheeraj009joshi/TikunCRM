@@ -21,6 +21,8 @@ export interface SendWhatsAppResponse {
   message_id?: string;
   error?: string;
   error_code?: string;
+  estimated_cost_usd?: number | null;
+  pricing_category?: string | null;
 }
 
 export interface WhatsAppMessage {
@@ -38,6 +40,9 @@ export interface WhatsAppMessage {
   delivered_at: string | null;
   media_urls?: string[];
   media_content_types?: string[];
+  sender_name?: string | null;
+  estimated_cost_usd?: number | null;
+  pricing_category?: string | null;
 }
 
 /** Get the proxied URL for a WhatsApp media item */
@@ -91,6 +96,19 @@ export interface WhatsAppLeadSearchItem {
 export interface SessionWindowResponse {
   within_window: boolean;
   last_inbound_at: string | null;
+  window_closes_at?: string | null;
+  opted_out?: boolean;
+  session_estimate_usd?: number | null;
+  session_pricing_label?: string | null;
+}
+
+export interface WhatsAppQuote {
+  sendable: boolean;
+  category: string;
+  within_window: boolean;
+  estimated_cost_usd: number;
+  label: string;
+  detail?: string | null;
 }
 
 export interface WhatsAppTemplateItem {
@@ -99,6 +117,13 @@ export interface WhatsAppTemplateItem {
   name: string;
   variable_names: string[];
   dealership_id?: string | null;
+  body?: string | null;
+  language?: string | null;
+  category?: string | null;
+  approval_status?: string | null;
+  rejection_reason?: string | null;
+  content_type?: string | null;
+  last_synced_at?: string | null;
 }
 
 export interface WhatsAppTemplatesListResponse {
@@ -292,9 +317,27 @@ class WhatsAppService {
     return response.data;
   }
 
-  async listTemplates(): Promise<WhatsAppTemplateItem[]> {
-    const response = await apiClient.get<WhatsAppTemplatesListResponse>("/whatsapp/templates");
+  async listTemplates(approvedOnly = false): Promise<WhatsAppTemplateItem[]> {
+    const response = await apiClient.get<WhatsAppTemplatesListResponse>("/whatsapp/templates", {
+      params: approvedOnly ? { approved_only: true } : undefined,
+    });
     return response.data.items;
+  }
+
+  async syncTemplates(): Promise<WhatsAppTemplateItem[]> {
+    const response = await apiClient.post<WhatsAppTemplatesListResponse>("/whatsapp/templates/sync");
+    return response.data.items;
+  }
+
+  async quoteTemplate(leadId: string, contentSid: string): Promise<WhatsAppQuote> {
+    const response = await apiClient.get<WhatsAppQuote>(`/whatsapp/conversations/${leadId}/quote`, {
+      params: { content_sid: contentSid },
+    });
+    return response.data;
+  }
+
+  async sendTyping(leadId: string): Promise<void> {
+    await apiClient.post(`/whatsapp/conversations/${leadId}/typing`);
   }
 
   async getTemplate(templateId: string): Promise<WhatsAppTemplateItem> {

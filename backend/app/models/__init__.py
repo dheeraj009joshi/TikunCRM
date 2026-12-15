@@ -39,16 +39,8 @@ from app.models.campaign_extensions import (
     MetaAdCreative,
 )
 from app.models.lead_campaign import LeadCampaign
-from app.models.whatsapp_message import WhatsAppMessage, WhatsAppBulkSend, WhatsAppConnection, WhatsAppChannel
+from app.models.whatsapp_message import WhatsAppBulkSend
 from app.models.ai_outbound_call import AiOutboundCall
-from app.models.auto_whatsapp import (
-    AutoWhatsAppProfile,
-    AutoWhatsAppJob,
-    AutoWhatsAppJobLog,
-    AutoWhatsAppProfileStatus,
-    AutoWhatsAppJobStatus,
-    AutoWhatsAppLogAction,
-)
 from app.models.eligibility import (
     EligibilityCriterion,
     EligibilityAssessment,
@@ -134,17 +126,8 @@ __all__ = [
     "CampaignNote",
     "MatchType",
     "LeadCampaign",
-    "WhatsAppMessage",
     "WhatsAppBulkSend",
-    "WhatsAppConnection",
-    "WhatsAppChannel",
     "AiOutboundCall",
-    "AutoWhatsAppProfile",
-    "AutoWhatsAppJob",
-    "AutoWhatsAppJobLog",
-    "AutoWhatsAppProfileStatus",
-    "AutoWhatsAppJobStatus",
-    "AutoWhatsAppLogAction",
     "EligibilityCriterion",
     "EligibilityAssessment",
     "EligibilityAssessmentItem",

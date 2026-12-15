@@ -4,9 +4,10 @@ Templates are created and approved in Twilio Content Template Builder; this tabl
 metadata for the app UI (picker + variable inputs).
 """
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +36,16 @@ class WhatsAppTemplate(Base):
         default=list,
         nullable=False,
     )  # e.g. ["1", "2"]
+    body: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    language: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    approval_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     dealership_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("dealerships.id", ondelete="CASCADE"),

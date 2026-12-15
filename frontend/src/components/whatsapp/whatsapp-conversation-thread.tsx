@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog";
-import { format, isToday, isYesterday } from "date-fns";
+import { format, formatDistanceToNow, isToday, isYesterday } from "date-fns";
 import { Loader2, ArrowLeft, FileText, Phone, ChevronDown, Pencil, ExternalLink, UserPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,9 @@ import { CallRecordingCard } from "./call-recording-card";
 import { MessageComposer } from "@/components/sms/message-composer";
 import {
   WhatsAppMessage,
+  WhatsAppQuote,
   WhatsAppTemplateItem,
+  SessionWindowResponse,
   TimelineItem,
   whatsappService,
 } from "@/services/whatsapp-service";
@@ -63,6 +65,9 @@ interface WsMessagePayload {
     delivered_at: string | null;
     media_urls?: string[];
     media_content_types?: string[];
+    sender_name?: string | null;
+    estimated_cost_usd?: number | null;
+    pricing_category?: string | null;
   };
 }
 
@@ -118,10 +123,9 @@ export function WhatsAppConversationThread({
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplateItem | null>(null);
   const [templateVariables, setTemplateVariables] = useState<Record<string, string>>({});
   const [sendingTemplate, setSendingTemplate] = useState(false);
-  const [sessionWindow, setSessionWindow] = useState<{
-    within_window: boolean;
-    last_inbound_at: string | null;
-  } | null>(null);
+  const [templateQuote, setTemplateQuote] = useState<WhatsAppQuote | null>(null);
+  const [sessionWindow, setSessionWindow] = useState<SessionWindowResponse | null>(null);
+  const lastTypingAtRef = useRef(0);
   const [isVoiceRecording, setIsVoiceRecording] = useState(false);
 
   // Lead edit modal state
@@ -190,12 +194,9 @@ export function WhatsAppConversationThread({
   const loadSessionWindow = useCallback(async () => {
     try {
       const sw = await whatsappService.getSessionWindow(leadId);
-      setSessionWindow({
-        within_window: sw.within_window,
-        last_inbound_at: sw.last_inbound_at ?? null,
-      });
+      setSessionWindow(sw);
     } catch {
-      setSessionWindow({ within_window: false, last_inbound_at: null });
+      setSessionWindow({ within_window: false, last_inbound_at: null, opted_out: false });
     }
   }, [leadId]);
 
@@ -357,6 +358,9 @@ export function WhatsAppConversationThread({
           delivered_at: data.message.delivered_at,
           media_urls: data.message.media_urls || [],
           media_content_types: data.message.media_content_types || [],
+          sender_name: data.message.sender_name,
+          estimated_cost_usd: data.message.estimated_cost_usd,
+          pricing_category: data.message.pricing_category,
         };
         const newItem: TimelineItem = {
           item_type: "message",
@@ -409,6 +413,9 @@ export function WhatsAppConversationThread({
           delivered_at: data.message.delivered_at,
           media_urls: data.message.media_urls || [],
           media_content_types: data.message.media_content_types || [],
+          sender_name: data.message.sender_name,
+          estimated_cost_usd: data.message.estimated_cost_usd,
+          pricing_category: data.message.pricing_category,
         };
         const newItem: TimelineItem = {
           item_type: "message",
@@ -628,7 +635,17 @@ export function WhatsAppConversationThread({
   }, [hasMore, loadingMore, initialLoading, loadMoreMessages]);
 
   const freeFormAllowed =
-    sessionWindow !== null && sessionWindow.within_window;
+    sessionWindow !== null && sessionWindow.within_window && !sessionWindow.opted_out;
+  const myName =
+    `${currentUser?.first_name || ""} ${currentUser?.last_name || ""}`.trim() || null;
+
+  const handleTyping = useCallback((isTyping: boolean) => {
+    if (!isTyping || !freeFormAllowed) return;
+    const now = Date.now();
+    if (now - lastTypingAtRef.current < 20000) return;
+    lastTypingAtRef.current = now;
+    void whatsappService.sendTyping(leadId);
+  }, [freeFormAllowed, leadId]);
 
   // Generate temporary ID for optimistic updates
   const generateTempId = () => `temp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -646,6 +663,7 @@ export function WhatsAppConversationThread({
       from_number: "",
       to_number: leadPhone || "",
       body,
+      sender_name: myName,
       status: "sending",
       is_read: true,
       created_at: new Date().toISOString(),
@@ -735,7 +753,7 @@ export function WhatsAppConversationThread({
 
   const loadTemplates = useCallback(async () => {
     try {
-      const list = await whatsappService.listTemplates();
+      const list = await whatsappService.listTemplates(true);
       setTemplates(list);
       setSelectedTemplate(null);
       setTemplateVariables({});
@@ -751,6 +769,24 @@ export function WhatsAppConversationThread({
   useEffect(() => {
     if (templateModalOpen) loadTemplates();
   }, [templateModalOpen, loadTemplates]);
+
+  useEffect(() => {
+    if (!selectedTemplate) {
+      setTemplateQuote(null);
+      return;
+    }
+    let cancelled = false;
+    whatsappService.quoteTemplate(leadId, selectedTemplate.content_sid)
+      .then((quote) => {
+        if (!cancelled) setTemplateQuote(quote);
+      })
+      .catch(() => {
+        if (!cancelled) setTemplateQuote(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leadId, selectedTemplate]);
 
   const handleSendTemplate = async () => {
     if (!selectedTemplate) return;
@@ -1060,13 +1096,31 @@ export function WhatsAppConversationThread({
 
       {/* Composer - dark bar */}
       <div className="border-t border-[#2a3942] bg-[#202c33] px-2 py-2">
-        {!sessionWindowLoading && !freeFormAllowed && (
+        {sessionWindow?.opted_out && (
+          <div
+            className="mb-2 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-200"
+            role="status"
+          >
+            This customer replied STOP. WhatsApp is blocked until they reply START.
+          </div>
+        )}
+        {!sessionWindowLoading && !sessionWindow?.opted_out && !sessionWindow?.within_window && (
           <div
             className="mb-2 rounded-md border border-[#3b4a54] bg-[#0b141a]/80 px-3 py-2 text-xs text-[#8696a0]"
             role="status"
           >
-            24-hour window closed. Use template to message.
+            24-hour window closed. Send an approved template.
           </div>
+        )}
+        {!sessionWindowLoading && freeFormAllowed && (
+          <p className="mb-1 px-1 text-[11px] text-[#8696a0]">
+            {sessionWindow?.window_closes_at
+              ? `Window closes ${formatDistanceToNow(new Date(sessionWindow.window_closes_at), { addSuffix: true })}`
+              : "Window open"}
+            {sessionWindow?.session_estimate_usd != null
+              ? ` · est. $${sessionWindow.session_estimate_usd.toFixed(4)} per message`
+              : ""}
+          </p>
         )}
         <div className="flex items-center gap-1.5">
           {/* Hide other inputs when voice recording is active */}
@@ -1074,7 +1128,7 @@ export function WhatsAppConversationThread({
             <>
               <MediaUploadButton
                 leadId={leadId}
-                disabled={sessionWindowLoading}
+                disabled={sessionWindowLoading || !freeFormAllowed}
                 onMediaSent={loadConversation}
                 onOptimisticSend={(tempId, contentType, caption) => {
                   const optimisticMessage: WhatsAppMessage = {
@@ -1085,6 +1139,7 @@ export function WhatsAppConversationThread({
                     from_number: "",
                     to_number: leadPhone || "",
                     body: caption || "",
+                    sender_name: myName,
                     status: "sending",
                     is_read: true,
                     created_at: new Date().toISOString(),
@@ -1137,6 +1192,7 @@ export function WhatsAppConversationThread({
                     : "bg-[#00a884] hover:bg-[#00a884]/90 text-white"
                 )}
                 onClick={() => setTemplateModalOpen(true)}
+                disabled={!!sessionWindow?.opted_out}
                 title="Send template"
               >
                 <FileText className="h-5 w-5" />
@@ -1144,6 +1200,7 @@ export function WhatsAppConversationThread({
               <div className="flex-1 min-w-0">
                 <MessageComposer
                   onSend={handleSend}
+                  onTypingChange={handleTyping}
                   disabled={sessionWindowLoading || !freeFormAllowed}
                   placeholder={
                     sessionWindowLoading
@@ -1159,7 +1216,7 @@ export function WhatsAppConversationThread({
           )}
           <VoiceRecorder
             leadId={leadId}
-            disabled={sessionWindowLoading}
+            disabled={sessionWindowLoading || !freeFormAllowed}
             onVoiceSent={loadConversation}
             onRecordingStateChange={setIsVoiceRecording}
             onOptimisticSend={(tempId, duration) => {
@@ -1172,6 +1229,7 @@ export function WhatsAppConversationThread({
                 from_number: "",
                 to_number: leadPhone || "",
                 body: "",
+                sender_name: myName,
                 status: "sending",
                 is_read: true,
                 created_at: new Date().toISOString(),
@@ -1244,12 +1302,20 @@ export function WhatsAppConversationThread({
                   <SelectItem value={TEMPLATE_SELECT_NONE}>Select a template…</SelectItem>
                   {templates.map((t) => (
                     <SelectItem key={t.id} value={t.id}>
-                      {t.name}
+                      {t.name}{t.category ? ` · ${t.category}` : ""}{t.language ? ` · ${t.language}` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
+            {selectedTemplate?.body && (
+              <p className="rounded-md bg-[#0b141a] px-3 py-2 text-sm whitespace-pre-wrap text-[#e9edef]">
+                {selectedTemplate.body}
+              </p>
+            )}
+            {templateQuote && (
+              <p className="text-xs text-[#8696a0]">{templateQuote.label}</p>
+            )}
             {selectedTemplate &&
               selectedTemplate.variable_names.length > 0 && (
                 <div className="space-y-2">
@@ -1286,10 +1352,14 @@ export function WhatsAppConversationThread({
               <Button
                 type="button"
                 onClick={handleSendTemplate}
-                disabled={!selectedTemplate || sendingTemplate}
+                disabled={!selectedTemplate || sendingTemplate || templateQuote?.sendable === false}
                 className="w-full sm:w-auto shrink-0 bg-[#00a884] hover:bg-[#00a884]/90 text-white"
               >
-                {sendingTemplate ? "Sending…" : "Send template"}
+                {sendingTemplate
+                  ? "Sending…"
+                  : templateQuote
+                    ? `Send · $${templateQuote.estimated_cost_usd.toFixed(4)}`
+                    : "Send template"}
               </Button>
             </div>
           </div>
