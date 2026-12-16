@@ -532,7 +532,13 @@ async def process_inbound(
         if reply:
             replied = await _send(db, lead, state, channel, reply, template=False, actor_id=actor_id)
             if replied:
-                await _send_chosen_photos(db, lead, state, channel, lot, payload.get("photos") or [], actor_id)
+                from app.services.partner_inventory import photos_to_send
+
+                await _send_chosen_photos(
+                    db, lead, state, channel, lot,
+                    photos_to_send(transcript, reply, lot, payload.get("photos") or []),
+                    actor_id,
+                )
     await _apply_stage(
         db,
         lead,

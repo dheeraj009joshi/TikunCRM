@@ -13,6 +13,7 @@ from app.services.partner_inventory import (
     discussed_models,
     lot_fallback_reply,
     normalize_vehicle,
+    photos_to_send,
     reply_matches_lot,
     shopper_request,
     stated_place,
@@ -258,6 +259,14 @@ def test_the_latest_message_is_read_as_an_answer_to_the_previous_question():
     assert any("gas saver" in item.lower() for item in brief["already_said"])
     assert brief["cars_in_play"] == ["Corolla", "Civic"]
     assert "Do not ask that question again" in brief["how_to_answer"]
+
+
+def test_asking_for_photos_attaches_the_saved_picture_even_if_the_model_forgets_the_url():
+    lot = {"matches": [{"year": 2018, "model": "Tacoma", "photo": "https://photos.example/tacoma.jpg", "price": 24949}]}
+    assert photos_to_send("Customer: I want to see the photos", "Here are the photos of the 2018 Tacoma.", lot, []) == [
+        "https://photos.example/tacoma.jpg"
+    ]
+    assert photos_to_send("Customer: Hello", "Hi, what are you looking for?", lot, []) == []
 
 
 def test_a_stated_budget_drops_the_cars_above_it():

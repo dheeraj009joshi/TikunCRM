@@ -270,7 +270,13 @@ def customer_turn(transcript: str) -> dict[str, bool]:
         "hello": bool(re.match(r"^(hi|hello|hey|hola|yo|sup)[!.?\s]*$", latest)),
         "identity": bool(re.search(r"who are you|who is this|who am i|what is this|^\?+$", latest)),
         "why_brand": "why" in latest and any(re.search(rf"\b{re.escape(token)}\b", latest) for token in _MAKES),
-        "pictures": bool(re.search(r"\b(pic|pics|picture|pictures|photo|photos|image|images|foto|fotos)\b", latest)),
+        "pictures": bool(re.search(
+            r"\b(pic|pics|picture|pictures|photo|photos|image|images|foto|fotos|resend)\b",
+            latest,
+        )) or (
+            ("receiv" in latest or "didn't get" in latest or "didnt get" in latest)
+            and any(word in latest for word in ("not ", "don't", "dont", "didn't", "didnt", "no "))
+        ),
         "cheaper": any(phrase in latest for phrase in (
             "too high", "more high", "more heigh", "higher", "heigher", "heign",
             "expensive", "cheaper", "want low", "price is high", "price is heigh",
@@ -455,6 +461,26 @@ def direct_customer_reply(transcript: str, lot: dict[str, Any], language: Option
             return "Buscas algo confiable que gaste poca gasolina. ¿En qué zona estás? Reviso lo que sí tenemos más cerca."
         return "You want something reliable that saves gas. Which area are you in? I'll check the closest cars we actually have."
     return None
+
+
+def photos_to_send(transcript: str, reply: Optional[str], lot: dict[str, Any], chosen: list[str]) -> list[str]:
+    """Pictures to attach. The model often says it sent them and leaves the list empty."""
+    cars = [car for car in (lot.get("matches") or []) if isinstance(car.get("photo"), str) and str(car["photo"]).startswith("https://")]
+    allowed = {car["photo"] for car in cars}
+    picked = [url for url in chosen if url in allowed]
+    if picked:
+        return picked[:3]
+    asked = customer_turn(transcript)["pictures"]
+    claims = bool(re.search(r"\b(photo|photos|picture|pictures|image|images)\b", (reply or "").lower()))
+    if not asked and not claims:
+        return []
+    low = (reply or "").lower()
+    named = [
+        car["photo"] for car in cars
+        if (car.get("model") and str(car["model"]).lower() in low)
+        or (car.get("year") and str(car["year"]) in low)
+    ]
+    return (named or [car["photo"] for car in cars])[:3]
 
 
 def cars_near_reply(lot: dict[str, Any], language: Optional[str] = None) -> Optional[str]:
