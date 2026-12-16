@@ -6,6 +6,7 @@ customer asks about that exact car.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -17,7 +18,8 @@ from urllib.parse import urljoin, urlparse
 from uuid import UUID
 
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timezone import utc_now
@@ -1771,6 +1773,31 @@ def _public_vehicle(row: dict[str, Any]) -> dict[str, Any]:
 
 
 BODY_FILTERS = ("suv", "truck", "sedan", "van")
+CAR_BODIES = ("sedan", "coupe", "hatchback", "wagon")
+CONDITION_FILTERS = ("new", "used", "cpo")
+
+
+def body_match_values(body: Optional[str]) -> Optional[tuple[str, ...]]:
+    """Car includes sedan, coupe, hatchback, and wagon. The other chips are one style."""
+    if body == "sedan":
+        return CAR_BODIES
+    if body in ("suv", "truck", "van"):
+        return (body,)
+    return None
+
+
+def body_chip(style: Optional[str]) -> Optional[str]:
+    if style in CAR_BODIES:
+        return "sedan"
+    if style in ("suv", "truck", "van"):
+        return style
+    return None
+
+
+def pretty_make(name: Optional[str]) -> str:
+    text = (name or "").strip()
+    special = {"bmw": "BMW", "gmc": "GMC", "ram": "Ram"}
+    return special.get(text.lower(), text.title())
 
 
 async def _minutes_by_store(db: AsyncSession, postal_code: Optional[str]) -> dict[str, dict[str, Any]]:
@@ -1797,6 +1824,44 @@ async def _minutes_by_store(db: AsyncSession, postal_code: Optional[str]) -> dic
     return found
 
 
+async def _facet_rows(stmt):
+    from app.db.database import get_background_session_maker
+
+    async with get_background_session_maker()() as extra:
+        return (await extra.execute(stmt)).all()
+
+
+def _inventory_order(sort: str, drive: dict[str, dict[str, Any]]):
+    price_asc = PartnerVehicle.price.asc().nulls_last()
+    if sort == "price_desc":
+        return [PartnerVehicle.price.desc().nulls_last()]
+    if sort == "year":
+        return [PartnerVehicle.year.desc().nulls_last(), price_asc]
+    if sort == "mileage":
+        return [PartnerVehicle.mileage.asc().nulls_last(), price_asc]
+    if sort == "nearest" and drive:
+        whens = [
+            (PartnerVehicle.partner_store_id == UUID(store_id), int(row["minutes"]))
+            for store_id, row in drive.items()
+            if row.get("minutes") is not None
+        ]
+        if whens:
+            return [case(*whens, else_=10**9), price_asc]
+    return [price_asc]
+
+
+def _condition_clause(condition: str):
+    """Used is pre-owned and not certified. Certified is its own chip."""
+    if condition == "new":
+        return PartnerVehicle.condition == "new"
+    if condition == "cpo":
+        return or_(
+            PartnerVehicle.condition == "cpo",
+            and_(PartnerVehicle.condition == "used", PartnerVehicle.certified.is_(True)),
+        )
+    return and_(PartnerVehicle.condition == "used", PartnerVehicle.certified.is_(False))
+
+
 def _inventory_filters(
     *,
     window_ids: Optional[list[UUID]],
@@ -1810,8 +1875,11 @@ def _inventory_filters(
     mileage_max: Optional[int],
     query: Optional[str],
     condition: Optional[str],
+    make: Optional[str],
     skip_body: bool = False,
     skip_store: bool = False,
+    skip_condition: bool = False,
+    skip_make: bool = False,
 ):
     clauses = [
         PartnerStore.is_active.is_(True),
@@ -1821,8 +1889,13 @@ def _inventory_filters(
         clauses.append(PartnerVehicle.partner_store_id.in_(window_ids or []))
     if selected_store is not None and not skip_store:
         clauses.append(PartnerVehicle.partner_store_id == selected_store)
-    if body in BODY_FILTERS and not skip_body:
-        clauses.append(PartnerVehicle.body_style == body)
+    styles = body_match_values(body)
+    if styles and not skip_body:
+        clauses.append(PartnerVehicle.body_style.in_(styles))
+    if make and not skip_make:
+        clauses.append(func.lower(PartnerVehicle.make) == make.strip().lower())
+    if condition in CONDITION_FILTERS and not skip_condition:
+        clauses.append(_condition_clause(condition))
     if price_min is not None:
         clauses.append(PartnerVehicle.price >= price_min)
     if price_max is not None:
@@ -1835,8 +1908,6 @@ def _inventory_filters(
         clauses.append(PartnerVehicle.mileage >= mileage_min)
     if mileage_max is not None:
         clauses.append(PartnerVehicle.mileage <= mileage_max)
-    if condition in {"new", "used", "cpo"}:
-        clauses.append(PartnerVehicle.condition == condition)
     terms = [part.strip() for part in re.split(r"[|,]", query or "") if part.strip()]
     if terms:
         term_clauses = []
@@ -1868,24 +1939,38 @@ async def search_inventory(
     store_id: Optional[UUID],
     query: Optional[str],
     condition: Optional[str],
+    make: Optional[str],
     sort: str,
     limit: int,
     offset: int,
 ) -> dict[str, Any]:
     """Cars a buyer can see, with drive time from their ZIP when we have one."""
     drive = await _minutes_by_store(db, postal_code)
+    from app.services.zip_distance import zip5
+
+    code = zip5(postal_code)
+    if code is None:
+        drive_status = "none"
+    elif drive:
+        drive_status = "ok"
+    else:
+        drive_status = "unavailable"
     window_ids: Optional[list[UUID]] = None
     if drive and max_minutes is not None:
         window_ids = [UUID(key) for key, row in drive.items() if row["minutes"] <= max_minutes]
+    empty = {
+        "total": 0,
+        "any_count": 0,
+        "store_count": 0,
+        "items": [],
+        "body_counts": {name: 0 for name in BODY_FILTERS},
+        "condition_counts": {name: 0 for name in CONDITION_FILTERS},
+        "makes": [],
+        "stores": [],
+        "drive_status": drive_status,
+    }
     if window_ids is not None and not window_ids:
-        return {
-            "total": 0,
-            "any_count": 0,
-            "store_count": 0,
-            "items": [],
-            "body_counts": {name: 0 for name in BODY_FILTERS},
-            "stores": [],
-        }
+        return empty
 
     shared = dict(
         window_ids=window_ids,
@@ -1899,13 +1984,61 @@ async def search_inventory(
         mileage_max=mileage_max,
         query=query,
         condition=condition,
+        make=make,
     )
-    rows = (
-        await db.execute(
-            select(PartnerVehicle, PartnerStore)
+    facet_task = asyncio.gather(
+        _facet_rows(
+            select(PartnerVehicle.body_style, func.count())
+            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
+            .where(*_inventory_filters(**shared, skip_body=True))
+            .group_by(PartnerVehicle.body_style)
+        ),
+        _facet_rows(
+            select(PartnerVehicle.condition, PartnerVehicle.certified, func.count())
+            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
+            .where(*_inventory_filters(**shared, skip_condition=True))
+            .group_by(PartnerVehicle.condition, PartnerVehicle.certified)
+        ),
+        _facet_rows(
+            select(func.lower(PartnerVehicle.make), func.count())
+            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
+            .where(*_inventory_filters(**shared, skip_make=True))
+            .group_by(func.lower(PartnerVehicle.make))
+        ),
+        _facet_rows(
+            select(PartnerVehicle.partner_store_id, PartnerStore.name, func.count())
+            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
+            .where(*_inventory_filters(**shared, skip_store=True))
+            .group_by(PartnerVehicle.partner_store_id, PartnerStore.name)
+        ),
+    )
+    joined = (
+        select(PartnerVehicle, PartnerStore)
+        .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
+        .where(*_inventory_filters(**shared))
+    )
+    total = int((
+        await db.scalar(
+            select(func.count())
+            .select_from(PartnerVehicle)
             .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
             .where(*_inventory_filters(**shared))
-            .limit(2000)
+        )
+    ) or 0)
+    rows = (
+        await db.execute(
+            joined.options(
+                defer(PartnerVehicle.source_document),
+                defer(PartnerVehicle.details),
+                defer(PartnerVehicle.features),
+                defer(PartnerVehicle.packages),
+                defer(PartnerVehicle.options),
+                defer(PartnerVehicle.incentives),
+                defer(PartnerVehicle.dealer_fees),
+            )
+            .order_by(*_inventory_order(sort, drive))
+            .limit(limit)
+            .offset(offset)
         )
     ).all()
     cards = []
@@ -1941,39 +2074,27 @@ async def search_inventory(
             "last_seen_at": vehicle.last_seen_at.isoformat() if vehicle.last_seen_at else None,
         })
 
-    def sort_key(card: dict[str, Any]):
-        if sort == "price_desc":
-            return (card["price"] is None, -(card["price"] or 0))
-        if sort == "year":
-            return (card["year"] is None, -(card["year"] or 0))
-        if sort == "mileage":
-            return (card["mileage"] is None, card["mileage"] or 10**9)
-        if sort == "nearest":
-            return (card["minutes"] is None, card["minutes"] or 10**9, card["price"] or 10**12)
-        return (card["price"] is None, card["price"] or 10**12)
-
-    cards.sort(key=sort_key)
+    body_rows, condition_rows, make_rows, store_rows = await facet_task
     body_counts = {name: 0 for name in BODY_FILTERS}
-    body_rows = (
-        await db.execute(
-            select(PartnerVehicle.body_style, func.count())
-            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
-            .where(*_inventory_filters(**shared, skip_body=True))
-            .group_by(PartnerVehicle.body_style)
-        )
-    ).all()
     for body_style, count in body_rows:
-        if body_style in body_counts:
-            body_counts[body_style] = int(count)
+        chip = body_chip(body_style)
+        if chip:
+            body_counts[chip] += int(count)
+    condition_counts = {name: 0 for name in CONDITION_FILTERS}
+    for condition_name, certified, count in condition_rows:
+        if condition_name == "new":
+            condition_counts["new"] += int(count)
+        elif certified or condition_name == "cpo":
+            condition_counts["cpo"] += int(count)
+        elif condition_name == "used":
+            condition_counts["used"] += int(count)
+    makes = [
+        {"name": pretty_make(name), "value": name, "count": int(count)}
+        for name, count in make_rows
+        if name
+    ]
+    makes.sort(key=lambda row: (-row["count"], row["name"]))
     store_counts: dict[str, dict[str, Any]] = {}
-    store_rows = (
-        await db.execute(
-            select(PartnerVehicle.partner_store_id, PartnerStore.name, func.count())
-            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
-            .where(*_inventory_filters(**shared, skip_store=True))
-            .group_by(PartnerVehicle.partner_store_id, PartnerStore.name)
-        )
-    ).all()
     for sid, name, count in store_rows:
         trip = drive.get(str(sid)) or {}
         store_counts[str(sid)] = {
@@ -1985,10 +2106,13 @@ async def search_inventory(
         }
     stores = sorted(store_counts.values(), key=lambda row: (row.get("minutes") is None, row.get("minutes") or 0, row["name"]))
     return {
-        "total": len(cards),
+        "total": total,
         "any_count": sum(int(count) for _, count in body_rows),
         "store_count": sum(row["count"] for row in stores),
-        "items": cards[offset:offset + limit],
+        "items": cards,
         "body_counts": body_counts,
+        "condition_counts": condition_counts,
+        "makes": makes,
         "stores": stores,
+        "drive_status": drive_status,
     }

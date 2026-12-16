@@ -35,13 +35,22 @@ export interface InventoryStoreFacet {
     miles?: number | null
 }
 
+export interface InventoryMakeFacet {
+    name: string
+    value: string
+    count: number
+}
+
 export interface InventorySearch {
     total: number
     any_count: number
     store_count: number
     items: InventoryCar[]
     body_counts: Record<string, number>
+    condition_counts: Record<string, number>
+    makes: InventoryMakeFacet[]
     stores: InventoryStoreFacet[]
+    drive_status: "none" | "ok" | "unavailable"
 }
 
 export interface InventoryQuery {
@@ -56,6 +65,8 @@ export interface InventoryQuery {
     mileage_max?: number
     store_id?: string
     q?: string
+    condition?: string
+    make?: string
     sort?: string
     limit?: number
     offset?: number

@@ -26,6 +26,16 @@ from app.services.partner_inventory import (
 )
 
 
+def test_the_car_filter_includes_coupe_hatchback_and_wagon():
+    from app.services.partner_inventory import body_chip, body_match_values
+
+    assert set(body_match_values("sedan")) == {"sedan", "coupe", "hatchback", "wagon"}
+    assert body_match_values("truck") == ("truck",)
+    assert body_chip("hatchback") == "sedan"
+    assert body_chip("suv") == "suv"
+    assert body_chip(None) is None
+
+
 def test_json_feed_keeps_the_vehicle_details():
     body = """
     {"inventory": [{
