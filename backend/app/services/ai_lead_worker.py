@@ -447,6 +447,7 @@ async def process_inbound(
     message_sid: str,
 ) -> None:
     if not await lead_bot_is_active(db):
+        # Off stops the chat only. New-lead text and WhatsApp opt-in stay in sms_new_lead_service.
         return
     lead = await _load_lead(db, lead_id)
     if lead is None or lead.customer is None:

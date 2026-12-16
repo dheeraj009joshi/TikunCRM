@@ -69,6 +69,7 @@ export default function LeadBotSettingsPage() {
                 <h1 className="text-2xl font-bold">Lead bot</h1>
                 <p className="text-muted-foreground">
                     When this is on, carvamonosAI answers customer texts and WhatsApp messages.
+                    New leads still get the first text and the WhatsApp opt-in when this is off.
                 </p>
             </div>
             <Card>
@@ -80,8 +81,8 @@ export default function LeadBotSettingsPage() {
                         </CardTitle>
                         <CardDescription>
                             {status?.configured
-                                ? "Turn this off to stop new replies and follow-ups. Messages already in a thread stay as they are."
-                                : "The Azure connection is not set on this server, so the bot cannot answer yet."}
+                                ? "Turn this off to stop replies and follow-ups. The first text and the language-matched WhatsApp opt-in still go out."
+                                : "The Azure connection is not set on this server, so the bot cannot answer yet. The first text and the WhatsApp opt-in still go out."}
                         </CardDescription>
                     </div>
                     {loading ? (

@@ -72,6 +72,7 @@ async def _lead_language(db: AsyncSession, lead: Lead) -> str:
 
 
 async def _send_new_lead_texts(db: AsyncSession, lead_id: UUID) -> None:
+    """First text and WhatsApp opt-in. The super-admin lead-bot switch does not apply."""
     lead = await db.get(Lead, lead_id)
     if lead is None or not lead.customer_id:
         return
