@@ -155,6 +155,19 @@ def extract_zip(text: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def within_budget(rows: list[dict[str, Any]], cap: Optional[int]) -> list[dict[str, Any]]:
+    """Cars at or under the amount they named. A missing price stays in the list."""
+    if not cap:
+        return rows
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        price = row.get("price")
+        if isinstance(price, (int, float, Decimal)) and float(price) > cap:
+            continue
+        kept.append(row)
+    return kept
+
+
 def budget_ceiling(value: Optional[str]) -> Optional[int]:
     raw = (value or "").lower().replace(",", "")
     if not raw.strip():
@@ -365,8 +378,8 @@ def conversation_brief(transcript: str) -> dict[str, Any]:
         how += " They already told us: " + "; ".join(already[-6:]) + "."
         how += " Do not ask for any of that again."
     if cars:
-        how += " Cars already in this conversation: " + ", ".join(cars) + ". Stay with those unless they name a different car."
-    how += " One next step. Write like you have been on this thread the whole time."
+        how += " Cars already mentioned in the thread: " + ", ".join(cars) + "."
+    how += " Decide the next text from the whole thread."
     return {
         "last_message": last,
         "answering": answering[:300] or None,
@@ -585,7 +598,7 @@ def choose_vehicles(
     exact_available = [row for row in available if same_car(row)] if (make or model) else []
     exact_sold = [row for row in sold if same_car(row)] if (make or model) else []
     if exact_available:
-        return {"matches": ranked(exact_available)[:4], "sold": []}
+        return {"matches": ranked(exact_available)[:8], "sold": []}
 
     alternatives: list[dict[str, Any]] = []
     if body:
@@ -594,7 +607,7 @@ def choose_vehicles(
         alternatives = [row for row in available if (row.get("make") or "").lower() == make.lower()]
     if not alternatives and not (make or model or body):
         alternatives = available
-    return {"matches": ranked(alternatives)[:4], "sold": ranked(exact_sold)[:1]}
+    return {"matches": ranked(alternatives)[:8], "sold": ranked(exact_sold)[:1]}
 
 
 def _flag_budget(row: dict[str, Any], budget: Optional[int]) -> dict[str, Any]:
@@ -1413,13 +1426,12 @@ async def lot_for_chat(
     request = shopper_request(transcript)
     if request["wants_options"] or request["pictures"]:
         intent["asks_inventory"] = True
-    models = discussed_models(transcript)
-    if not models and wants_economy(transcript):
-        models = list(_ECONOMY_MODELS[:3])
+    models = discussed_models("\n".join(
+        line for line in (transcript or "").splitlines() if line.lower().startswith("customer:")
+    ))
     if models:
         intent["models"] = models
         intent["model"] = intent["model"] or models[0]
-        intent["asks_inventory"] = True
     zip_code = clean_zip(customer_zip) or extract_zip(_spoken_text(transcript))
     place_name = stated_place(transcript)
     place = await _place_point(place_name) if place_name else None
@@ -1476,6 +1488,7 @@ async def lot_for_chat(
     store_order = [store["id"] for store in ranked] or [store["id"] for store in cards]
     ceiling = request["budget"] or budget_ceiling(budget_range)
     rows = await _candidate_rows(db, intent)
+    rows = within_budget(rows, ceiling)
     if request["condition"]:
         rows = [row for row in rows if (row.get("condition") or "").lower() == request["condition"]]
         if not rows:

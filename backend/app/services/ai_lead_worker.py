@@ -286,6 +286,11 @@ def parse_model_payload(content: str) -> dict[str, Any]:
     visit = data.get("visit_at")
     empty["visit_at"] = visit.strip() if isinstance(visit, str) and visit.strip() else None
     empty["updates"] = sanitize_updates(data.get("updates"))
+    photos = data.get("photos")
+    empty["photos"] = [
+        item.strip() for item in photos
+        if isinstance(item, str) and item.strip().startswith("https://")
+    ][:4] if isinstance(photos, list) else []
     return empty
 
 
@@ -462,7 +467,7 @@ async def process_inbound(
         state.next_nudge_at = utc_now() + timedelta(hours=3)
         return
     lot = await _lot_for_lead(db, lead, customer, transcript)
-    from app.services.partner_inventory import cars_near_reply, direct_customer_reply, reply_matches_lot, stated_place
+    from app.services.partner_inventory import cars_near_reply, reply_matches_lot, stated_place
 
     place_name = stated_place(transcript)
     if place_name:
@@ -470,22 +475,11 @@ async def process_inbound(
         postal = (lot.get("place") or {}).get("postal_code")
         if postal and not customer.postal_code:
             customer.postal_code = postal
-    direct = direct_customer_reply(transcript, lot, lead.language)
-    if direct:
-        payload = {
-            "handoff": False,
-            "done": False,
-            "reply": direct,
-            "follow_up": None,
-            "visit_at": None,
-            "media_note": None,
-            "updates": [],
-        }
-    else:
-        lead_file = await _lead_file(db, lead, customer, state, tz_name)
-        payload = await _analyze(lead, transcript, image_urls, lot, lead_file)
-        if payload.get("reply") and not reply_matches_lot(payload["reply"], lot):
-            payload["reply"] = cars_near_reply(lot, lead.language)
+    lead_file = await _lead_file(db, lead, customer, state, tz_name)
+    payload = await _analyze(lead, transcript, image_urls, lot, lead_file)
+    if payload.get("reply") and not reply_matches_lot(payload["reply"], lot):
+        payload["reply"] = cars_near_reply(lot, lead.language) or payload["reply"]
+        payload["photos"] = []
     if payload.get("media_note"):
         await _save_media_note(db, channel, message_sid, payload["media_note"])
     changes = _apply_updates(lead, customer, state, payload["updates"])
@@ -538,7 +532,7 @@ async def process_inbound(
         if reply:
             replied = await _send(db, lead, state, channel, reply, template=False, actor_id=actor_id)
             if replied:
-                await _send_car_photos(db, lead, state, channel, transcript, lot, actor_id)
+                await _send_chosen_photos(db, lead, state, channel, lot, payload.get("photos") or [], actor_id)
     await _apply_stage(
         db,
         lead,
@@ -918,52 +912,31 @@ async def _analyze(
 ) -> dict[str, Any]:
     from app.services.partner_inventory import conversation_brief
 
-    language = lead_file.get("language") or reply_language(lead.language)
     brief = conversation_brief(transcript)
     prompt = (
-        "You are a professional BDC texter for Carvamonos. You have been on this thread the whole time. "
-        "Read context.how_to_answer first. Their latest message answers the previous question. "
-        "The first line of your reply acknowledges that answer. Then one next step. "
-        "Do not restart the conversation. Do not ask for anything already in context.already_said. "
-        "If they change the car, follow the new one and drop the old one. "
-        "A hello is only a hello. If they ask who you are, you are Carvamonos. "
-        "Never say you work for a partner store. The store is only where a car sits. "
-        "interested_in on the form is background until they talk about a vehicle. "
-        "Cars, prices, and photos come only from lot. If they have not asked for a car, do not pitch one. "
-        "If they say the price is high, offer a lower car from lot.matches. "
-        "If lot.nothing_cheaper is true, that car is the lowest today. "
-        "If they want pictures, say you are sending them. Do not paste links. "
-        "Never invent a map, a price, a photo, or a car. "
-        "Write memory as your updated read: what they want now, what they rejected, and the next step. "
-        "Keep the reply under 480 characters, like a real text. "
-        "Save facts they actually stated. "
-        "Return JSON with reply, follow_up, handoff, done, visit_at, media_note, updates. "
+        "You are the salesperson texting for Carvamonos. The thread, the lead file, and lot are your data. "
+        "Read the whole thread and answer the last message yourself. "
+        "Write in the language they are using now. If they ask to switch, switch and stay there. "
+        "The language on the lead file is only the form. "
+        "You are Carvamonos. A store is only where a car sits. "
+        "Mention a car, a price, a photo, or a store only when it is in lot. Never invent one. "
+        "lot.matches is already limited to cars that fit what they asked, including a budget when they named one. "
+        "If they say you sent the same cars, choose different rows or say these are the only ones that fit. "
+        "If they ask where a store is, use that store's address and map from lot. "
+        "photos is a list of photo urls copied from lot.matches, only when they should see the cars. Otherwise []. "
+        "Do not paste those urls in the reply. "
+        "Keep the reply under 480 characters. "
+        "Return JSON with reply, photos, follow_up, handoff, done, visit_at, media_note, updates. "
         "updates is an array of {field, value, replace}. Allowed fields: postal_code, interested_in, "
         "interested_brand, down_payment, credit_score, credit_note, has_license, budget_range, memory. "
         "credit_score is an integer from 300 to 850 only when they gave a number. "
         "Words like bad, fair, or good go in credit_note. Never invent a score. "
         "postal_code is a 5-digit US ZIP. down_payment is a dollar amount. "
-        "replace is true only when they correct a saved value. "
-        "handoff is true when they ask for a person, sound upset, or want a credit approval. "
-        "A vehicle price from lot is not a handoff. "
-        "done is true when they are not interested or the visit is confirmed. "
-        "visit_at is an ISO datetime only when they agreed to a day. "
-        "Saturday morning means the coming Saturday at 10:00 in the given timezone. "
-        "follow_up is one short text to send only if they go quiet. It continues this conversation. "
-        "media_note is one sentence describing a new photo, voice note, or video, or null. "
-        "A video note means you did not watch the whole video. "
-        "lot is the only inventory and the only stores you may mention. Do not invent a car, price, or photo. "
-        "Answer only the last question. If they ask where something is, give the address and the map and stop. "
-        "If lot.ask_area is true, ask which area they are in and do not name a car or a store. "
-        "Stay with context.cars_in_play unless they name a different car. "
-        "If lot.ask_zip is true, ask for the ZIP and do not name a store. "
-        "If lot.nearest_store is set and they asked where to go, Carvamonos can meet them at that store. "
-        "If lot.sold is not empty, say that car just sold and offer lot.matches. "
-        "When a car is the right next step, offer at most two, with the price and store from the row. "
-        "If over_budget is true, say the price. Photos are sent as pictures, so do not paste the photo link. "
-        "If they asked for a vehicle and lot.matches is empty, say it is not in today's inventory. "
-        "memory is your updated read of the whole thread: what they just answered, what is already known, and the next step. "
-        f"Write reply, follow_up, and memory in {'Spanish' if language == 'es' else 'English'}. "
+        "handoff is true when they ask for a person or want a credit approval. "
+        "done is true when they are not interested or a visit is confirmed. "
+        "visit_at is an ISO datetime only when they agreed to a day and a time. "
+        "follow_up continues this conversation if they go quiet. "
+        "memory is your read of the thread for the next message. "
         "Do not say you are an AI and do not promise financing."
     )
     user_text = json.dumps(
@@ -1025,26 +998,28 @@ async def _complete(prompt: str, user_text: str, image_urls: list[str]) -> str:
     return completion.choices[0].message.content or ""
 
 
-async def _send_car_photos(
+async def _send_chosen_photos(
     db: AsyncSession,
     lead: Lead,
     state: AiLeadWorkerState,
     channel: str,
-    transcript: str,
     lot: dict[str, Any],
+    photos: list[str],
     actor_id: Optional[UUID],
 ) -> None:
-    """Send the saved photo for each car they asked to see, on text and on WhatsApp."""
-    if not lot.get("send_photos"):
-        return
-    limit = 4 if lot.get("wants_options") else 2
-    for car in (lot.get("matches") or [])[:limit]:
-        photo = car.get("photo")
-        if not isinstance(photo, str) or not photo.startswith("https://"):
+    """Send only the pictures the model picked, and only if that picture is on a saved car."""
+    by_photo = {
+        car["photo"]: car
+        for car in (lot.get("matches") or [])
+        if isinstance(car.get("photo"), str) and car["photo"].startswith("https://")
+    }
+    sent: set[str] = set()
+    for url in photos:
+        car = by_photo.get(url)
+        if car is None or url in sent:
             continue
-        name = " ".join(
-            str(car.get(key)) for key in ("year", "make", "model", "trim") if car.get(key)
-        )
+        sent.add(url)
+        name = " ".join(str(car.get(key)) for key in ("year", "make", "model", "trim") if car.get(key))
         price = car.get("price")
         caption = name or "This one"
         if isinstance(price, (int, float)):
@@ -1053,7 +1028,7 @@ async def _send_car_photos(
             caption = f"{caption} at {car['store']}"
         await _send(
             db, lead, state, channel, caption[:180],
-            template=False, actor_id=actor_id, media_url=photo,
+            template=False, actor_id=actor_id, media_url=url,
         )
 
 

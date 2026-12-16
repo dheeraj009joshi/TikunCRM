@@ -17,6 +17,7 @@ from app.services.partner_inventory import (
     shopper_request,
     stated_place,
     wants_economy,
+    within_budget,
     parse_feed,
     prefer_lower_prices,
     rank_stores,
@@ -257,6 +258,14 @@ def test_the_latest_message_is_read_as_an_answer_to_the_previous_question():
     assert any("gas saver" in item.lower() for item in brief["already_said"])
     assert brief["cars_in_play"] == ["Corolla", "Civic"]
     assert "Do not ask that question again" in brief["how_to_answer"]
+
+
+def test_a_stated_budget_drops_the_cars_above_it():
+    kept = within_budget(
+        [{"price": 24949, "model": "Tacoma"}, {"price": 25998, "model": "Tacoma"}, {"price": 28169, "model": "Tacoma"}],
+        25000,
+    )
+    assert [row["price"] for row in kept] == [24949]
 
 
 def test_options_keep_the_budget_and_new_or_used_filter():

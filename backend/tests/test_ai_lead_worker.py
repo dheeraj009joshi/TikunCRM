@@ -127,6 +127,18 @@ def test_media_kind_and_quiet_follow_up():
     assert quiet_follow_up("es", None, None).startswith("Sigo aquí")
 
 
+def test_the_model_can_choose_photos_from_the_cars_it_was_given():
+    import json
+
+    raw = json.dumps({
+        "reply": "Here are two others under your budget.",
+        "photos": ["https://photos.example/keep.jpg", "https://photos.example/nope.jpg"],
+        "updates": [],
+    })
+    parsed = parse_model_payload(raw)
+    assert parsed["photos"] == ["https://photos.example/keep.jpg", "https://photos.example/nope.jpg"]
+
+
 def test_memory_is_kept_and_invented_links_are_dropped():
     import json
 
