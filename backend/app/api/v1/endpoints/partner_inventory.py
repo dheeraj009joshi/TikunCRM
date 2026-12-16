@@ -76,7 +76,7 @@ async def browse_inventory(
     mileage_min: Optional[int] = Query(None, ge=0),
     mileage_max: Optional[int] = Query(None, ge=0),
     store_id: Optional[UUID] = Query(None),
-    q: Optional[str] = Query(None, max_length=80),
+    q: Optional[str] = Query(None, max_length=240),
     condition: Optional[str] = Query(None),
     make: Optional[str] = Query(None, max_length=40),
     sort: str = Query("nearest"),

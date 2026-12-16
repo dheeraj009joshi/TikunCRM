@@ -12,6 +12,7 @@ from app.api import deps
 from app.core.timezone import utc_now
 from app.db.database import get_db
 from app.models.activity import Activity, ActivityType
+from app.models.customer import Customer
 from app.models.inventory_share import InventoryShare, InventoryShareItem
 from app.models.lead import Lead
 from app.models.partner_store import PartnerStore
@@ -65,8 +66,14 @@ async def _story_payload(db: AsyncSession, share: InventoryShare) -> dict:
             .order_by(InventoryShareItem.position)
         )
     ).all()
+    customer_name = None
+    if share.customer_id is not None:
+        customer = await db.get(Customer, share.customer_id)
+        if customer is not None:
+            customer_name = customer.full_name
     return {
         "cars": [story_car(vehicle, store.name, item.reaction) for item, vehicle, store in items],
+        "customer_name": customer_name,
     }
 
 

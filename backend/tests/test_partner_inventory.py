@@ -396,6 +396,16 @@ def test_store_question_without_a_zip_asks_for_one():
     assert "ZIP" in reply
 
 
+def test_a_car_name_search_keeps_each_typed_model():
+    from app.services.partner_inventory import query_tokens
+
+    assert query_tokens("Camry, Accord") == ["camry", "accord"]
+    assert query_tokens("camry accord civic") == ["camry", "accord", "civic"]
+    assert query_tokens("F-150") == ["f150"]
+    assert query_tokens("camry or civic") == ["camry", "civic"]
+    assert query_tokens("a") == []
+
+
 def test_listing_page_can_say_the_car_sold():
     assert listing_says_sold(404, "", "1FTFW1E50MFA00001") is False
     assert listing_says_sold(200, "this vehicle has been sold", "1FTFW1E50MFA00001") is False

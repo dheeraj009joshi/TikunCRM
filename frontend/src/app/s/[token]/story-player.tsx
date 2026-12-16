@@ -82,6 +82,7 @@ export function StoryPlayer({ token }: { token: string }) {
     const frameRef = React.useRef(frame)
     const pausedRef = React.useRef(false)
     const holdTimer = React.useRef<number | null>(null)
+    const swipe = React.useRef<{ x: number; y: number } | null>(null)
     const videoRef = React.useRef<HTMLVideoElement>(null)
     const segmentGen = React.useRef(0)
     carsRef.current = cars
@@ -167,7 +168,27 @@ export function StoryPlayer({ token }: { token: string }) {
         else node.play().catch(() => undefined)
     }, [paused, frame, index, showingVideo])
 
-    const pressStart = () => {
+    const skipCar = React.useCallback((direction: 1 | -1) => {
+        segmentGen.current += 1
+        const list = carsRef.current
+        if (!list?.length) return
+        const nextIndex = indexRef.current + direction
+        if (nextIndex >= list.length) {
+            setEnded(true)
+            return
+        }
+        if (nextIndex < 0) return
+        setEnded(false)
+        setIndex(nextIndex)
+        setFrame(direction < 0 ? Math.max(frameCount(list[nextIndex]) - 1, 0) : 0)
+        setVideoRatio(0)
+    }, [])
+
+    const pressStart = (event: React.PointerEvent<HTMLDivElement>) => {
+        swipe.current = { x: event.clientX, y: event.clientY }
+        if (event.currentTarget.setPointerCapture) {
+            event.currentTarget.setPointerCapture(event.pointerId)
+        }
         if (holdTimer.current) window.clearTimeout(holdTimer.current)
         holdTimer.current = window.setTimeout(() => {
             pausedRef.current = true
@@ -175,12 +196,30 @@ export function StoryPlayer({ token }: { token: string }) {
         }, 180)
     }
 
+    const pressMove = (event: React.PointerEvent<HTMLDivElement>) => {
+        const start = swipe.current
+        if (!start) return
+        if (Math.abs(event.clientX - start.x) > 12 || Math.abs(event.clientY - start.y) > 12) {
+            if (holdTimer.current) window.clearTimeout(holdTimer.current)
+        }
+    }
+
     const pressEnd = (event: React.PointerEvent<HTMLDivElement>) => {
         if (holdTimer.current) window.clearTimeout(holdTimer.current)
+        const start = swipe.current
+        swipe.current = null
         if (pausedRef.current) {
             pausedRef.current = false
             setPaused(false)
             return
+        }
+        if (start) {
+            const dx = event.clientX - start.x
+            const dy = event.clientY - start.y
+            if (dy > 56 && dy > Math.abs(dx)) {
+                skipCar(1)
+                return
+            }
         }
         const rect = event.currentTarget.getBoundingClientRect()
         const leftSide = event.clientX - rect.left < rect.width / 3
@@ -260,10 +299,12 @@ export function StoryPlayer({ token }: { token: string }) {
                 </p>
             </div>
             <div
-                className="relative min-h-0 flex-1"
+                className="relative min-h-0 flex-1 touch-none"
                 onPointerDown={pressStart}
+                onPointerMove={pressMove}
                 onPointerUp={pressEnd}
                 onPointerCancel={() => {
+                    swipe.current = null
                     if (holdTimer.current) window.clearTimeout(holdTimer.current)
                     if (pausedRef.current) {
                         pausedRef.current = false

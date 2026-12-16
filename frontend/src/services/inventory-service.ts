@@ -19,6 +19,7 @@ export interface InventoryCar {
     color?: string | null
     lot_status?: string | null
     photo?: string | null
+    photos?: string[]
     photo_count: number
     listing_url?: string | null
     stock_number?: string | null
@@ -41,6 +42,12 @@ export interface InventoryMakeFacet {
     count: number
 }
 
+export interface InventorySuggestion {
+    label: string
+    value: string
+    count: number
+}
+
 export interface InventorySearch {
     total: number
     any_count: number
@@ -50,6 +57,7 @@ export interface InventorySearch {
     condition_counts: Record<string, number>
     makes: InventoryMakeFacet[]
     stores: InventoryStoreFacet[]
+    suggestions?: InventorySuggestion[]
     drive_status: "none" | "ok" | "unavailable"
 }
 

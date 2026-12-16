@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlparse
 from uuid import UUID
 
 import httpx
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1800,6 +1800,51 @@ def pretty_make(name: Optional[str]) -> str:
     return special.get(text.lower(), text.title())
 
 
+def _pretty_model(name: Optional[str]) -> str:
+    text = (name or "").strip()
+    if not text:
+        return ""
+    if any(ch.isdigit() for ch in text) or re.fullmatch(r"[a-z0-9]{1,3}(-[a-z0-9]+)?", text.lower()):
+        return text.upper()
+    return text.title()
+
+
+def _card_photos(urls: Any) -> list[str]:
+    photos: list[str] = []
+    for url in urls or []:
+        if isinstance(url, str) and url.startswith("http"):
+            photos.append(url)
+        if len(photos) >= 24:
+            break
+    return photos
+
+
+async def _name_suggestions(db: AsyncSession, clauses: list, token: str) -> list[dict[str, Any]]:
+    """Make and model names that contain what is being typed."""
+    if len(token) < 2:
+        return []
+    make_key = func.lower(func.coalesce(PartnerVehicle.make, ""))
+    model_key = func.lower(func.coalesce(PartnerVehicle.model, ""))
+    rows = (
+        await db.execute(
+            select(make_key, model_key, func.max(PartnerVehicle.make), func.max(PartnerVehicle.model), func.count())
+            .join(PartnerStore, PartnerStore.id == PartnerVehicle.partner_store_id)
+            .where(*clauses, _vehicle_name_key().like(f"%{token}%"), model_key != "")
+            .group_by(make_key, model_key)
+            .order_by(func.count().desc(), make_key, model_key)
+            .limit(8)
+        )
+    ).all()
+    suggestions = []
+    for _make_key, _model_key, make, model, count in rows:
+        label = " ".join(part for part in (pretty_make(make), _pretty_model(model)) if part)
+        value = _pretty_model(model) or pretty_make(make)
+        if not value:
+            continue
+        suggestions.append({"label": label, "value": value, "count": int(count)})
+    return suggestions
+
+
 async def _minutes_by_store(db: AsyncSession, postal_code: Optional[str]) -> dict[str, dict[str, Any]]:
     from app.services.zip_distance import driving_leg, locate, store_location_query, zip5
 
@@ -1848,6 +1893,37 @@ def _inventory_order(sort: str, drive: dict[str, dict[str, Any]]):
         if whens:
             return [case(*whens, else_=10**9), price_asc]
     return [price_asc]
+
+
+_QUERY_SKIP = {"or", "and", "the"}
+
+
+def query_tokens(query: Optional[str]) -> list[str]:
+    """Pieces of a car-name search. Several models are separate matches."""
+    tokens: list[str] = []
+    for part in re.split(r"[\s,|/]+", query or ""):
+        token = re.sub(r"[^a-z0-9]", "", part.lower())
+        if len(token) < 2 or token in _QUERY_SKIP or token in tokens:
+            continue
+        tokens.append(token)
+        if len(tokens) >= 12:
+            break
+    return tokens
+
+
+def _vehicle_name_key():
+    """Letters and digits from the name, so f150 matches F-150."""
+    blob = func.concat_ws(
+        " ",
+        cast(PartnerVehicle.year, String),
+        PartnerVehicle.make,
+        PartnerVehicle.model,
+        PartnerVehicle.trim,
+        PartnerVehicle.title,
+        PartnerVehicle.stock_number,
+        PartnerVehicle.vin,
+    )
+    return func.regexp_replace(func.lower(blob), "[^a-z0-9]", "", "g")
 
 
 def _condition_clause(condition: str):
@@ -1908,19 +1984,10 @@ def _inventory_filters(
         clauses.append(PartnerVehicle.mileage >= mileage_min)
     if mileage_max is not None:
         clauses.append(PartnerVehicle.mileage <= mileage_max)
-    terms = [part.strip() for part in re.split(r"[|,]", query or "") if part.strip()]
-    if terms:
-        term_clauses = []
-        for text in terms[:8]:
-            like = f"%{text}%"
-            term_clauses.append(or_(
-                PartnerVehicle.make.ilike(like),
-                PartnerVehicle.model.ilike(like),
-                PartnerVehicle.trim.ilike(like),
-                PartnerVehicle.vin.ilike(like),
-                PartnerVehicle.stock_number.ilike(like),
-            ))
-        clauses.append(or_(*term_clauses))
+    tokens = query_tokens(query)
+    if tokens:
+        name = _vehicle_name_key()
+        clauses.append(or_(*[name.like(f"%{token}%") for token in tokens]))
     return clauses
 
 
@@ -1967,6 +2034,7 @@ async def search_inventory(
         "condition_counts": {name: 0 for name in CONDITION_FILTERS},
         "makes": [],
         "stores": [],
+        "suggestions": [],
         "drive_status": drive_status,
     }
     if window_ids is not None and not window_ids:
@@ -2047,6 +2115,7 @@ async def search_inventory(
         price = float(vehicle.price) if vehicle.price is not None else None
         fee = float(vehicle.dealer_fee_total) if vehicle.dealer_fee_total is not None else None
         base = round(price - fee, 2) if price is not None and fee not in (None, 0) and price > fee else None
+        photos = _card_photos(vehicle.photo_urls)
         cards.append({
             "id": str(vehicle.id),
             "store_id": str(store.id),
@@ -2065,8 +2134,9 @@ async def search_inventory(
             "fee_total": fee,
             "color": vehicle.exterior_color,
             "lot_status": vehicle.lot_status,
-            "photo": (vehicle.photo_urls or [None])[0],
-            "photo_count": len(vehicle.photo_urls or []),
+            "photo": photos[0] if photos else None,
+            "photos": photos,
+            "photo_count": len(photos),
             "listing_url": vehicle.listing_url,
             "stock_number": vehicle.stock_number,
             "minutes": trip.get("minutes"),
@@ -2105,6 +2175,12 @@ async def search_inventory(
             "miles": trip.get("miles"),
         }
     stores = sorted(store_counts.values(), key=lambda row: (row.get("minutes") is None, row.get("minutes") or 0, row["name"]))
+    typed = query_tokens(query)
+    suggestions = await _name_suggestions(
+        db,
+        _inventory_filters(**{**shared, "query": None}),
+        typed[-1] if typed else "",
+    )
     return {
         "total": total,
         "any_count": sum(int(count) for _, count in body_rows),
@@ -2114,5 +2190,6 @@ async def search_inventory(
         "condition_counts": condition_counts,
         "makes": makes,
         "stores": stores,
+        "suggestions": suggestions,
         "drive_status": drive_status,
     }
