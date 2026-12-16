@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.timezone import utc_now
 from app.models.activity import ActivityType
+from app.models.system_setting import SystemSetting
 from app.models.ai_lead_worker import AiLeadWorkerState
 from app.models.customer import Customer
 from app.models.dealership import Dealership
@@ -58,6 +59,26 @@ _pending: dict[str, asyncio.Task] = {}
 _ai_bdc_user_id: Optional[UUID] = None
 AI_BDC_EMAIL = "carvamonosai@carvamonos.com"
 AI_BDC_NAME = "carvamonosAI"
+LEAD_BOT_SETTING = "ai_lead_worker_active"
+
+
+def lead_bot_switch(stored: Optional[bool], configured: bool) -> bool:
+    """A missing switch means on. The Azure setup still has to be present."""
+    if not configured:
+        return False
+    if stored is None:
+        return True
+    return bool(stored)
+
+
+async def lead_bot_is_active(db: AsyncSession) -> bool:
+    if not settings.ai_lead_worker_ready:
+        return False
+    row = (
+        await db.execute(select(SystemSetting).where(SystemSetting.key == LEAD_BOT_SETTING))
+    ).scalar_one_or_none()
+    stored = None if row is None else row.bool_value
+    return lead_bot_switch(stored, True)
 
 
 def reply_language(language: Optional[str]) -> str:
@@ -425,6 +446,8 @@ async def process_inbound(
     channel: str,
     message_sid: str,
 ) -> None:
+    if not await lead_bot_is_active(db):
+        return
     lead = await _load_lead(db, lead_id)
     if lead is None or lead.customer is None:
         return
@@ -559,7 +582,7 @@ async def process_inbound(
 
 async def run_due_nudges(db: AsyncSession) -> int:
     """Send the 2-hour nudge, the next-morning nudge, then one template. No rep alerts."""
-    if not settings.ai_lead_worker_ready:
+    if not await lead_bot_is_active(db):
         return 0
     now = utc_now()
     result = await db.execute(

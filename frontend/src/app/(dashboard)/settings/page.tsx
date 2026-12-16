@@ -18,6 +18,7 @@ import {
     MessageSquare,
     Gauge,
     Megaphone,
+    Bot,
 } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -88,6 +89,14 @@ const settingsSections: SettingSection[] = [
         icon: Tag,
         adminOnly: true,
         allowBdc: true,
+    },
+    {
+        title: "Lead bot",
+        description: "Turn the salesperson that answers lead texts and WhatsApp on or off",
+        href: "/settings/lead-bot",
+        icon: Bot,
+        superAdminOnly: true,
+        highlight: true,
     },
     {
         title: "Campaign Settings",

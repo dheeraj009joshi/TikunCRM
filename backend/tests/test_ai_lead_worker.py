@@ -18,6 +18,14 @@ from app.services.ai_lead_worker import (
 )
 
 
+def test_the_lead_bot_stays_on_until_a_super_admin_turns_it_off():
+    from app.services.ai_lead_worker import lead_bot_switch
+
+    assert lead_bot_switch(None, True) is True
+    assert lead_bot_switch(False, True) is False
+    assert lead_bot_switch(True, False) is False
+
+
 def test_worked_needs_zip_vehicle_down_payment_and_credit():
     fields = dict(
         postal_code=None,
