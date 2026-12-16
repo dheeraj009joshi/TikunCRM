@@ -62,6 +62,34 @@ def test_a_story_car_keeps_saved_facts_and_drops_a_bad_photo():
     assert car["mileage"] == 42000
     assert car["photos"] == ["https://photos.example/tacoma.jpg"]
     assert car["video"].endswith(".mp4")
+    xml_car = story_car(SimpleNamespace(
+        id="abc",
+        title="1997 Ford F-150 XLT",
+        year=1997,
+        make="Ford",
+        model="F-150",
+        trim="XLT",
+        price=9298,
+        dealer_fee_total=None,
+        finance_payment=None,
+        mileage=105633,
+        condition="used",
+        certified=False,
+        status="available",
+        exterior_color="Pacific Green",
+        interior_color=None,
+        drivetrain=None,
+        engine=None,
+        transmission=None,
+        fuel=None,
+        mpg_city=None,
+        mpg_highway=None,
+        stock_number=None,
+        features=[],
+        photo_urls=["https://photos.example/f150.jpg"],
+        video_url="https://videos.example/carflix.xml",
+    ), "Gwinnett Place Ford", None)
+    assert xml_car["video"] is None
     assert car["certified"] is True
     assert "vin" not in car
 

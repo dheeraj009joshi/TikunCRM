@@ -48,8 +48,14 @@ function conditionLabel(car: StoryCar) {
     return ""
 }
 
+function playableVideo(url?: string | null) {
+    if (!url) return ""
+    const path = url.split("?")[0].toLowerCase()
+    return /\.(mp4|webm|mov|m4v|m3u8)$/.test(path) ? url : ""
+}
+
 function frameCount(car: StoryCar) {
-    return Math.max(car.photos.length + (car.video ? 1 : 0), 1)
+    return Math.max(car.photos.length + (playableVideo(car.video) ? 1 : 0), 1)
 }
 
 function preloadPhoto(url: string) {
@@ -70,7 +76,7 @@ export function StoryPlayer({ token }: { token: string }) {
     const [frame, setFrame] = React.useState(0)
     const [paused, setPaused] = React.useState(false)
     const [videoRatio, setVideoRatio] = React.useState(0)
-    const [readyUrls, setReadyUrls] = React.useState<ReadonlySet<string>>(() => new Set())
+    const [ended, setEnded] = React.useState(false)
     const carsRef = React.useRef(cars)
     const indexRef = React.useRef(index)
     const frameRef = React.useRef(frame)
@@ -102,30 +108,18 @@ export function StoryPlayer({ token }: { token: string }) {
 
     React.useEffect(() => {
         if (!cars?.length) return
-        let cancelled = false
         const urls = [...new Set(cars.flatMap((item) => item.photos))]
         urls.forEach((url) => {
-            preloadPhoto(url).then(() => {
-                if (cancelled) return
-                setReadyUrls((current) => {
-                    if (current.has(url)) return current
-                    const next = new Set(current)
-                    next.add(url)
-                    return next
-                })
-            })
+            void preloadPhoto(url)
         })
-        return () => {
-            cancelled = true
-        }
     }, [cars])
 
     const car = cars?.[index]
-    const frames = car ? [...car.photos, ...(car.video ? [car.video] : [])] : []
+    const videoUrl = playableVideo(car?.video)
+    const frames = car ? [...car.photos, ...(videoUrl ? [videoUrl] : [])] : []
     const count = car ? frameCount(car) : 1
-    const showingVideo = Boolean(car?.video && frames[frame] === car.video)
+    const showingVideo = Boolean(videoUrl && frames[frame] === videoUrl)
     const currentPhoto = showingVideo ? "" : frames[frame] || ""
-    const photoReady = !currentPhoto || readyUrls.has(currentPhoto)
     const allPhotos = cars ? [...new Set(cars.flatMap((item) => item.photos))] : []
 
     const advance = React.useCallback((direction: 1 | -1) => {
@@ -144,12 +138,27 @@ export function StoryPlayer({ token }: { token: string }) {
             return
         }
         const nextIndex = currentIndex + direction
-        if (nextIndex < 0 || nextIndex >= list.length) return
+        if (nextIndex >= list.length) {
+            setEnded(true)
+            return
+        }
+        if (nextIndex < 0) return
+        setEnded(false)
         const landing = direction < 0 ? frameCount(list[nextIndex]) - 1 : 0
         setIndex(nextIndex)
         setFrame(landing)
         setVideoRatio(0)
     }, [])
+
+    React.useEffect(() => {
+        if (!cars?.length || paused || ended || showingVideo) return
+        const gen = segmentGen.current
+        const handle = window.setTimeout(() => {
+            if (segmentGen.current !== gen) return
+            advance(1)
+        }, PHOTO_MS)
+        return () => window.clearTimeout(handle)
+    }, [advance, cars, ended, frame, index, paused, showingVideo])
 
     React.useEffect(() => {
         const node = videoRef.current
@@ -184,7 +193,29 @@ export function StoryPlayer({ token }: { token: string }) {
     if (!cars) {
         return <main className="grid min-h-dvh place-items-center bg-black text-white">Loading</main>
     }
-    if (!car) {
+    if (!car || ended) {
+        if (ended && cars?.length) {
+            return (
+                <main
+                    className="mx-auto grid h-dvh max-w-md place-items-center bg-black px-6 text-center text-white"
+                    onPointerUp={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        if (event.clientX - rect.left < rect.width / 3) {
+                            segmentGen.current += 1
+                            const last = cars[cars.length - 1]
+                            setEnded(false)
+                            setIndex(cars.length - 1)
+                            setFrame(Math.max(frameCount(last) - 1, 0))
+                        }
+                    }}
+                >
+                    <div>
+                        <p className="text-2xl font-semibold">That&apos;s the end</p>
+                        <p className="mt-2 text-sm text-white/70">{cars.length === 1 ? "1 car" : `${cars.length} cars`}</p>
+                    </div>
+                </main>
+            )
+        }
         return <main className="grid min-h-dvh place-items-center bg-black px-6 text-center text-white">No cars are in this story.</main>
     }
 
@@ -210,8 +241,6 @@ export function StoryPlayer({ token }: { token: string }) {
                             <span className="block h-full w-0 bg-white" />
                         ) : showingVideo ? (
                             <span className="block h-full bg-white" style={{ width: `${Math.min(videoRatio, 1) * 100}%` }} />
-                        ) : !photoReady ? (
-                            <span className="block h-full w-0 bg-white" />
                         ) : (
                             <span
                                 key={`${index}-${frame}`}
@@ -219,12 +248,6 @@ export function StoryPlayer({ token }: { token: string }) {
                                 style={{
                                     animation: `story-fill ${PHOTO_MS}ms linear forwards`,
                                     animationPlayState: paused ? "paused" : "running",
-                                }}
-                                data-gen={segmentGen.current}
-                                onAnimationEnd={(event) => {
-                                    if (event.animationName !== "story-fill") return
-                                    if (Number(event.currentTarget.dataset.gen) !== segmentGen.current) return
-                                    advance(1)
                                 }}
                             />
                         )}
@@ -249,13 +272,16 @@ export function StoryPlayer({ token }: { token: string }) {
                         key={url}
                         src={url}
                         alt={url === currentPhoto ? car.title : ""}
-                        className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${url === currentPhoto && photoReady && !showingVideo ? "opacity-100" : "opacity-0"}`}
+                        className={`pointer-events-none absolute inset-0 h-full w-full bg-black object-contain ${url === currentPhoto && !showingVideo ? "opacity-100" : "opacity-0"}`}
+                        onError={() => {
+                            if (url === currentPhoto) advance(1)
+                        }}
                     />
                 ))}
-                {showingVideo && car.video ? (
+                {showingVideo && videoUrl ? (
                     <video
                         ref={videoRef}
-                        src={car.video}
+                        src={videoUrl}
                         className="absolute inset-0 h-full w-full bg-black object-contain"
                         autoPlay
                         muted

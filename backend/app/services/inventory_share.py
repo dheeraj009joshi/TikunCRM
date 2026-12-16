@@ -19,6 +19,17 @@ def _https(value: Any) -> Optional[str]:
     return None
 
 
+def _playable_video(value: Any) -> Optional[str]:
+    """A story frame only when the URL is a video file. Dealer XML playlists are not."""
+    url = _https(value)
+    if not url:
+        return None
+    path = url.split("?", 1)[0].lower()
+    if path.endswith((".mp4", ".webm", ".mov", ".m4v", ".m3u8")):
+        return url
+    return None
+
+
 def _money(value: Any) -> Optional[float]:
     if isinstance(value, (int, float, Decimal)):
         return float(value)
@@ -81,6 +92,6 @@ def story_car(vehicle: Any, store_name: str, reaction: Optional[str]) -> dict[st
         "stock_number": _text(vehicle.stock_number, 40),
         "features": features,
         "photos": photos,
-        "video": _https(vehicle.video_url),
+        "video": _playable_video(vehicle.video_url),
         "reaction": reaction if reaction in REACTIONS else None,
     }
