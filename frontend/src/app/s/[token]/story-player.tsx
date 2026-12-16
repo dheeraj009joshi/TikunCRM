@@ -34,12 +34,7 @@ type StoryCar = {
     reaction?: string | null
 }
 
-const REPLIES = [
-    { id: "like", label: "I like this" },
-    { id: "price_high", label: "Price is high" },
-    { id: "pass", label: "Not this one" },
-    { id: "visit", label: "I want to see it" },
-]
+const PHOTO_MS = 5000
 
 function money(value?: number | null) {
     if (value == null || Number.isNaN(value)) return ""
@@ -53,13 +48,39 @@ function conditionLabel(car: StoryCar) {
     return ""
 }
 
+function frameCount(car: StoryCar) {
+    return Math.max(car.photos.length + (car.video ? 1 : 0), 1)
+}
+
+function preloadPhoto(url: string) {
+    const img = new Image()
+    img.decoding = "async"
+    img.src = url
+    const done = img.decode ? img.decode() : new Promise<void>((resolve) => {
+        img.onload = () => resolve()
+        img.onerror = () => resolve()
+    })
+    return done.then(() => undefined, () => undefined)
+}
+
 export function StoryPlayer({ token }: { token: string }) {
     const [cars, setCars] = React.useState<StoryCar[] | null>(null)
     const [missing, setMissing] = React.useState(false)
     const [index, setIndex] = React.useState(0)
     const [frame, setFrame] = React.useState(0)
-    const [details, setDetails] = React.useState(false)
-    const [saving, setSaving] = React.useState(false)
+    const [paused, setPaused] = React.useState(false)
+    const [videoRatio, setVideoRatio] = React.useState(0)
+    const [readyUrls, setReadyUrls] = React.useState<ReadonlySet<string>>(() => new Set())
+    const carsRef = React.useRef(cars)
+    const indexRef = React.useRef(index)
+    const frameRef = React.useRef(frame)
+    const pausedRef = React.useRef(false)
+    const holdTimer = React.useRef<number | null>(null)
+    const videoRef = React.useRef<HTMLVideoElement>(null)
+    const segmentGen = React.useRef(0)
+    carsRef.current = cars
+    indexRef.current = index
+    frameRef.current = frame
 
     React.useEffect(() => {
         let cancelled = false
@@ -79,48 +100,82 @@ export function StoryPlayer({ token }: { token: string }) {
         }
     }, [token])
 
+    React.useEffect(() => {
+        if (!cars?.length) return
+        let cancelled = false
+        const urls = [...new Set(cars.flatMap((item) => item.photos))]
+        urls.forEach((url) => {
+            preloadPhoto(url).then(() => {
+                if (cancelled) return
+                setReadyUrls((current) => {
+                    if (current.has(url)) return current
+                    const next = new Set(current)
+                    next.add(url)
+                    return next
+                })
+            })
+        })
+        return () => {
+            cancelled = true
+        }
+    }, [cars])
+
     const car = cars?.[index]
     const frames = car ? [...car.photos, ...(car.video ? [car.video] : [])] : []
-    const frameCount = Math.max(frames.length, 1)
-    const showingVideo = Boolean(car?.video && frame === car.photos.length && car.photos.length >= 0 && frames[frame] === car.video)
+    const count = car ? frameCount(car) : 1
+    const showingVideo = Boolean(car?.video && frames[frame] === car.video)
+    const currentPhoto = showingVideo ? "" : frames[frame] || ""
+    const photoReady = !currentPhoto || readyUrls.has(currentPhoto)
+    const allPhotos = cars ? [...new Set(cars.flatMap((item) => item.photos))] : []
+
+    const advance = React.useCallback((direction: 1 | -1) => {
+        segmentGen.current += 1
+        const list = carsRef.current
+        if (!list?.length) return
+        const currentIndex = indexRef.current
+        const current = list[currentIndex]
+        if (!current) return
+        const currentFrame = frameRef.current
+        const total = frameCount(current)
+        const nextFrame = currentFrame + direction
+        if (nextFrame >= 0 && nextFrame < total) {
+            setFrame(nextFrame)
+            setVideoRatio(0)
+            return
+        }
+        const nextIndex = currentIndex + direction
+        if (nextIndex < 0 || nextIndex >= list.length) return
+        const landing = direction < 0 ? frameCount(list[nextIndex]) - 1 : 0
+        setIndex(nextIndex)
+        setFrame(landing)
+        setVideoRatio(0)
+    }, [])
 
     React.useEffect(() => {
-        if (!car || details || showingVideo || car.photos.length < 2) return
-        const handle = window.setTimeout(() => {
-            setFrame((current) => (current + 1) % car.photos.length)
-        }, 4500)
-        return () => window.clearTimeout(handle)
-    }, [car, details, frame, showingVideo])
+        const node = videoRef.current
+        if (!node) return
+        if (paused) node.pause()
+        else node.play().catch(() => undefined)
+    }, [paused, frame, index, showingVideo])
 
-    const goCar = (next: number) => {
-        if (!cars?.length) return
-        const wrapped = (next + cars.length) % cars.length
-        setIndex(wrapped)
-        setFrame(0)
-        setDetails(false)
+    const pressStart = () => {
+        if (holdTimer.current) window.clearTimeout(holdTimer.current)
+        holdTimer.current = window.setTimeout(() => {
+            pausedRef.current = true
+            setPaused(true)
+        }, 180)
     }
 
-    const goFrame = (next: number) => {
-        if (!frames.length) return
-        setFrame((next + frames.length) % frames.length)
-    }
-
-    const reply = async (reaction: string) => {
-        if (!car || saving) return
-        setSaving(true)
-        setCars((current) => current?.map((item) => item.id === car.id ? { ...item, reaction } : item) || null)
-        try {
-            const res = await fetch(`${API_BASE_URL}/public/inventory-shares/${token}/react`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ vehicle_id: car.id, reaction }),
-            })
-            if (!res.ok) throw new Error("save")
-        } catch {
-            setCars((current) => current?.map((item) => item.id === car.id ? { ...item, reaction: car.reaction } : item) || null)
-        } finally {
-            setSaving(false)
+    const pressEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (holdTimer.current) window.clearTimeout(holdTimer.current)
+        if (pausedRef.current) {
+            pausedRef.current = false
+            setPaused(false)
+            return
         }
+        const rect = event.currentTarget.getBoundingClientRect()
+        const leftSide = event.clientX - rect.left < rect.width / 3
+        advance(leftSide ? -1 : 1)
     }
 
     if (missing) {
@@ -140,77 +195,92 @@ export function StoryPlayer({ token }: { token: string }) {
         car.store || "",
     ].filter(Boolean)
 
-    const extra = [
-        car.base_price != null && car.fee_total != null ? `${money(car.base_price)} + ${money(car.fee_total)} fees` : "",
-        car.drivetrain,
-        car.engine,
-        car.transmission,
-        car.fuel,
-        car.mpg_city || car.mpg_highway ? `${car.mpg_city ?? "–"} city / ${car.mpg_highway ?? "–"} hwy` : "",
-        car.interior_color ? `Interior ${car.interior_color}` : "",
-        car.stock_number ? `Stock ${car.stock_number}` : "",
-    ].filter(Boolean) as string[]
-
     return (
         <main className="mx-auto flex h-dvh max-w-md flex-col bg-black text-white">
+            <style>{`@keyframes story-fill{from{width:0%}to{width:100%}}`}</style>
+            {allPhotos.map((url) => (
+                <link key={url} rel="preload" as="image" href={url} />
+            ))}
             <div className="flex gap-1 px-3 pb-2 pt-3">
-                {cars.map((item, carIndex) => (
-                    <span key={item.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/30">
-                        <span
-                            className="block h-full bg-white"
-                            style={{ width: carIndex < index ? "100%" : carIndex > index ? "0%" : `${((frame + 1) / frameCount) * 100}%` }}
-                        />
+                {Array.from({ length: count }, (_, segment) => (
+                    <span key={segment} className="h-0.5 flex-1 overflow-hidden rounded-full bg-white/30">
+                        {segment < frame ? (
+                            <span className="block h-full w-full bg-white" />
+                        ) : segment > frame ? (
+                            <span className="block h-full w-0 bg-white" />
+                        ) : showingVideo ? (
+                            <span className="block h-full bg-white" style={{ width: `${Math.min(videoRatio, 1) * 100}%` }} />
+                        ) : !photoReady ? (
+                            <span className="block h-full w-0 bg-white" />
+                        ) : (
+                            <span
+                                key={`${index}-${frame}`}
+                                className="block h-full bg-white"
+                                style={{
+                                    animation: `story-fill ${PHOTO_MS}ms linear forwards`,
+                                    animationPlayState: paused ? "paused" : "running",
+                                }}
+                                data-gen={segmentGen.current}
+                                onAnimationEnd={(event) => {
+                                    if (event.animationName !== "story-fill") return
+                                    if (Number(event.currentTarget.dataset.gen) !== segmentGen.current) return
+                                    advance(1)
+                                }}
+                            />
+                        )}
                     </span>
                 ))}
             </div>
-            <div className="relative min-h-0 flex-1">
-                {showingVideo && car.video ? (
-                    <video src={car.video} className="h-full w-full bg-black object-contain" controls playsInline />
-                ) : frames[frame] && !showingVideo ? (
+            <div
+                className="relative min-h-0 flex-1"
+                onPointerDown={pressStart}
+                onPointerUp={pressEnd}
+                onPointerCancel={() => {
+                    if (holdTimer.current) window.clearTimeout(holdTimer.current)
+                    if (pausedRef.current) {
+                        pausedRef.current = false
+                        setPaused(false)
+                    }
+                }}
+            >
+                {allPhotos.map((url) => (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={frames[frame]} alt={car.title} className="h-full w-full object-cover" />
-                ) : (
+                    <img
+                        key={url}
+                        src={url}
+                        alt={url === currentPhoto ? car.title : ""}
+                        className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${url === currentPhoto && photoReady && !showingVideo ? "opacity-100" : "opacity-0"}`}
+                    />
+                ))}
+                {showingVideo && car.video ? (
+                    <video
+                        ref={videoRef}
+                        src={car.video}
+                        className="absolute inset-0 h-full w-full bg-black object-contain"
+                        autoPlay
+                        muted
+                        playsInline
+                        preload="auto"
+                        onTimeUpdate={(event) => {
+                            const node = event.currentTarget
+                            if (!node.duration) return
+                            setVideoRatio(node.currentTime / node.duration)
+                        }}
+                        onEnded={() => advance(1)}
+                        onError={() => advance(1)}
+                    />
+                ) : null}
+                {!showingVideo && !frames[frame] ? (
                     <div className="grid h-full place-items-center text-sm text-white/70">No photo</div>
-                )}
+                ) : null}
                 {car.sold && (
                     <p className="absolute left-4 top-4 rounded bg-white px-2 py-1 text-xs font-semibold uppercase tracking-wide text-black">Sold</p>
                 )}
-                <button type="button" className="absolute inset-y-0 left-0 w-1/3" aria-label="Previous photo" onClick={() => goFrame(frame - 1)} />
-                <button type="button" className="absolute inset-y-0 right-0 w-1/3" aria-label="Next photo" onClick={() => goFrame(frame + 1)} />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-4 pb-3 pt-16">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/70 to-transparent px-4 pb-6 pt-24">
                     <h1 className="text-xl font-semibold leading-tight">{car.title}</h1>
                     <p className="mt-1 text-sm text-white/80">{facts.join(" · ")}</p>
                     <p className="mt-2 text-2xl font-semibold">{money(car.price) || "Call for price"}</p>
                     {car.payment ? <p className="text-sm text-white/80">{money(car.payment)} / mo</p> : null}
-                </div>
-            </div>
-            {details && (
-                <div className="max-h-40 space-y-1 overflow-y-auto border-t border-white/10 px-4 py-3 text-sm text-white/85">
-                    {extra.length ? extra.map((line) => <p key={line}>{line}</p>) : <p>No more saved details.</p>}
-                    {car.features?.length ? <p>{car.features.join(" · ")}</p> : null}
-                </div>
-            )}
-            <div className="space-y-2 px-3 pb-4 pt-2">
-                <div className="flex gap-2">
-                    <button type="button" className="h-10 flex-1 rounded-full border border-white/30 text-sm" onClick={() => setDetails((open) => !open)}>
-                        {details ? "Hide details" : "Details"}
-                    </button>
-                    <button type="button" className="h-10 flex-1 rounded-full bg-white text-sm font-medium text-black" onClick={() => goCar(index + 1)}>
-                        Next car
-                    </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                    {REPLIES.map((item) => (
-                        <button
-                            key={item.id}
-                            type="button"
-                            disabled={saving}
-                            onClick={() => reply(item.id)}
-                            className={`h-10 rounded-full text-xs ${car.reaction === item.id ? "bg-white text-black" : "border border-white/30"}`}
-                        >
-                            {item.label}
-                        </button>
-                    ))}
                 </div>
             </div>
         </main>

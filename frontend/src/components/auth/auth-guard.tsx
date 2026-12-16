@@ -108,7 +108,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
                 if (isDeactivated) {
                     logout()
-                    router.replace("/login?deactivated=1")
+                    if (!currentPathIsPublic()) router.replace("/login?deactivated=1")
                     return
                 }
 
@@ -276,11 +276,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         }
     }, [hasHydrated, isInitialized, user?.id, updateUser])
 
-    // Public routes (login etc.) must never sit behind a full-screen spinner.
-    // Show them immediately while auth finishes in the background.
-    const allowPublicWithoutInit = isPublicPath && !isAuthenticated
-
-    if ((!hasHydrated || !isInitialized) && !allowPublicWithoutInit) {
+    // Public routes (a shared story, a guest link, login) paint immediately.
+    // Waiting on the saved session mismatches the server HTML and bounces the story.
+    if ((!hasHydrated || !isInitialized) && !isPublicPath) {
         return (
             <div className="flex h-screen w-screen items-center justify-center bg-background">
                 <div className="flex flex-col items-center gap-2">
