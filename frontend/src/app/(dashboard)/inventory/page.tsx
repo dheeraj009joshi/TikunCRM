@@ -5,6 +5,7 @@ import { createPortal } from "react-dom"
 import { Check, ChevronLeft, ChevronRight, LayoutGrid, Link2, List, Loader2, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { StoryShareDialog } from "@/components/inventory/story-share-dialog"
 import { useLeadDetailDialog } from "@/components/leads/lead-detail-dialog"
 import { CustomerService, type Customer } from "@/services/customer-service"
 import { InventoryService, type InventoryCar, type InventorySearch } from "@/services/inventory-service"
@@ -85,6 +86,7 @@ export default function InventoryPage() {
     const [customerName, setCustomerName] = React.useState("")
     const [customerId, setCustomerId] = React.useState("")
     const [sharePath, setSharePath] = React.useState("")
+    const [shareOpen, setShareOpen] = React.useState(false)
     const [sharing, setSharing] = React.useState(false)
     const [shareError, setShareError] = React.useState("")
     const [data, setData] = React.useState<InventorySearch | null>(null)
@@ -243,7 +245,7 @@ export default function InventoryPage() {
             const created = await InventoryService.share(picked.map((car) => car.id), customerId || undefined)
             const url = `${window.location.origin}${created.path}`
             setSharePath(url)
-            await navigator.clipboard.writeText(url).catch(() => undefined)
+            setShareOpen(true)
         } catch {
             setShareError("Could not create the story link.")
         } finally {
@@ -299,12 +301,14 @@ export default function InventoryPage() {
                     </div>
                 )}
             </div>
-            {sharePath && (
-                <p className="shrink-0 truncate border-b px-4 py-2 text-xs text-muted-foreground">
-                    Story link copied: {sharePath}
-                </p>
-            )}
             {shareError && <p className="shrink-0 border-b px-4 py-2 text-xs text-destructive">{shareError}</p>}
+            <StoryShareDialog
+                open={shareOpen}
+                onOpenChange={setShareOpen}
+                url={sharePath}
+                cars={picked}
+                customerName={customerName}
+            />
             <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
                 <aside className="max-h-72 w-full shrink-0 space-y-4 overflow-y-auto border-b p-4 lg:max-h-none lg:min-h-0 lg:w-80 lg:border-b-0 lg:border-r">
                     <div className="flex items-center justify-between">
