@@ -990,6 +990,95 @@ def _creative_change_labels(old: Dict[str, Any], new: Dict[str, Any]) -> Tuple[O
     return (" · ".join(old_bits) or None), (" · ".join(new_bits) or None)
 
 
+def _form_ids_from_creative(creative: Any) -> List[str]:
+    """Lead form ids attached to an ad creative (video, link, or dynamic creative)."""
+    ids: List[str] = []
+
+    def add_cta(cta: Any) -> None:
+        if not isinstance(cta, dict):
+            return
+        value = cta.get("value")
+        if not isinstance(value, dict):
+            return
+        fid = str(value.get("lead_gen_form_id") or "").strip()
+        if fid and fid not in ids:
+            ids.append(fid)
+
+    if not isinstance(creative, dict):
+        return ids
+    oss = creative.get("object_story_spec") or {}
+    if isinstance(oss, dict):
+        for key in ("link_data", "video_data", "template_data"):
+            block = oss.get(key)
+            if not isinstance(block, dict):
+                continue
+            add_cta(block.get("call_to_action"))
+            for child in block.get("child_attachments") or []:
+                if isinstance(child, dict):
+                    add_cta(child.get("call_to_action"))
+    feed = creative.get("asset_feed_spec") or {}
+    if isinstance(feed, dict):
+        for cta in feed.get("call_to_actions") or []:
+            add_cta(cta)
+    return ids
+
+
+# campaign_id -> (fetched_ts, detected language or None)
+_campaign_form_lang_cache: Dict[str, Tuple[float, Optional[str]]] = {}
+
+
+async def language_for_meta_campaign(
+    campaign_id: str,
+    client: Optional[httpx.AsyncClient] = None,
+) -> Optional[str]:
+    """
+    Read the lead form attached to a Meta campaign and return 'en' or 'es'.
+    None when the form cannot be read. Cached so repeated syncs do not re-fetch.
+    """
+    from app.services.meta_lead_ingestion_service import resolve_language_from_forms
+
+    cid = str(campaign_id or "").strip()
+    if cid.lower().startswith("c:"):
+        cid = cid[2:].strip()
+    if not cid:
+        return None
+    now_ts = time.time()
+    cached = _campaign_form_lang_cache.get(cid)
+    if cached and now_ts - cached[0] < (12 * 3600 if cached[1] else 30 * 60):
+        return cached[1]
+
+    owns_client = client is None
+    http = client or httpx.AsyncClient(timeout=20.0)
+    detected: Optional[str] = None
+    try:
+        ads = await _meta_get_paginated(
+            http,
+            f"{cid}/ads",
+            {
+                "fields": "id,creative{object_story_spec,asset_feed_spec}",
+                "limit": 50,
+            },
+            max_pages=2,
+        )
+        form_ids: List[str] = []
+        for ad in ads:
+            creative = ad.get("creative") if isinstance(ad, dict) else None
+            for fid in _form_ids_from_creative(creative):
+                if fid not in form_ids:
+                    form_ids.append(fid)
+        if form_ids:
+            detected = await resolve_language_from_forms([(fid, 1, None) for fid in form_ids])
+    except Exception:
+        logger.exception("Failed to read lead form language for Meta campaign %s", cid)
+        detected = None
+    finally:
+        if owns_client:
+            await http.aclose()
+
+    _campaign_form_lang_cache[cid] = (now_ts, detected)
+    return detected
+
+
 async def _lead_form_name(
     client: httpx.AsyncClient,
     form_id: Optional[str],
@@ -1539,6 +1628,7 @@ async def sync_meta_ads_readonly(
                         and mname
                     ):
                         is_live = _is_meta_active_status(new_status)
+                        form_language = await language_for_meta_campaign(mcid, client)
                         matched = CampaignMapping(
                             sync_source_id=default_sync_source_id,
                             match_pattern=mname,
@@ -1553,23 +1643,32 @@ async def sync_meta_ads_readonly(
                             meta_ad_account_name=acct_name,
                             meta_status=new_status or "UNKNOWN",
                             started_at=meta_start or now,
-                            language="es",
+                            language=form_language or "es",
                         )
                         db.add(matched)
                         await db.flush()
                         all_mappings.append(matched)
                         auto_created = True
                         logger.info(
-                            "Auto-mapped Meta campaign %s (%s, status=%s) → mapping %s",
+                            "Auto-mapped Meta campaign %s (%s, status=%s, language=%s) → mapping %s",
                             mname,
                             mcid,
                             new_status or "UNKNOWN",
+                            matched.language,
                             matched.id,
                         )
                         if is_live:
                             go_live_events.append(
                                 (matched, None, new_status, meta_start or meta_updated)
                             )
+
+                    elif matched.is_auto_mapped and (matched.language or "es") == "es":
+                        # Older auto-maps were saved as Spanish without reading the form.
+                        form_language = await language_for_meta_campaign(mcid, client)
+                        if form_language and form_language != matched.language:
+                            from app.services.google_sheets_sync import assign_detected_campaign_language
+
+                            await assign_detected_campaign_language(db, matched, form_language)
 
                     if not matched:
                         continue
@@ -1655,6 +1754,7 @@ async def sync_meta_ads_readonly(
                             continue
                         matched = _match_campaign_mapping(mcid, mname, all_mappings)
                         if matched is None:
+                            form_language = await language_for_meta_campaign(mcid, client)
                             matched = CampaignMapping(
                                 sync_source_id=default_sync_source_id,
                                 match_pattern=mname,
@@ -1669,15 +1769,16 @@ async def sync_meta_ads_readonly(
                                 meta_ad_account_name=acct_name,
                                 meta_status="PAUSED",
                                 started_at=now,
-                                language="es",
+                                language=form_language or "es",
                             )
                             db.add(matched)
                             await db.flush()
                             all_mappings.append(matched)
                             logger.info(
-                                "Auto-mapped Meta campaign from insights spend %s (%s) → mapping %s",
+                                "Auto-mapped Meta campaign from insights spend %s (%s, language=%s) → mapping %s",
                                 mname,
                                 mcid,
+                                matched.language,
                                 matched.id,
                             )
                         else:
@@ -1685,6 +1786,12 @@ async def sync_meta_ads_readonly(
                             matched.meta_ad_account_id = acct_id
                             matched.meta_ad_account_name = acct_name
                             matched.meta_last_synced_at = now
+                            if matched.is_auto_mapped and (matched.language or "es") == "es":
+                                form_language = await language_for_meta_campaign(mcid, client)
+                                if form_language and form_language != matched.language:
+                                    from app.services.google_sheets_sync import assign_detected_campaign_language
+
+                                    await assign_detected_campaign_language(db, matched, form_language)
                         mapping_by_meta_cid[mcid] = matched
                         acct_report["campaigns_matched"] += 1
                         summary["campaigns_matched"] += 1

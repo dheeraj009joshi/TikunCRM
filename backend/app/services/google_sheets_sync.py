@@ -29,6 +29,7 @@ from app.models.dealership import Dealership
 from app.models.activity import Activity, ActivityType
 from app.models.lead_sync_source import LeadSyncSource
 from app.models.campaign_mapping import CampaignMapping
+from app.models.campaign_extensions import CampaignChangeLog
 from app.core.config import settings
 from app.core.timezone import utc_now
 from app.db.database import get_engine_url_and_connect_args
@@ -248,6 +249,82 @@ def find_matching_campaign(
     return None
 
 
+def _language_label(language: str) -> str:
+    return "English" if language == "en" else "Spanish"
+
+
+async def assign_detected_campaign_language(
+    session: AsyncSession,
+    mapping: CampaignMapping,
+    language: str,
+) -> bool:
+    """
+    Set a campaign's language from its linked Instant Form and stamp that
+    language onto the leads already attached to the campaign.
+    """
+    if language not in ("en", "es"):
+        return False
+    previous = mapping.language if mapping.language in ("en", "es") else "es"
+    if previous == language:
+        return False
+    mapping.language = language
+    await session.execute(
+        text(
+            """
+            UPDATE leads
+            SET language = :lang
+            WHERE campaign_mapping_id = :mid
+               OR id IN (
+                    SELECT lead_id FROM lead_campaigns WHERE campaign_mapping_id = :mid
+               )
+            """
+        ),
+        {"lang": language, "mid": str(mapping.id)},
+    )
+    session.add(
+        CampaignChangeLog(
+            campaign_mapping_id=mapping.id,
+            category="language",
+            scope="internal",
+            summary=(
+                f"Lead language changed from {_language_label(previous)} "
+                f"to {_language_label(language)} based on the linked form"
+            )[:255],
+            previous_value=previous,
+            new_value=language,
+            reason="Detected from the Instant Form fields linked to this campaign",
+            is_manual=False,
+        )
+    )
+    logger.info(
+        "Campaign %s language %s -> %s from linked form",
+        mapping.id,
+        previous,
+        language,
+    )
+    return True
+
+
+async def language_for_synced_lead(
+    meta_data: Optional[Dict[str, Any]],
+    mapping: Optional[CampaignMapping],
+) -> Optional[str]:
+    """Lead language follows the form on the row, then the campaign mapping."""
+    from app.services.meta_lead_ingestion_service import resolve_language_from_forms
+
+    meta = meta_data or {}
+    form_id = str(meta.get("form_id") or meta.get("meta_form_id") or "").strip()
+    form_name = meta.get("form_name") or meta.get("meta_form_name")
+    detected = None
+    if form_id or form_name:
+        detected = await resolve_language_from_forms([(form_id, 1, form_name)])
+    if detected in ("en", "es"):
+        return detected
+    if mapping and mapping.language in ("en", "es"):
+        return mapping.language
+    return None
+
+
 def _is_invalid_campaign_name(name: Optional[str]) -> bool:
     """Reject error messages / URLs / spreadsheet errors written into the campaign column."""
     raw = (name or "").strip()
@@ -278,14 +355,17 @@ async def auto_discover_campaign_mappings(
     """
     Automatically create CampaignMapping records for any distinct campaign name
     present in the sheet that does not already match an existing mapping.
-    Defaults: language='es' (Spanish), dealership=source.default_dealership_id
-    or Carvamonos, display_name=raw campaign name, is_active=True.
+    Language comes from the Instant Form linked on the sheet rows (English or
+    Spanish). When the form cannot be read, language stays Spanish.
+    Dealership defaults to source.default_dealership_id or Carvamonos.
     """
     from app.core.access_scope import get_carvaminos_dealership_id
 
     # Collect unique campaign names, their Meta campaign IDs (if present), and earliest created_time
     campaign_earliest: Dict[str, Optional[datetime]] = {}
     campaign_meta_ids: Dict[str, str] = {}
+    # form key -> (weight, form_id, form_name) per campaign name
+    campaign_forms: Dict[str, Dict[str, Tuple[int, str, Optional[str]]]] = {}
     for row in rows:
         cname = _extract_campaign_name(row)
         if not cname:
@@ -295,6 +375,16 @@ async def auto_discover_campaign_mappings(
             raw_cid = raw_cid[2:].strip()
         if raw_cid and cname not in campaign_meta_ids:
             campaign_meta_ids[cname] = raw_cid
+        form_id = str(row.get("form_id") or "").strip()
+        form_name = str(row.get("form_name") or "").strip() or None
+        if form_id or form_name:
+            bucket = campaign_forms.setdefault(cname, {})
+            key = form_id or f"name:{(form_name or '').lower()}"
+            prev = bucket.get(key)
+            if prev:
+                bucket[key] = (prev[0] + 1, form_id, form_name)
+            else:
+                bucket[key] = (1, form_id, form_name)
         created_dt = _parse_created_time(row.get("created_time", ""))
         if cname not in campaign_earliest:
             campaign_earliest[cname] = created_dt
@@ -302,6 +392,22 @@ async def auto_discover_campaign_mappings(
             prev = campaign_earliest[cname]
             if prev is None or created_dt < prev:
                 campaign_earliest[cname] = created_dt
+
+    async def _language_for_campaign(cname: str) -> Optional[str]:
+        from app.services.meta_lead_ingestion_service import resolve_language_from_forms
+        from app.services.meta_insights_sync_service import language_for_meta_campaign
+
+        forms = [
+            (form_id, weight, form_name)
+            for weight, form_id, form_name in (campaign_forms.get(cname) or {}).values()
+        ]
+        detected = await resolve_language_from_forms(forms) if forms else None
+        if detected:
+            return detected
+        meta_cid = campaign_meta_ids.get(cname)
+        if meta_cid:
+            return await language_for_meta_campaign(meta_cid)
+        return None
 
     if not campaign_earliest:
         return existing_mappings, 0
@@ -338,6 +444,10 @@ async def auto_discover_campaign_mappings(
             matched_meta = existing_meta_cids[row_meta_cid]
             if matched_meta.started_at is None and earliest_dt is not None:
                 matched_meta.started_at = earliest_dt
+            if matched_meta.is_auto_mapped and (matched_meta.language or "es") == "es":
+                detected = await _language_for_campaign(cname)
+                if detected:
+                    await assign_detected_campaign_language(session, matched_meta, detected)
             continue
 
         # 2. Match by existing pattern / display name (including trailing hyphen/space normalization)
@@ -345,26 +455,37 @@ async def auto_discover_campaign_mappings(
         if matched is not None:
             if matched.started_at is None and earliest_dt is not None:
                 matched.started_at = earliest_dt
+            if matched.is_auto_mapped and (matched.language or "es") == "es":
+                detected = await _language_for_campaign(cname)
+                if detected:
+                    await assign_detected_campaign_language(session, matched, detected)
             continue
 
         if cname.lower() in existing_patterns_lower or _norm_camp(cname) in existing_norm_names:
             continue
 
+        detected = await _language_for_campaign(cname)
         new_mapping = CampaignMapping(
             sync_source_id=source.id,
             match_pattern=cname,
             match_type="exact",
             display_name=cname,
-            language="es",
+            language=detected or "es",
             dealership_id=default_dealership_id,
             priority=100,
             is_active=True,
             is_auto_mapped=True,
             started_at=earliest_dt or utc_now(),
         )
+        if row_meta_cid:
+            new_mapping.meta_campaign_id = row_meta_cid
         session.add(new_mapping)
         await session.flush()
         await ensure_current_version(session, new_mapping)
+        if detected and detected != "es":
+            # Record why this campaign is English instead of the historical Spanish default.
+            new_mapping.language = "es"
+            await assign_detected_campaign_language(session, new_mapping, detected)
         all_mappings.append(new_mapping)
         existing_patterns_lower.add(cname.lower())
         existing_norm_names.add(_norm_camp(cname))
@@ -765,7 +886,7 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                 )
                 campaign_mappings = list(mappings_result.scalars().all())
 
-                # Auto-map any new campaign names found in the sheet (defaults: Spanish, Carvamonos)
+                # Auto-map any new campaign names found in the sheet. Language comes from the linked form.
                 campaign_mappings, _auto_created_campaigns = await auto_discover_campaign_mappings(
                     session, source, rows, campaign_mappings
                 )
@@ -865,8 +986,10 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                             if not lead.campaign_version_id:
                                 lead.campaign_version_id = await _version_id_for(matched_mapping)
                             matched_mapping.leads_matched += 1
-                        if matched_mapping and not lead.language:
-                            lead.language = matched_mapping.language
+                        if not lead.language:
+                            lead.language = await language_for_synced_lead(
+                                lead_data.get("meta_data"), matched_mapping
+                            )
                         if lead_data.get("postal_code") and lead.customer_id:
                             postal_fills.append((lead.customer_id, lead_data["postal_code"]))
                         updated_count += 1
@@ -987,7 +1110,9 @@ async def sync_leads_from_source(source: Union[LeadSyncSource, UUID]) -> Dict[st
                             "campaign_mapping_id": matched_mapping.id if matched_mapping else None,
                             "campaign_version_id": await _version_id_for(matched_mapping),
                             "source_campaign_raw": lead_data.get("campaign_name_raw"),
-                            "language": matched_mapping.language if matched_mapping else None,
+                            "language": await language_for_synced_lead(
+                                lead_data.get("meta_data"), matched_mapping
+                            ),
                         }
                         
                         if lead_data.get("created_at"):

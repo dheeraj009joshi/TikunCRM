@@ -358,16 +358,18 @@ async def fetch_meta_form_language(
     Resolve Instant Form language for a lead.
     Returns {"language": "en"|"es", "locale": optional, "source": str}.
     """
-    fid = str(form_id or "").strip()
+    fid = normalize_meta_form_id(form_id)
     now_ts = time.time()
     if fid and fid in _form_lang_cache:
         cached = _form_lang_cache[fid]
         if now_ts - float(cached.get("ts") or 0) < _FORM_LANG_TTL:
-            return {
-                "language": cached["language"],
-                "locale": cached.get("locale"),
-                "source": cached.get("source") or "cache",
-            }
+            # A failed form fetch must not hide Spanish field keys on the lead itself.
+            if cached.get("source") != "default_es" or not field_data:
+                return {
+                    "language": cached["language"],
+                    "locale": cached.get("locale"),
+                    "source": cached.get("source") or "cache",
+                }
 
     token = (access_token or settings.meta_access_token or "").strip()
     form: Dict[str, Any] = {}
@@ -422,7 +424,76 @@ async def fetch_meta_form_language(
     from_fields = detect_language_from_field_data(field_data)
     if from_fields:
         return {"language": from_fields, "locale": None, "source": "field_data_keys"}
-    return {"language": "es", "locale": None, "source": "default_es"}
+    result = {"language": "es", "locale": None, "source": "default_es"}
+    if fid:
+        _form_lang_cache[fid] = {**result, "ts": now_ts}
+    return result
+
+
+def normalize_meta_form_id(form_id: Optional[str]) -> str:
+    """Strip the sheet export prefix (`f:123`) so Graph API lookups use the raw id."""
+    fid = str(form_id or "").strip()
+    if fid.lower().startswith("f:"):
+        fid = fid[2:].strip()
+    return fid
+
+
+def language_hint_from_form_name(name: Optional[str]) -> Optional[str]:
+    """English/Spanish only when the form name says so. Otherwise unknown."""
+    low = (name or "").lower()
+    if any(tok in low for tok in ("spanish", "español", "espanol", "es_la", "es-la")):
+        return "es"
+    if any(tok in low for tok in ("english", "en_us", "en-us")):
+        return "en"
+    return None
+
+
+def confident_form_language(info: Dict[str, Any], form_name: Optional[str] = None) -> Optional[str]:
+    """
+    en/es only when the Instant Form itself was read.
+    A failed form fetch reports source=default_es and must not count as Spanish.
+    """
+    source = str(info.get("source") or "")
+    if source == "default_es":
+        return language_hint_from_form_name(form_name) or language_hint_from_form_name(
+            str(info.get("form_name") or "") or None
+        )
+    lang = info.get("language")
+    if lang in ("en", "es"):
+        return lang
+    return language_hint_from_form_name(form_name)
+
+
+async def resolve_language_from_forms(
+    forms: List[Tuple[str, int, Optional[str]]],
+) -> Optional[str]:
+    """
+    Pick en/es from the Instant Forms linked to a campaign.
+
+    Each item is (form_id, weight, form_name). Weight is how many leads use that form.
+    Returns None when every form failed to load and the name does not say the language.
+    """
+    votes = {"en": 0, "es": 0}
+    seen: Dict[str, Optional[str]] = {}
+    for form_id, weight, form_name in forms:
+        fid = normalize_meta_form_id(form_id)
+        votes_for = max(int(weight or 1), 1)
+        if not fid:
+            hint = language_hint_from_form_name(form_name)
+            if hint:
+                votes[hint] += votes_for
+            continue
+        if fid not in seen:
+            info = await fetch_meta_form_language(fid, None)
+            seen[fid] = confident_form_language(info, form_name)
+        lang = seen[fid]
+        if lang in votes:
+            votes[lang] += votes_for
+    if votes["en"] > votes["es"]:
+        return "en"
+    if votes["es"] > votes["en"]:
+        return "es"
+    return None
 
 
 def _extract_contact_fields(flat: Dict[str, str]) -> Dict[str, Optional[str]]:

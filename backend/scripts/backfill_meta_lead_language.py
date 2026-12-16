@@ -184,6 +184,7 @@ async def run(dry_run: bool = False) -> None:
 
         changed = 0
         annotated = 0
+        campaigns_updated = 0
 
         for fid, info in resolved.items():
             new_lang = info["language"]
@@ -240,6 +241,86 @@ async def run(dry_run: bool = False) -> None:
             )
             print(f"  updated form {fid}: {total} leads → {new_lang} ({need_lang} language flips)")
 
+        # Campaign badge follows the forms on its leads, same as those leads.
+        camp_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT campaign_mapping_id AS mid,
+                           cm.language AS current_language,
+                           REPLACE(
+                             COALESCE(l.meta_data->>'meta_form_id', l.meta_data->>'form_id'),
+                             'f:',
+                             ''
+                           ) AS fid,
+                           COUNT(*) AS n
+                    FROM leads l
+                    JOIN campaign_mappings cm ON cm.id = l.campaign_mapping_id
+                    WHERE l.campaign_mapping_id IS NOT NULL
+                      AND COALESCE(l.meta_data->>'meta_form_id', l.meta_data->>'form_id') IS NOT NULL
+                    GROUP BY 1, 2, 3
+                    """
+                )
+            )
+        ).mappings().all()
+
+        camp_votes: Dict[Any, Dict[str, int]] = defaultdict(lambda: {"en": 0, "es": 0})
+        camp_current: Dict[Any, str] = {}
+        for row in camp_rows:
+            fid = normalize_form_id(row["fid"])
+            info = resolved.get(fid) if fid else None
+            if not info or info.get("language") not in ("en", "es"):
+                continue
+            camp_votes[row["mid"]][info["language"]] += int(row["n"])
+            camp_current[row["mid"]] = row["current_language"] or "es"
+
+        for mid, votes in camp_votes.items():
+            if votes["en"] == votes["es"]:
+                continue
+            new_lang = "en" if votes["en"] > votes["es"] else "es"
+            if camp_current.get(mid) == new_lang:
+                continue
+            campaigns_updated += 1
+            print(
+                f"  campaign {mid}: {camp_current.get(mid)} → {new_lang} "
+                f"(en={votes['en']} es={votes['es']})"
+            )
+            if dry_run:
+                continue
+            await db.execute(
+                text(
+                    """
+                    UPDATE campaign_mappings
+                    SET language = :lang, updated_at = NOW()
+                    WHERE id = :mid
+                    """
+                ),
+                {"lang": new_lang, "mid": mid},
+            )
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO campaign_change_logs (
+                        id, campaign_mapping_id, category, scope, summary,
+                        previous_value, new_value, reason, is_manual, effective_at, created_at
+                    ) VALUES (
+                        gen_random_uuid(), :mid, 'language', 'internal', :summary,
+                        :prev, :new_lang, :reason, false, NOW(), NOW()
+                    )
+                    """
+                ),
+                {
+                    "mid": mid,
+                    "summary": (
+                        f"Lead language changed from {(camp_current.get(mid) or 'es').upper()} "
+                        f"to {new_lang.upper()} based on the linked form"
+                    )[:255],
+                    "prev": camp_current.get(mid),
+                    "new_lang": new_lang,
+                    "reason": "Backfill from Instant Form fields on existing leads",
+                },
+            )
+
         if not dry_run:
             await db.commit()
 
@@ -247,6 +328,7 @@ async def run(dry_run: bool = False) -> None:
 
     print("\nResults:")
     print(f"  language changed: {changed}")
+    print(f"  campaigns updated: {campaigns_updated}")
     print(f"  already correct (metadata stamped): {annotated}")
     print(f"  skipped (unknown form): {sum(unknown_forms.values())}")
     if unknown_forms:
