@@ -27,7 +27,7 @@ public_router = APIRouter()
 class ShareCreate(BaseModel):
     vehicle_ids: list[UUID] = Field(min_length=1, max_length=10)
     customer_id: Optional[UUID] = None
-    language: str = "en"
+    language: str = "es"
 
 
 class ShareCreated(BaseModel):

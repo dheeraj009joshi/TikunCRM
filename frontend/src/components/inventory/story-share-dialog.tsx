@@ -1,8 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { Check, Copy, Eye, MessageCircle, Play, X } from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Check, Copy, Eye, MessageCircle, Play } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { storyShareCopy, type StoryLanguage } from "@/lib/story-public"
 import { InventoryService, type InventoryCar } from "@/services/inventory-service"
 
@@ -32,7 +35,7 @@ export function StoryShareDialog({
     cars: InventoryCar[]
     customerName: string
 }) {
-    const [language, setLanguage] = React.useState<StoryLanguage>("en")
+    const [language, setLanguage] = React.useState<StoryLanguage>("es")
     const [copied, setCopied] = React.useState(false)
     const first = cars[0]
     const photo = first?.photos?.[0] || first?.photo || ""
@@ -46,10 +49,13 @@ export function StoryShareDialog({
     }
 
     React.useEffect(() => {
-        if (!open) return
+        setLanguage("es")
         setCopied(false)
-        setLanguage("en")
-    }, [open, url])
+    }, [url])
+
+    React.useEffect(() => {
+        if (open) setCopied(false)
+    }, [open])
 
     const copyLink = async () => {
         try {
@@ -62,101 +68,87 @@ export function StoryShareDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent
-                hideCloseButton
-                className="max-h-[92dvh] max-w-3xl gap-0 overflow-y-auto border-white/10 bg-[#0c2233] p-0 text-white sm:rounded-3xl"
-            >
-                <div className="grid md:grid-cols-[240px_1fr]">
-                    <div className="flex items-center justify-center bg-[#091a28] px-6 py-8">
-                        <div className="relative h-[390px] w-[210px]">
-                            <div className="absolute bottom-3 left-4 right-0 top-6 rounded-[28px] border border-white/10 bg-[#163044]" />
-                            <div className="absolute inset-0 overflow-hidden rounded-[30px] border border-white/15 bg-black shadow-2xl">
-                                {photo ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={photo} alt={first?.title || "Story"} className="h-full w-full object-cover" />
-                                ) : (
-                                    <div className="grid h-full place-items-center text-xs text-white/60">No photo</div>
-                                )}
-                                <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-1 text-[10px] font-medium tracking-wide">
-                                    <Play className="h-2.5 w-2.5 fill-white" />
-                                    Customer story
-                                </div>
-                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-3 pb-4 pt-16">
-                                    <p className="text-lg font-semibold leading-tight">{first?.title || "Your story"}</p>
-                                    <p className="mt-2 text-[10px] font-medium tracking-[0.14em] text-white/75">Tap and swipe to browse</p>
-                                </div>
+            <DialogContent className="max-h-[90dvh] gap-0 overflow-y-auto p-0 sm:max-w-2xl">
+                <DialogHeader className="space-y-1 border-b px-5 py-4 pr-12 text-left">
+                    <DialogTitle>Your story is ready to share</DialogTitle>
+                    <DialogDescription>
+                        This customer view includes the live vehicle media and public listing details. Pricing notes and internal lead data stay private.
+                        {customerName ? ` Picked for ${customerName}.` : ""}
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="grid sm:grid-cols-[200px_1fr]">
+                    <div className="flex items-center justify-center border-b bg-muted/40 p-5 sm:border-b-0 sm:border-r">
+                        <div className="relative h-[300px] w-[156px] overflow-hidden rounded-2xl border bg-black shadow-sm">
+                            {photo ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={photo} alt={first?.title || "Story"} className="h-full w-full object-cover" />
+                            ) : (
+                                <div className="grid h-full place-items-center text-xs text-white/70">No photo</div>
+                            )}
+                            <div className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 text-[10px] font-medium text-white">
+                                <Play className="h-2.5 w-2.5 fill-white" />
+                                Customer story
+                            </div>
+                            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-3 pb-3 pt-12 text-white">
+                                <p className="text-sm font-semibold leading-tight">{first?.title || "Your story"}</p>
+                                <p className="mt-1 text-[10px] text-white/75">Swipe up for the next vehicle</p>
                             </div>
                         </div>
                     </div>
-                    <div className="relative px-6 py-7 sm:px-8">
-                        <button
-                            type="button"
-                            className="absolute right-4 top-4 rounded-md p-1 text-white/70 hover:bg-white/10 hover:text-white"
-                            onClick={() => onOpenChange(false)}
-                            aria-label="Close"
-                        >
-                            <X className="h-4 w-4" />
-                        </button>
-                        <p className="text-xs font-semibold tracking-[0.16em] text-teal-300">Customer-ready reel</p>
-                        <DialogTitle className="mt-2 text-3xl font-semibold tracking-tight text-white">Your story is ready to share</DialogTitle>
-                        <DialogDescription className="mt-3 max-w-md text-sm leading-relaxed text-slate-300">
-                            This customer view includes the live vehicle media and public listing details. Pricing notes and internal lead data stay private.
-                            {customerName ? ` Picked for ${customerName}.` : ""}
-                        </DialogDescription>
-                        <div className="mt-5 grid grid-cols-3 gap-2">
+                    <div className="space-y-4 px-5 py-4">
+                        <div className="grid grid-cols-3 gap-2">
                             <Stat label="Vehicles" value={String(cars.length)} />
                             <Stat label="First vehicle" value={firstLabel(first)} />
                             <Stat label="Mileage" value={mileageLabel(first)} />
                         </div>
-                        <div className="mt-5">
-                            <p className="text-[11px] font-semibold tracking-[0.14em] text-slate-400">Language</p>
-                            <div className="mt-2 inline-flex rounded-full border border-white/10 bg-black/20 p-1">
+                        <div className="space-y-2">
+                            <Label>Language</Label>
+                            <div className="inline-flex rounded-md border bg-background p-0.5">
                                 {(["en", "es"] as const).map((item) => (
                                     <button
                                         key={item}
                                         type="button"
-                                        className={`h-8 rounded-full px-3 text-xs font-medium ${language === item ? "bg-teal-300 text-slate-950" : "text-slate-300"}`}
+                                        className={`h-8 rounded-sm px-3 text-xs font-medium ${language === item ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
                                         onClick={() => chooseLanguage(item)}
                                     >
                                         {item === "en" ? "English" : "Español"}
                                     </button>
                                 ))}
                             </div>
-                            <div className="mt-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
-                                <p className="text-sm font-semibold">{message.title}</p>
-                                <p className="mt-1 text-xs leading-relaxed text-slate-300">{message.description}</p>
+                            <div className="rounded-md border bg-muted/40 px-3 py-2">
+                                <p className="text-sm font-medium">{message.title}</p>
+                                <p className="mt-1 text-sm text-muted-foreground">{message.description}</p>
                             </div>
                         </div>
-                        <label className="mt-5 block text-[11px] font-semibold tracking-[0.14em] text-slate-400" htmlFor="story-share-link">
-                            Shareable link
-                        </label>
-                        <div className="mt-2 flex items-center gap-2 rounded-xl border border-white/10 bg-[#081826] px-3">
-                            <input id="story-share-link" readOnly value={url} className="h-11 min-w-0 flex-1 bg-transparent text-sm text-slate-200 outline-none" />
-                            <button type="button" className="text-teal-300" onClick={() => void copyLink()} aria-label="Copy link">
-                                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                            </button>
-                        </div>
-                        <div className="mt-4 flex flex-wrap gap-2">
-                            <button type="button" className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-300 px-4 text-sm font-semibold text-slate-950" onClick={() => void copyLink()}>
-                                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                                {copied ? "Copied" : "Copy link"}
-                            </button>
-                            <a
-                                className="inline-flex h-10 items-center gap-2 rounded-xl border border-teal-300/40 px-4 text-sm font-medium text-teal-200"
-                                href={`https://wa.me/?text=${encodeURIComponent(whatsAppText)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                            >
-                                <MessageCircle className="h-4 w-4" />
-                                Share to WhatsApp
-                            </a>
-                            <a className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 px-4 text-sm font-medium text-white" href={url} target="_blank" rel="noreferrer">
-                                <Eye className="h-4 w-4" />
-                                Open story
-                            </a>
+                        <div className="space-y-2">
+                            <Label htmlFor="story-share-link">Shareable link</Label>
+                            <div className="flex items-center gap-2">
+                                <Input id="story-share-link" readOnly value={url} className="min-w-0 flex-1" />
+                                <Button type="button" variant="outline" size="icon" onClick={() => void copyLink()} aria-label="Copy link">
+                                    {copied ? <Check /> : <Copy />}
+                                </Button>
+                            </div>
                         </div>
                     </div>
                 </div>
+                <DialogFooter className="gap-2 border-t bg-muted/30 px-5 py-4 sm:justify-start sm:space-x-0">
+                    <Button type="button" onClick={() => void copyLink()}>
+                        {copied ? <Check /> : <Copy />}
+                        {copied ? "Copied" : "Copy link"}
+                    </Button>
+                    <Button variant="outline" asChild>
+                        <a href={`https://wa.me/?text=${encodeURIComponent(whatsAppText)}`} target="_blank" rel="noreferrer">
+                            <MessageCircle />
+                            Share to WhatsApp
+                        </a>
+                    </Button>
+                    <Button variant="outline" asChild>
+                        <a href={url} target="_blank" rel="noreferrer">
+                            <Eye />
+                            Open story
+                        </a>
+                    </Button>
+                </DialogFooter>
             </DialogContent>
         </Dialog>
     )
@@ -164,9 +156,9 @@ export function StoryShareDialog({
 
 function Stat({ label, value }: { label: string; value: string }) {
     return (
-        <div className="rounded-xl border border-white/10 bg-[#10293b] px-3 py-2">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-slate-400">{label}</p>
-            <p className="mt-1 truncate text-lg font-semibold">{value}</p>
+        <div className="rounded-md border bg-muted/40 px-3 py-2">
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <p className="mt-1 truncate text-sm font-semibold">{value}</p>
         </div>
     )
 }

@@ -243,7 +243,7 @@ export default function InventoryPage() {
         setSharing(true)
         setShareError("")
         try {
-            const created = await InventoryService.share(picked.map((car) => car.id), customerId || undefined)
+            const created = await InventoryService.share(picked.map((car) => car.id), customerId || undefined, "es")
             const url = `${window.location.origin}${created.path}`
             setShareToken(created.token)
             setSharePath(url)

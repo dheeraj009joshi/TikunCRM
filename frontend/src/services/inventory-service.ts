@@ -90,7 +90,7 @@ export const InventoryService = {
         const response = await apiClient.post<{ token: string; path: string }>("/inventory/shares", {
             vehicle_ids: vehicleIds,
             customer_id: customerId || null,
-            language: language || "en",
+            language: language || "es",
         })
         return response.data
     },
