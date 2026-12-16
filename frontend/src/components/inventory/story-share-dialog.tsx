@@ -3,20 +3,8 @@
 import * as React from "react"
 import { Check, Copy, Eye, MessageCircle, Play, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import type { InventoryCar } from "@/services/inventory-service"
-
-type ShareLanguage = "en" | "es"
-
-const MESSAGES: Record<ShareLanguage, { title: string; description: string }> = {
-    en: {
-        title: "Your Vehicle Options",
-        description: "We narrowed these down for you. See which one you like best.",
-    },
-    es: {
-        title: "Opciones de vehículos para ti",
-        description: "Seleccionamos estas opciones para ti. Dinos cuál te gusta más.",
-    },
-}
+import { storyShareCopy, type StoryLanguage } from "@/lib/story-public"
+import { InventoryService, type InventoryCar } from "@/services/inventory-service"
 
 function firstLabel(car?: InventoryCar) {
     if (!car) return "—"
@@ -33,21 +21,29 @@ export function StoryShareDialog({
     open,
     onOpenChange,
     url,
+    token,
     cars,
     customerName,
 }: {
     open: boolean
     onOpenChange: (open: boolean) => void
     url: string
+    token: string
     cars: InventoryCar[]
     customerName: string
 }) {
-    const [language, setLanguage] = React.useState<ShareLanguage>("en")
+    const [language, setLanguage] = React.useState<StoryLanguage>("en")
     const [copied, setCopied] = React.useState(false)
     const first = cars[0]
     const photo = first?.photos?.[0] || first?.photo || ""
-    const message = MESSAGES[language]
+    const message = storyShareCopy(language, customerName)
     const whatsAppText = `*${message.title}*\n${message.description}\n${url}`
+
+    const chooseLanguage = (next: StoryLanguage) => {
+        setLanguage(next)
+        if (!token) return
+        void InventoryService.setShareLanguage(token, next).catch(() => undefined)
+    }
 
     React.useEffect(() => {
         if (!open) return
@@ -120,7 +116,7 @@ export function StoryShareDialog({
                                         key={item}
                                         type="button"
                                         className={`h-8 rounded-full px-3 text-xs font-medium ${language === item ? "bg-teal-300 text-slate-950" : "text-slate-300"}`}
-                                        onClick={() => setLanguage(item)}
+                                        onClick={() => chooseLanguage(item)}
                                     >
                                         {item === "en" ? "English" : "Español"}
                                     </button>

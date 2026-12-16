@@ -86,11 +86,16 @@ export const InventoryService = {
         return response.data
     },
 
-    async share(vehicleIds: string[], customerId?: string): Promise<{ token: string; path: string }> {
+    async share(vehicleIds: string[], customerId?: string, language?: "en" | "es"): Promise<{ token: string; path: string }> {
         const response = await apiClient.post<{ token: string; path: string }>("/inventory/shares", {
             vehicle_ids: vehicleIds,
             customer_id: customerId || null,
+            language: language || "en",
         })
         return response.data
+    },
+
+    async setShareLanguage(token: string, language: "en" | "es"): Promise<void> {
+        await apiClient.patch(`/inventory/shares/${encodeURIComponent(token)}`, { language })
     },
 }

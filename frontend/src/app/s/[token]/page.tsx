@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 import { StoryPlayer } from "./story-player"
-import { fetchStoryPreview, storyShareTitle } from "@/lib/story-public"
+import { fetchStoryPreview, storyShareCopy } from "@/lib/story-public"
 
 type PageProps = {
     params: Promise<{ token: string }>
@@ -9,26 +9,26 @@ type PageProps = {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
     const { token } = await params
     const preview = await fetchStoryPreview(token)
-    const title = storyShareTitle(preview.customerName)
+    const copy = storyShareCopy(preview.language, preview.customerName)
     return {
-        title: { absolute: title },
-        description: title,
-        applicationName: title,
+        title: { absolute: copy.title },
+        description: copy.description,
+        applicationName: copy.title,
         appleWebApp: {
             capable: true,
-            title,
+            title: copy.title,
             statusBarStyle: "default",
         },
         openGraph: {
-            title,
-            description: title,
-            siteName: title,
+            title: copy.title,
+            description: copy.description,
+            siteName: copy.title,
             type: "website",
         },
         twitter: {
             card: "summary_large_image",
-            title,
-            description: title,
+            title: copy.title,
+            description: copy.description,
         },
     }
 }

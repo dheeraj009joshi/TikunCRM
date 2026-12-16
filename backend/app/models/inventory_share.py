@@ -28,6 +28,7 @@ class InventoryShare(Base):
     dealership_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("dealerships.id", ondelete="SET NULL"), nullable=True
     )
+    language: Mapped[str] = mapped_column(String(2), nullable=False, default="en", server_default="en")
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 

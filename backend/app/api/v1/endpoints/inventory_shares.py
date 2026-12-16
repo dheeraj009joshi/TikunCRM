@@ -27,6 +27,7 @@ public_router = APIRouter()
 class ShareCreate(BaseModel):
     vehicle_ids: list[UUID] = Field(min_length=1, max_length=10)
     customer_id: Optional[UUID] = None
+    language: str = "en"
 
 
 class ShareCreated(BaseModel):
@@ -34,9 +35,17 @@ class ShareCreated(BaseModel):
     path: str
 
 
+class ShareLanguageUpdate(BaseModel):
+    language: str
+
+
 class ReactionBody(BaseModel):
     vehicle_id: UUID
     reaction: str
+
+
+def _share_language(value: Optional[str]) -> str:
+    return "es" if (value or "").strip().lower() == "es" else "en"
 
 
 def _ordered_ids(vehicle_ids: list[UUID]) -> list[UUID]:
@@ -74,6 +83,7 @@ async def _story_payload(db: AsyncSession, share: InventoryShare) -> dict:
     return {
         "cars": [story_car(vehicle, store.name, item.reaction) for item, vehicle, store in items],
         "customer_name": customer_name,
+        "language": _share_language(getattr(share, "language", None)),
     }
 
 
@@ -106,6 +116,7 @@ async def create_inventory_share(
         customer_id=body.customer_id,
         lead_id=lead.id if lead else None,
         dealership_id=(lead.dealership_id if lead else current_user.dealership_id),
+        language=_share_language(body.language),
         revoked=False,
         created_at=utc_now(),
     )
@@ -115,6 +126,26 @@ async def create_inventory_share(
         db.add(InventoryShareItem(share_id=share.id, vehicle_id=vehicle_id, position=position))
     await db.commit()
     return ShareCreated(token=share.token, path=f"/s/{share.token}")
+
+
+@router.patch("/shares/{token}")
+async def update_inventory_share_language(
+    token: str,
+    body: ShareLanguageUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+) -> dict:
+    """The link preview uses the same title and description as the WhatsApp message."""
+    share = (
+        await db.execute(select(InventoryShare).where(InventoryShare.token == token))
+    ).scalar_one_or_none()
+    if share is None or share.revoked:
+        raise HTTPException(status_code=404, detail="This car story is not available.")
+    if share.created_by is not None and share.created_by != current_user.id:
+        raise HTTPException(status_code=404, detail="This car story is not available.")
+    share.language = _share_language(body.language)
+    await db.commit()
+    return {"language": share.language}
 
 
 @router.post("/shares/{token}/revoke")

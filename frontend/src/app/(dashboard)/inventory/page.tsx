@@ -86,6 +86,7 @@ export default function InventoryPage() {
     const [customerName, setCustomerName] = React.useState("")
     const [customerId, setCustomerId] = React.useState("")
     const [sharePath, setSharePath] = React.useState("")
+    const [shareToken, setShareToken] = React.useState("")
     const [shareOpen, setShareOpen] = React.useState(false)
     const [sharing, setSharing] = React.useState(false)
     const [shareError, setShareError] = React.useState("")
@@ -244,6 +245,7 @@ export default function InventoryPage() {
         try {
             const created = await InventoryService.share(picked.map((car) => car.id), customerId || undefined)
             const url = `${window.location.origin}${created.path}`
+            setShareToken(created.token)
             setSharePath(url)
             setShareOpen(true)
         } catch {
@@ -306,6 +308,7 @@ export default function InventoryPage() {
                 open={shareOpen}
                 onOpenChange={setShareOpen}
                 url={sharePath}
+                token={shareToken}
                 cars={picked}
                 customerName={customerName}
             />
