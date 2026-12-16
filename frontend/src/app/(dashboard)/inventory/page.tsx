@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Check, LayoutGrid, List, Loader2, Search, X } from "lucide-react"
+import { Check, LayoutGrid, Link2, List, Loader2, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { CustomerService, type Customer } from "@/services/customer-service"
@@ -80,6 +80,10 @@ export default function InventoryPage() {
     const [customerQuery, setCustomerQuery] = React.useState("")
     const [customers, setCustomers] = React.useState<Customer[]>([])
     const [customerName, setCustomerName] = React.useState("")
+    const [customerId, setCustomerId] = React.useState("")
+    const [sharePath, setSharePath] = React.useState("")
+    const [sharing, setSharing] = React.useState(false)
+    const [shareError, setShareError] = React.useState("")
     const [data, setData] = React.useState<InventorySearch | null>(null)
     const [loading, setLoading] = React.useState(true)
     const [loadingMore, setLoadingMore] = React.useState(false)
@@ -172,12 +176,16 @@ export default function InventoryPage() {
         setChipDraft("")
         setCustomerQuery("")
         setCustomerName("")
+        setCustomerId("")
+        setSharePath("")
+        setShareError("")
         setPicked([])
     }
 
     const chooseCustomer = (customer: Customer) => {
         const name = customer.full_name || [customer.first_name, customer.last_name].filter(Boolean).join(" ")
         setCustomerName(name)
+        setCustomerId(customer.id)
         setCustomerQuery("")
         setCustomers([])
         if (customer.postal_code) setZip(customer.postal_code.replace(/\D/g, "").slice(0, 5))
@@ -192,6 +200,22 @@ export default function InventoryPage() {
         }
         setChips([...chips, next])
         setChipDraft("")
+    }
+
+    const shareStory = async () => {
+        if (!picked.length || sharing) return
+        setSharing(true)
+        setShareError("")
+        try {
+            const created = await InventoryService.share(picked.map((car) => car.id), customerId || undefined)
+            const url = `${window.location.origin}${created.path}`
+            setSharePath(url)
+            await navigator.clipboard.writeText(url).catch(() => undefined)
+        } catch {
+            setShareError("Could not create the story link.")
+        } finally {
+            setSharing(false)
+        }
     }
 
     const togglePick = (car: InventoryCar) => {
@@ -220,8 +244,8 @@ export default function InventoryPage() {
     const selectedStoreMissing = Boolean(storeId && data && !data.stores.some((store) => store.id === storeId))
 
     return (
-        <div className="flex min-h-[calc(100vh-8rem)] flex-col">
-            <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+        <div className="flex h-[calc(100dvh-10rem)] flex-col overflow-hidden md:h-[calc(100dvh-7rem)]">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3">
                 <div>
                     <h1 className="text-lg font-semibold">Inventory</h1>
                     <p className="text-sm text-muted-foreground">
@@ -233,11 +257,23 @@ export default function InventoryPage() {
                     </p>
                 </div>
                 {picked.length > 0 && (
-                    <p className="text-sm font-medium">{picked.length} of 10 picked</p>
+                    <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium">{picked.length} of 10 picked</p>
+                        <Button type="button" size="sm" onClick={shareStory} disabled={sharing}>
+                            {sharing ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Link2 className="mr-1 h-3.5 w-3.5" />}
+                            Share story
+                        </Button>
+                    </div>
                 )}
             </div>
+            {sharePath && (
+                <p className="shrink-0 truncate border-b px-4 py-2 text-xs text-muted-foreground">
+                    Story link copied: {sharePath}
+                </p>
+            )}
+            {shareError && <p className="shrink-0 border-b px-4 py-2 text-xs text-destructive">{shareError}</p>}
             <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-                <aside className="w-full shrink-0 space-y-4 border-b p-4 lg:sticky lg:top-0 lg:max-h-[calc(100vh-7rem)] lg:w-80 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+                <aside className="max-h-72 w-full shrink-0 space-y-4 overflow-y-auto border-b p-4 lg:max-h-none lg:min-h-0 lg:w-80 lg:border-b-0 lg:border-r">
                     <div className="flex items-center justify-between">
                         <p className="text-sm font-medium">Filters</p>
                         <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={clear}>
@@ -319,7 +355,7 @@ export default function InventoryPage() {
                         ))}
                     </div>
                 </aside>
-                <section className="min-w-0 flex-1 p-4">
+                <section className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
                     <div className="mb-3 flex flex-wrap items-center gap-2">
                         {chips.map((chip) => (
                             <button key={chip} type="button" className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3 text-xs text-primary-foreground" onClick={() => setChips(chips.filter((item) => item !== chip))}>

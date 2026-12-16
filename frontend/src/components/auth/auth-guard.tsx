@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react"
 
 const AUTH_PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password"]
 /** Paths anyone can open without auth (includes guest QR share links) */
-const PUBLIC_PATHS = [...AUTH_PUBLIC_PATHS, "/g/", "/partner"]
+const PUBLIC_PATHS = [...AUTH_PUBLIC_PATHS, "/g/", "/s/", "/partner"]
 const LANDING_PAGE_PATH = "/"
 const CHANGE_PASSWORD_PATH = "/change-password"
 /** Fail fast — never block the shell on a multi-second Azure RTT */
@@ -15,6 +15,12 @@ const AUTH_FETCH_TIMEOUT_MS = 4_000
 
 function apiBase(): string {
     return process.env.NEXT_PUBLIC_API_URL || "https://api.tikuncrm.com/api/v1"
+}
+
+function currentPathIsPublic(): boolean {
+    if (typeof window === "undefined") return false
+    const path = window.location.pathname
+    return path === LANDING_PAGE_PATH || PUBLIC_PATHS.some((item) => path.startsWith(item))
 }
 
 function shouldRedirectAuthenticatedToDashboard(pathname: string): boolean {
@@ -109,7 +115,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
                 const refreshToken = localStorage.getItem("refresh_token")
                 if (!refreshToken) {
                     logout()
-                    if (!isPublicPath) router.replace("/login")
+                    if (!currentPathIsPublic()) router.replace("/login")
                     return
                 }
 
@@ -125,7 +131,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
                 if (cancelled) return
                 if (!refreshResponse.ok) {
                     logout()
-                    if (!isPublicPath) router.replace("/login")
+                    if (!currentPathIsPublic()) router.replace("/login")
                     return
                 }
                 const refreshData = await refreshResponse.json()
@@ -151,7 +157,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
             // Logged out / anonymous
             if (!storedToken) {
                 didBackgroundValidate.current = false
-                if (!isPublicPath) router.replace("/login")
+                if (!currentPathIsPublic()) router.replace("/login")
                 finish()
                 return
             }
@@ -212,12 +218,12 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
                 }
 
                 logout()
-                if (!isPublicPath) router.replace("/login")
+                if (!currentPathIsPublic()) router.replace("/login")
             } catch (error) {
                 console.warn("Auth bootstrap failed:", error)
                 // Keep token; allow public routes. Protected routes still need a user —
                 // without one, send to login rather than hanging on Loading.
-                if (!useAuthStore.getState().user && !isPublicPath) {
+                if (!useAuthStore.getState().user && !currentPathIsPublic()) {
                     router.replace("/login")
                 }
             }

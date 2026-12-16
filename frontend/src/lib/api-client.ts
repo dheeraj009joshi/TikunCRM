@@ -6,6 +6,12 @@ import { getConfigUnlockToken, clearConfigUnlockToken } from "@/lib/config-unloc
 const rawUrl = (process.env.NEXT_PUBLIC_API_URL || "https://api.tikuncrm.com/api/v1").trim() || "https://api.tikuncrm.com/api/v1";
 export const API_BASE_URL = rawUrl.endsWith("/api/v1") ? rawUrl : rawUrl.replace(/\/?$/, "") + "/api/v1";
 
+function stayOnPublicPage(): boolean {
+    if (typeof window === "undefined") return false
+    const path = window.location.pathname
+    return path.startsWith("/g/") || path.startsWith("/s/") || path.startsWith("/partner")
+}
+
 const apiClient = axios.create({
     baseURL: API_BASE_URL,
     headers: {
@@ -75,7 +81,7 @@ apiClient.interceptors.response.use(
                     void import("@/stores/auth-store").then(({ useAuthStore }) => {
                         useAuthStore.getState().logout();
                     });
-                    window.location.replace("/login");
+                    if (!stayOnPublicPage()) window.location.replace("/login");
                 }
                 return Promise.reject(error);
             }
@@ -110,7 +116,7 @@ apiClient.interceptors.response.use(
                     void import("@/stores/auth-store").then(({ useAuthStore }) => {
                         useAuthStore.getState().logout();
                     });
-                    window.location.replace("/login");
+                    if (!stayOnPublicPage()) window.location.replace("/login");
                 }
                 return Promise.reject(error);
             }
@@ -157,7 +163,7 @@ apiClient.interceptors.response.use(
                     void import("@/stores/auth-store").then(({ useAuthStore }) => {
                         useAuthStore.getState().logout();
                     });
-                    window.location.replace("/login");
+                    if (!stayOnPublicPage()) window.location.replace("/login");
                 }
                 return Promise.reject(refreshError);
             }

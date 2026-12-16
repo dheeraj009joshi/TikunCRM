@@ -74,6 +74,7 @@ from app.models.time_entry import TimeEntry
 from app.models.bdc_attention import BdcAttentionSnapshot
 from app.models.ai_lead_worker import AiLeadWorkerState
 from app.models.system_setting import SystemSetting
+from app.models.inventory_share import InventoryShare, InventoryShareItem
 
 __all__ = [
     "Customer",

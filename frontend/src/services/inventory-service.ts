@@ -77,4 +77,12 @@ export const InventoryService = {
         const response = await apiClient.get<InventorySearch>("/inventory", { params })
         return response.data
     },
+
+    async share(vehicleIds: string[], customerId?: string): Promise<{ token: string; path: string }> {
+        const response = await apiClient.post<{ token: string; path: string }>("/inventory/shares", {
+            vehicle_ids: vehicleIds,
+            customer_id: customerId || null,
+        })
+        return response.data
+    },
 }

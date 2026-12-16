@@ -5,7 +5,8 @@ import { useRouter, usePathname } from "next/navigation"
 import { useAuthStore } from "@/stores/auth-store"
 import { registerFCMToken } from "@/hooks/use-fcm-notifications"
 
-const PUBLIC_PATHS = ["/login", "/forgot-password", "/g/"]
+const PUBLIC_PATHS = ["/login", "/forgot-password", "/g/", "/s/"]
+const OPEN_PATHS = ["/g/", "/s/"]
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter()
@@ -30,6 +31,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // Check if we have a token stored
             const storedToken = localStorage.getItem('auth_token')
             const isPublicPath = PUBLIC_PATHS.some(path => pathname.startsWith(path))
+            const isOpenPath = OPEN_PATHS.some(path => pathname.startsWith(path))
             
             if (!storedToken && !isPublicPath) {
                 // No token and trying to access protected route
@@ -38,7 +40,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return
             }
 
-            if (storedToken && isPublicPath && isAuthenticated && user) {
+            if (storedToken && isPublicPath && !isOpenPath && isAuthenticated && user) {
                 // Already authenticated, redirect to dashboard
                 router.replace("/dashboard")
                 setIsChecking(false)

@@ -26,6 +26,46 @@ from app.services.partner_inventory import (
 )
 
 
+def test_a_story_car_keeps_saved_facts_and_drops_a_bad_photo():
+    from types import SimpleNamespace
+    from app.services.inventory_share import story_car
+
+    car = story_car(SimpleNamespace(
+        id="abc",
+        title="2018 Toyota Tacoma",
+        year=2018,
+        make="Toyota",
+        model="Tacoma",
+        trim="TRD",
+        price=24949,
+        dealer_fee_total=899,
+        finance_payment=399,
+        mileage=42000,
+        condition="used",
+        certified=True,
+        status="available",
+        exterior_color="Quicksand",
+        interior_color="Black",
+        drivetrain="4WD",
+        engine="3.5L",
+        transmission="Automatic",
+        fuel="Gas",
+        mpg_city=18,
+        mpg_highway=22,
+        stock_number="T18",
+        features=["Tow package", ""],
+        photo_urls=["https://photos.example/tacoma.jpg", "http://insecure.example/no.jpg"],
+        video_url="https://videos.example/tacoma.mp4",
+        vin="SHOULDNOTAPPEAR",
+    ), "Gwinnett Place Ford", None)
+    assert car["price"] == 24949
+    assert car["mileage"] == 42000
+    assert car["photos"] == ["https://photos.example/tacoma.jpg"]
+    assert car["video"].endswith(".mp4")
+    assert car["certified"] is True
+    assert "vin" not in car
+
+
 def test_the_car_filter_includes_coupe_hatchback_and_wagon():
     from app.services.partner_inventory import body_chip, body_match_values
 
