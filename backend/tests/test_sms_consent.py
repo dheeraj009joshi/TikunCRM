@@ -16,6 +16,14 @@ def _customer(**kw) -> Customer:
     return cust
 
 
+def test_a_missing_opt_in_switch_stays_on():
+    from app.services.sms_new_lead_service import stored_switch_on
+
+    assert stored_switch_on(None) is True
+    assert stored_switch_on(True) is True
+    assert stored_switch_on(False) is False
+
+
 def test_english_stop_is_left_to_twilio():
     cust = _customer(sms_promo_consent=True)
     kind, reply = c.apply_inbound_keyword(cust, "STOP", "STOP")

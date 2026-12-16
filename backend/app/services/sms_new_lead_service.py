@@ -18,6 +18,7 @@ from app.models.campaign_mapping import CampaignMapping
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.sms_log import MessageDirection, SMSLog
+from app.models.system_setting import SystemSetting
 from app.services import sms_consent_service as sms_consent
 from app.services.dealership_twilio_config_service import get_effective_twilio_config
 from app.services.sms_conversation_service import SMSConversationService
@@ -28,6 +29,20 @@ MAX_LEAD_AGE = timedelta(hours=24)
 REPEAT_GUARD = timedelta(days=7)
 SENT_FLAG = "sms_auto_first_sent_at"
 WHATSAPP_OPT_IN_FLAG = "whatsapp_opt_in_sent_at"
+SMS_OPT_IN_SETTING = "auto_opt_in_sms"
+WHATSAPP_OPT_IN_SETTING = "auto_opt_in_whatsapp"
+
+
+def stored_switch_on(stored: Optional[bool]) -> bool:
+    """A missing super-admin switch stays on."""
+    return True if stored is None else bool(stored)
+
+
+async def opt_in_channel_enabled(db: AsyncSession, key: str) -> bool:
+    row = (
+        await db.execute(select(SystemSetting).where(SystemSetting.key == key))
+    ).scalar_one_or_none()
+    return stored_switch_on(None if row is None else row.bool_value)
 
 
 def opt_in_template(language: Optional[str]) -> tuple[str, str]:
@@ -88,6 +103,9 @@ async def _send_new_lead_texts(db: AsyncSession, lead_id: UUID) -> None:
 
 
 async def _send_auto_sms(db: AsyncSession, lead: Lead, customer: Customer, lead_language: str) -> None:
+    if not await opt_in_channel_enabled(db, SMS_OPT_IN_SETTING):
+        logger.info("New-lead text paused by a super admin for lead %s", lead.id)
+        return
     effective = await get_effective_twilio_config(db, lead.dealership_id)
     if not effective.is_sms_ready() or not effective.sms_auto_first_message_enabled:
         logger.info(
@@ -151,6 +169,9 @@ async def _send_whatsapp_opt_in(
     language: str,
 ) -> None:
     """The first WhatsApp is the approved opt-in for that lead's language."""
+    if not await opt_in_channel_enabled(db, WHATSAPP_OPT_IN_SETTING):
+        logger.info("WhatsApp opt-in paused by a super admin for lead %s", lead.id)
+        return
     meta = dict(lead.meta_data or {})
     if meta.get(WHATSAPP_OPT_IN_FLAG) or customer.whatsapp_opted_out:
         return

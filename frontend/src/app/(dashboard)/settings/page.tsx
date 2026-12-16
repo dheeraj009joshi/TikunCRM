@@ -92,7 +92,7 @@ const settingsSections: SettingSection[] = [
     },
     {
         title: "Lead bot",
-        description: "Turn the salesperson chat on or off. New-lead text and WhatsApp opt-in still send",
+        description: "Turn the salesperson chat, the first text, and the WhatsApp opt-in on or off",
         href: "/settings/lead-bot",
         icon: Bot,
         superAdminOnly: true,
