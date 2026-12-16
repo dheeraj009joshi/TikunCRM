@@ -219,6 +219,23 @@ async def _geocode(client: httpx.AsyncClient, query: str) -> Optional[tuple[floa
     return found
 
 
+async def locate_place(query: str) -> Optional[dict]:
+    """A city or neighborhood the customer named, with a ZIP when the geocoder has one."""
+    text = " ".join((query or "").split())
+    if len(text) < 4:
+        return None
+    async with httpx.AsyncClient(timeout=8) as client:
+        found = await _geocode(client, text)
+    if found is None:
+        return None
+    postal = None
+    for part in found[2].replace(",", " ").split():
+        if part.isdigit() and len(part) == 5:
+            postal = part
+            break
+    return {"lat": found[0], "lon": found[1], "label": found[2], "postal_code": postal}
+
+
 async def locate(
     client: httpx.AsyncClient,
     query: str,

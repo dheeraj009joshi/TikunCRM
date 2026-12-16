@@ -240,6 +240,9 @@ class Settings(BaseSettings):
     azure_openai_api_version: str = "2024-10-21"
     # Optional approved WhatsApp template used once the 24-hour window has closed
     ai_lead_worker_whatsapp_template_sid: str = ""
+    # Approved opt-in templates sent with the first text. No variables.
+    whatsapp_opt_in_english_sid: str = "HX36ce51d9ff161d891f0952a8747c2156"
+    whatsapp_opt_in_spanish_sid: str = "HX38740de23b2fcfed3e1ae21de1b7b9d5"
     cartesia_api_key: str = ""  # Text-to-Speech (or use elevenlabs_api_key)
     elevenlabs_api_key: str = ""  # Alternative TTS provider
 

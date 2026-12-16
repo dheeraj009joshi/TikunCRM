@@ -141,6 +141,7 @@ def sanitize_updates(raw: Any) -> list[dict[str, Any]]:
         "credit_score": _clean_score,
         "credit_note": lambda v: _clean_text(v, 200),
         "budget_range": lambda v: _clean_text(v, 100),
+        "memory": lambda v: _clean_text(v, 800),
     }
     cleaned: list[dict[str, Any]] = []
     for item in raw:
@@ -279,7 +280,7 @@ def parse_model_payload(content: str) -> dict[str, Any]:
         return empty
     empty["handoff"] = bool(data.get("handoff"))
     empty["done"] = bool(data.get("done"))
-    empty["reply"] = _short_text(data.get("reply"), 320)
+    empty["reply"] = _short_text(data.get("reply"), 480)
     empty["follow_up"] = _short_text(data.get("follow_up"), 240)
     empty["media_note"] = _short_text(data.get("media_note"), 300)
     visit = data.get("visit_at")
@@ -451,12 +452,46 @@ async def process_inbound(
 
     tz_name = await _timezone_name(db, lead.dealership_id)
     transcript, image_urls = await _prepare_thread(db, lead_id, channel, message_sid)
+    if await _human_recently_texted(db, lead_id, channel, actor_id):
+        from app.services.partner_inventory import stated_place
+
+        place_name = stated_place(transcript)
+        if place_name:
+            customer.city = place_name
+        state.last_inbound_sid = message_sid
+        state.next_nudge_at = utc_now() + timedelta(hours=3)
+        return
     lot = await _lot_for_lead(db, lead, customer, transcript)
-    payload = await _analyze(lead, customer, state, transcript, image_urls, tz_name, lot)
+    from app.services.partner_inventory import cars_near_reply, direct_customer_reply, reply_matches_lot, stated_place
+
+    place_name = stated_place(transcript)
+    if place_name:
+        customer.city = place_name
+        postal = (lot.get("place") or {}).get("postal_code")
+        if postal and not customer.postal_code:
+            customer.postal_code = postal
+    direct = direct_customer_reply(transcript, lot, lead.language)
+    if direct:
+        payload = {
+            "handoff": False,
+            "done": False,
+            "reply": direct,
+            "follow_up": None,
+            "visit_at": None,
+            "media_note": None,
+            "updates": [],
+        }
+    else:
+        lead_file = await _lead_file(db, lead, customer, state, tz_name)
+        payload = await _analyze(lead, transcript, image_urls, lot, lead_file)
+        if payload.get("reply") and not reply_matches_lot(payload["reply"], lot):
+            payload["reply"] = cars_near_reply(lot, lead.language)
     if payload.get("media_note"):
         await _save_media_note(db, channel, message_sid, payload["media_note"])
     changes = _apply_updates(lead, customer, state, payload["updates"])
     visit = parse_visit_at(payload.get("visit_at"), utc_now())
+    if visit is not None and not agreed_visit(transcript, lot):
+        visit = None
     if visit is not None:
         store_name = await _book_visit(db, lead, visit, actor_id, lot)
         changes.append(f"showroom visit at {store_name}" if store_name else "showroom visit")
@@ -491,7 +526,7 @@ async def process_inbound(
     if await _rep_is_in_thread(channel, lead_id):
         state.next_nudge_at = None
     else:
-        reply = payload["reply"]
+        reply = keep_known_links(payload["reply"], lot)
         if not reply and not finished:
             from app.services.partner_inventory import lot_fallback_reply
 
@@ -502,6 +537,8 @@ async def process_inbound(
             )
         if reply:
             replied = await _send(db, lead, state, channel, reply, template=False, actor_id=actor_id)
+            if replied:
+                await _send_car_photos(db, lead, state, channel, transcript, lot, actor_id)
     await _apply_stage(
         db,
         lead,
@@ -570,6 +607,9 @@ async def _send_nudge(db: AsyncSession, state: AiLeadWorkerState, now: datetime)
         return False
     if await _rep_is_in_thread(state.channel, lead.id):
         state.next_nudge_at = now + timedelta(minutes=15)
+        return False
+    if await _human_recently_texted(db, lead.id, state.channel, actor_id):
+        state.next_nudge_at = now + timedelta(hours=3)
         return False
 
     outside_window = state.channel == "whatsapp" and not await _whatsapp_window_open(db, lead.id)
@@ -690,6 +730,12 @@ def _apply_updates(
         elif field == "has_license" and (customer.has_license is None or replace):
             customer.has_license = value
             labels.append("license " + ("yes" if value else "no"))
+        elif field == "memory":
+            meta = dict(lead.meta_data or {})
+            if meta.get("ai_memory") != value:
+                meta["ai_memory"] = value
+                lead.meta_data = meta
+                labels.append(f"memory: {value[:180]}")
     return labels
 
 
@@ -717,47 +763,183 @@ def _lot_for_model(lot: dict[str, Any]) -> dict[str, Any]:
         "sold": lot.get("sold") or [],
         "checked": lot.get("checked"),
         "note": lot.get("note"),
+        "ask_area": bool(lot.get("ask_area")),
+        "place": lot.get("place"),
+        "nothing_cheaper": bool(lot.get("nothing_cheaper")),
         "nearest_store": None,
         "other_stores": [],
     }
-    if lot.get("show_stores") or shown["matches"] or shown["sold"]:
+    if lot.get("show_stores"):
         shown["nearest_store"] = lot.get("nearest_store")
         shown["other_stores"] = lot.get("other_stores") or []
     return shown
 
 
-async def _analyze(
+async def _lead_file(
+    db: AsyncSession,
     lead: Lead,
     customer: Customer,
     state: AiLeadWorkerState,
-    transcript: str,
-    image_urls: list[str],
     tz_name: str,
-    lot: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    language = reply_language(lead.language)
+    """Everything a salesperson would read on the lead before answering."""
+    from app.models.activity import Activity
+    from app.models.appointment import Appointment
+    from app.models.partner_store import PartnerStore
+
+    history_rows = (
+        await db.execute(
+            select(Activity)
+            .where(
+                Activity.lead_id == lead.id,
+                Activity.type.notin_([
+                    ActivityType.SMS_SENT,
+                    ActivityType.SMS_RECEIVED,
+                    ActivityType.WHATSAPP_SENT,
+                    ActivityType.WHATSAPP_RECEIVED,
+                ]),
+            )
+            .order_by(Activity.created_at.desc())
+            .limit(20)
+        )
+    ).scalars().all()
+    visits = (
+        await db.execute(
+            select(Appointment)
+            .where(Appointment.lead_id == lead.id)
+            .order_by(Appointment.scheduled_at.desc())
+            .limit(5)
+        )
+    ).scalars().all()
+    partner = None
+    if lead.partner_store_id:
+        partner = await db.get(PartnerStore, lead.partner_store_id)
     now_local = utc_now().astimezone(_zone(tz_name))
-    known = {
+    return {
+        "name": customer.full_name,
+        "city": customer.city,
+        "state": customer.state,
         "postal_code": customer.postal_code,
+        "company": customer.company,
+        "job_title": customer.job_title,
+        "preferred_contact": customer.preferred_contact_method,
+        "preferred_time": customer.preferred_contact_time,
+        "source": getattr(lead.source, "value", lead.source),
+        "campaign": lead.source_campaign_raw,
+        "stage": lead.stage.display_name if lead.stage else None,
+        "outcome": lead.outcome,
         "interested_in": lead.interested_in,
         "interested_brand": lead.interested_brand,
+        "budget_range": lead.budget_range,
         "down_payment": str(lead.down_payment) if lead.down_payment is not None else None,
         "credit_score": customer.credit_score,
         "credit_note": state.credit_note,
         "has_license": customer.has_license,
-        "budget_range": lead.budget_range,
-        "language": language,
+        "license_on_file": bool(lead.has_dl_stip),
+        "ssn_on_file": bool(lead.has_ssn_stip),
+        "is_business": lead.is_business,
+        "notes": ((lead.notes or "").strip()[:1500] or None),
+        "memory": (lead.meta_data or {}).get("ai_memory"),
+        "partner_store": partner.name if partner else None,
+        "created_at": lead.created_at.isoformat(timespec="minutes") if lead.created_at else None,
+        "last_contacted_at": lead.last_contacted_at.isoformat(timespec="minutes") if lead.last_contacted_at else None,
+        "appointments": [
+            {
+                "when": row.scheduled_at.isoformat(timespec="minutes"),
+                "type": getattr(row.appointment_type, "value", row.appointment_type),
+                "status": getattr(row.status, "value", row.status),
+                "title": row.title,
+                "location": row.location,
+            }
+            for row in visits
+        ],
+        "history": [
+            {
+                "at": row.created_at.isoformat(timespec="minutes"),
+                "what": getattr(row.type, "value", row.type),
+                "note": " ".join((row.description or "").split())[:240],
+            }
+            for row in reversed(history_rows)
+        ],
+        "language": reply_language(lead.language),
         "now_local": now_local.isoformat(timespec="minutes"),
         "timezone": tz_name,
     }
+
+
+def agreed_visit(transcript: str, lot: dict[str, Any]) -> bool:
+    """A visit is real only when they named a time and a store we actually have."""
+    from app.services.partner_inventory import customer_turn, latest_customer_line
+
+    if not lot.get("nearest_store_id"):
+        return False
+    turn = customer_turn(transcript)
+    if turn["location"] or turn["pictures"] or turn["hello"] or turn["identity"] or turn["why_brand"]:
+        return False
+    latest = latest_customer_line(transcript)
+    return bool(re.search(
+        r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)|today|tomorrow|tonight|"
+        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+        latest,
+        re.IGNORECASE,
+    ))
+
+
+_LINK = re.compile(r"https?://\S+")
+
+
+def keep_known_links(reply: Optional[str], lot: dict[str, Any]) -> Optional[str]:
+    """Drop any link the lot does not already have. A made-up map is not a direction."""
+    if not reply:
+        return None
+    allowed: set[str] = set()
+    for car in (lot.get("matches") or []) + (lot.get("sold") or []):
+        for key in ("photo", "listing_url", "video"):
+            if car.get(key):
+                allowed.add(str(car[key]))
+    store = lot.get("nearest_store") or {}
+    if store.get("map"):
+        allowed.add(str(store["map"]))
+
+    def swap(match: re.Match[str]) -> str:
+        url = match.group(0).rstrip(".,)")
+        return url if url in allowed else ""
+
+    text = " ".join(_LINK.sub(swap, reply).split())
+    return text or None
+
+
+async def _analyze(
+    lead: Lead,
+    transcript: str,
+    image_urls: list[str],
+    lot: Optional[dict[str, Any]],
+    lead_file: dict[str, Any],
+) -> dict[str, Any]:
+    from app.services.partner_inventory import conversation_brief
+
+    language = lead_file.get("language") or reply_language(lead.language)
+    brief = conversation_brief(transcript)
     prompt = (
-        "You text for a US car dealership the way a good BDC rep would. "
-        "Answer what the customer just said, then move one step toward a showroom visit. "
-        "Keep the reply under 280 characters, like a real text. "
-        "Save facts they actually stated. Do not run through a form. "
+        "You are a professional BDC texter for Carvamonos. You have been on this thread the whole time. "
+        "Read context.how_to_answer first. Their latest message answers the previous question. "
+        "The first line of your reply acknowledges that answer. Then one next step. "
+        "Do not restart the conversation. Do not ask for anything already in context.already_said. "
+        "If they change the car, follow the new one and drop the old one. "
+        "A hello is only a hello. If they ask who you are, you are Carvamonos. "
+        "Never say you work for a partner store. The store is only where a car sits. "
+        "interested_in on the form is background until they talk about a vehicle. "
+        "Cars, prices, and photos come only from lot. If they have not asked for a car, do not pitch one. "
+        "If they say the price is high, offer a lower car from lot.matches. "
+        "If lot.nothing_cheaper is true, that car is the lowest today. "
+        "If they want pictures, say you are sending them. Do not paste links. "
+        "Never invent a map, a price, a photo, or a car. "
+        "Write memory as your updated read: what they want now, what they rejected, and the next step. "
+        "Keep the reply under 480 characters, like a real text. "
+        "Save facts they actually stated. "
         "Return JSON with reply, follow_up, handoff, done, visit_at, media_note, updates. "
         "updates is an array of {field, value, replace}. Allowed fields: postal_code, interested_in, "
-        "interested_brand, down_payment, credit_score, credit_note, has_license, budget_range. "
+        "interested_brand, down_payment, credit_score, credit_note, has_license, budget_range, memory. "
         "credit_score is an integer from 300 to 850 only when they gave a number. "
         "Words like bad, fair, or good go in credit_note. Never invent a score. "
         "postal_code is a 5-digit US ZIP. down_payment is a dollar amount. "
@@ -771,17 +953,23 @@ async def _analyze(
         "media_note is one sentence describing a new photo, voice note, or video, or null. "
         "A video note means you did not watch the whole video. "
         "lot is the only inventory and the only stores you may mention. Do not invent a car, price, or photo. "
+        "Answer only the last question. If they ask where something is, give the address and the map and stop. "
+        "If lot.ask_area is true, ask which area they are in and do not name a car or a store. "
+        "Stay with context.cars_in_play unless they name a different car. "
         "If lot.ask_zip is true, ask for the ZIP and do not name a store. "
-        "If lot.nearest_store is set, the visit is at that store. Say you work with that store, "
-        "then mention lot.other_stores as other partner stores. "
+        "If lot.nearest_store is set and they asked where to go, Carvamonos can meet them at that store. "
         "If lot.sold is not empty, say that car just sold and offer lot.matches. "
-        "Offer at most two cars, with the price and store from the row. "
-        "If over_budget is true, say the price. A photo value is a link you may offer, not a picture to describe. "
+        "When a car is the right next step, offer at most two, with the price and store from the row. "
+        "If over_budget is true, say the price. Photos are sent as pictures, so do not paste the photo link. "
         "If they asked for a vehicle and lot.matches is empty, say it is not in today's inventory. "
-        f"Write reply and follow_up in {'Spanish' if language == 'es' else 'English'}. "
+        "memory is your updated read of the whole thread: what they just answered, what is already known, and the next step. "
+        f"Write reply, follow_up, and memory in {'Spanish' if language == 'es' else 'English'}. "
         "Do not say you are an AI and do not promise financing."
     )
-    user_text = json.dumps({"saved": known, "lot": _lot_for_model(lot or {}), "thread": transcript}, default=str)
+    user_text = json.dumps(
+        {"context": brief, "lead": lead_file, "lot": _lot_for_model(lot or {}), "thread": transcript},
+        default=str,
+    )
     try:
         content = await _complete(prompt, user_text, image_urls)
     except Exception:
@@ -837,6 +1025,38 @@ async def _complete(prompt: str, user_text: str, image_urls: list[str]) -> str:
     return completion.choices[0].message.content or ""
 
 
+async def _send_car_photos(
+    db: AsyncSession,
+    lead: Lead,
+    state: AiLeadWorkerState,
+    channel: str,
+    transcript: str,
+    lot: dict[str, Any],
+    actor_id: Optional[UUID],
+) -> None:
+    """Send the saved photo for each car they asked to see, on text and on WhatsApp."""
+    if not lot.get("send_photos"):
+        return
+    limit = 4 if lot.get("wants_options") else 2
+    for car in (lot.get("matches") or [])[:limit]:
+        photo = car.get("photo")
+        if not isinstance(photo, str) or not photo.startswith("https://"):
+            continue
+        name = " ".join(
+            str(car.get(key)) for key in ("year", "make", "model", "trim") if car.get(key)
+        )
+        price = car.get("price")
+        caption = name or "This one"
+        if isinstance(price, (int, float)):
+            caption = f"{caption} — ${price:,.0f}"
+        if car.get("store"):
+            caption = f"{caption} at {car['store']}"
+        await _send(
+            db, lead, state, channel, caption[:180],
+            template=False, actor_id=actor_id, media_url=photo,
+        )
+
+
 async def _send(
     db: AsyncSession,
     lead: Lead,
@@ -848,6 +1068,7 @@ async def _send(
     content_sid: str = "",
     content_variables: Optional[dict[str, str]] = None,
     actor_id: Optional[UUID] = None,
+    media_url: Optional[str] = None,
 ) -> bool:
     to_number = state.reply_to or (lead.customer.whatsapp if channel == "whatsapp" else None) or lead.customer.phone
     if not to_number:
@@ -877,6 +1098,7 @@ async def _send(
                 lead_id=lead.id,
                 dealership_id=lead.dealership_id,
                 log_activity=True,
+                media_url=media_url,
             )
     else:
         from app.services.sms_consent_service import CATEGORY_CONVERSATION
@@ -890,6 +1112,7 @@ async def _send(
             lead_id=lead.id,
             dealership_id=lead.dealership_id,
             category=CATEGORY_CONVERSATION,
+            media_urls=[media_url] if media_url else None,
         )
     if log is not None and ok:
         meta = dict(log.meta_data or {})
@@ -979,7 +1202,7 @@ async def _prepare_thread(
                     row.meta_data = meta
         if parts:
             lines.append(f"{who}: " + " ".join(parts))
-    return "\n".join(lines)[-6000:], image_urls
+    return "\n".join(lines)[-12000:], image_urls
 
 
 async def _read_new_media(row: Any, channel: str, fresh: bool, image_urls: list[str]) -> str:
@@ -1152,7 +1375,7 @@ async def _book_visit(
 async def _recent_logs(db: AsyncSession, lead_id: UUID, channel: str) -> list[Any]:
     model = WhatsAppLog if channel == "whatsapp" else SMSLog
     result = await db.execute(
-        select(model).where(model.lead_id == lead_id).order_by(model.created_at.desc()).limit(20)
+        select(model).where(model.lead_id == lead_id).order_by(model.created_at.desc()).limit(40)
     )
     rows = list(result.scalars().all())
     rows.reverse()
@@ -1180,3 +1403,27 @@ async def _rep_is_in_thread(channel: str, lead_id: UUID) -> bool:
     if channel == "whatsapp":
         return bool(ws_manager.anyone_viewing_whatsapp_lead(lead_key))
     return bool(ws_manager.anyone_viewing_sms_lead(lead_key))
+
+
+async def _human_recently_texted(
+    db: AsyncSession,
+    lead_id: UUID,
+    channel: str,
+    actor_id: Optional[UUID],
+) -> bool:
+    """A salesperson already has this thread. The bot does not talk over them."""
+    if actor_id is None:
+        return False
+    model = WhatsAppLog if channel == "whatsapp" else SMSLog
+    direction = WhatsAppDirection.OUTBOUND if channel == "whatsapp" else MessageDirection.OUTBOUND
+    cutoff = utc_now() - timedelta(hours=3)
+    result = await db.execute(
+        select(model.id).where(
+            model.lead_id == lead_id,
+            model.direction == direction,
+            model.user_id.is_not(None),
+            model.user_id != actor_id,
+            model.created_at >= cutoff,
+        ).limit(1)
+    )
+    return result.scalar_one_or_none() is not None

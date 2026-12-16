@@ -127,6 +127,31 @@ def test_media_kind_and_quiet_follow_up():
     assert quiet_follow_up("es", None, None).startswith("Sigo aquí")
 
 
+def test_memory_is_kept_and_invented_links_are_dropped():
+    import json
+
+    from app.services.ai_lead_worker import keep_known_links
+
+    raw = json.dumps({
+        "reply": "Map: https://goo.gl/maps/StonecrestHonda Photo: https://photos.example/tacoma.jpg",
+        "updates": [{"field": "memory", "value": "Wants a cheaper Toyota truck near 30071.", "replace": True}],
+    })
+    parsed = parse_model_payload(raw)
+    assert parsed["updates"][0]["value"].startswith("Wants a cheaper")
+    cleaned = keep_known_links(parsed["reply"], {"matches": [{"photo": "https://photos.example/tacoma.jpg"}]})
+    assert "goo.gl" not in cleaned
+    assert "photos.example/tacoma.jpg" in cleaned
+
+
+def test_a_visit_needs_a_real_time_and_store():
+    from app.services.ai_lead_worker import agreed_visit
+
+    lot = {"nearest_store_id": "store-1"}
+    assert agreed_visit("Customer: Yes send me the location", lot) is False
+    assert agreed_visit("Customer: 7pm", {}) is False
+    assert agreed_visit("Customer: tomorrow at 5pm", lot) is True
+
+
 def test_fallback_question_follows_checklist_order():
     assert fallback_question("en", ["zip", "credit"]) == "What's your ZIP code?"
     assert fallback_question("es", ["down_payment"]) == "¿Cuánto puedes dar de enganche?"

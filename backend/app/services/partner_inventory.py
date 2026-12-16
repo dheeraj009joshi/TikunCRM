@@ -179,29 +179,318 @@ def classify_body(*parts: Any) -> Optional[str]:
     return None
 
 
+_HOLD_LINE = re.compile(
+    r"^(hi|hello|hey|hola|yo|sup|nope|nah|no|no thanks|no thank you|"
+    r"who are you|who is this|who am i talking to|what is this|ok|okay|thanks|thank you)"
+    r"[!.?\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _spoken_text(transcript: str) -> str:
+    """Customer lines only. A saved form interest is not something they just said."""
+    spoken: list[str] = []
+    for line in (transcript or "").splitlines():
+        stripped = line.strip()
+        lower = stripped.lower()
+        if lower.startswith("customer:"):
+            spoken.append(stripped.split(":", 1)[1].strip())
+        elif lower.startswith("dealership:"):
+            continue
+        elif stripped:
+            spoken.append(stripped)
+    return "\n".join(spoken)
+
+
+def _recent_from_lines(lines: list[str], pick) -> Any:
+    """The latest customer line that contains the fact. An older line does not override it."""
+    for line in reversed(lines):
+        found = pick(line.lower())
+        if found:
+            return found
+    return None
+
+
 def customer_intent(brand: Optional[str], interested_in: Optional[str], transcript: str) -> dict[str, Any]:
-    """What the customer is asking, taken from the thread and saved interest."""
-    text = f"{brand or ''} {interested_in or ''} {transcript or ''}".lower()
-    found_make = None
-    for token, label in _MAKES.items():
-        if re.search(rf"\b{re.escape(token)}\b", text):
-            found_make = label
-            break
-    if not found_make and brand:
-        found_make = brand.strip().title()
-    model = _closest_model(text)
-    if not model and interested_in:
-        model = _model_from_interest(interested_in, found_make)
-    body = classify_body(interested_in, transcript)
-    asks_store = any(word in text for word in _STORE_WORDS)
-    asks_inventory = bool(model or body or found_make) or any(word in text for word in _INVENTORY_WORDS)
+    """What the customer just asked. The form's saved car is not a request."""
+    del brand, interested_in
+    spoken = _spoken_text(transcript)
+    latest = spoken.splitlines()[-1].strip() if spoken.strip() else ""
+    holding = bool(_HOLD_LINE.match(latest))
+    lines = [line.strip() for line in spoken.splitlines() if line.strip() and not _HOLD_LINE.match(line.strip())]
+    text = "\n".join(lines).lower()
+
+    def make_in(line: str) -> Optional[str]:
+        for token, label in _MAKES.items():
+            if re.search(rf"\b{re.escape(token)}\b", line):
+                return label
+        return None
+
+    found_make = _recent_from_lines(lines, make_in)
+    model = _recent_from_lines(lines, _closest_model)
+    body = _recent_from_lines(lines, classify_body)
+    asks_store = bool(text) and any(word in text for word in _STORE_WORDS)
+    asks_inventory = bool(text) and (
+        bool(model or body or found_make) or any(word in text for word in _INVENTORY_WORDS)
+    )
     return {
         "make": found_make,
         "model": model,
         "body": body,
         "asks_store": asks_store,
         "asks_inventory": asks_inventory,
+        "holding": holding,
     }
+
+
+def latest_customer_line(transcript: str) -> str:
+    spoken = _spoken_text(transcript)
+    if not spoken.strip():
+        return ""
+    return spoken.splitlines()[-1].strip()
+
+
+def customer_turn(transcript: str) -> dict[str, bool]:
+    """What this last text is asking for, so a greeting is not treated as a car request."""
+    latest = latest_customer_line(transcript).lower()
+    return {
+        "hello": bool(re.match(r"^(hi|hello|hey|hola|yo|sup)[!.?\s]*$", latest)),
+        "identity": bool(re.search(r"who are you|who is this|who am i|what is this|^\?+$", latest)),
+        "why_brand": "why" in latest and any(re.search(rf"\b{re.escape(token)}\b", latest) for token in _MAKES),
+        "pictures": bool(re.search(r"\b(pic|pics|picture|pictures|photo|photos|image|images|foto|fotos)\b", latest)),
+        "cheaper": any(phrase in latest for phrase in (
+            "too high", "more high", "more heigh", "higher", "heigher", "heign",
+            "expensive", "cheaper", "want low", "price is high", "price is heigh",
+            "price is heign", "is high", "is heigh", "is heign",
+        )),
+        "location": bool(re.search(r"\b(where|located|location|address|directions|map)\b", latest)),
+    }
+
+
+_ECONOMY_MODELS = ("Corolla", "Civic", "Prius", "Sentra", "Elantra")
+
+
+def shopper_request(transcript: str) -> dict[str, Any]:
+    """Budget, new or used, and whether they asked for a few cars or photos."""
+    latest = latest_customer_line(transcript).lower()
+    spoken = _spoken_text(transcript).lower()
+    condition = None
+    for source in (latest, spoken):
+        if re.search(r"\b(cpo|certified)\b", source):
+            condition = "cpo"
+            break
+        if re.search(r"\b(used|pre-owned|preowned|usado)\b", source):
+            condition = "used"
+            break
+        if re.search(r"\b(brand new|nuevo|new)\b", source):
+            condition = "new"
+            break
+    wants_options = bool(re.search(
+        r"\b(options|option|choices|a few|few cars|some cars|what do you have|show me|list)\b",
+        latest,
+    ))
+    pictures = customer_turn(transcript)["pictures"] or wants_options
+    return {
+        "condition": condition,
+        "budget": budget_ceiling(latest) or budget_ceiling(spoken),
+        "wants_options": wants_options,
+        "pictures": pictures,
+    }
+
+
+def wants_economy(transcript: str) -> bool:
+    """A need like reliable or gas saver, not a named car."""
+    text = _spoken_text(transcript).lower()
+    return any(phrase in text for phrase in ("gas saver", "on gas", "saves gas", "fuel", "mpg", "reliable"))
+
+
+def stated_place(transcript: str) -> Optional[str]:
+    """A city they just gave, such as Austell. A sentence is not a city."""
+    latest = latest_customer_line(transcript).strip()
+    if not latest or extract_zip(latest) or customer_turn(transcript)["location"]:
+        return None
+    if not re.fullmatch(r"[A-Za-z][A-Za-z .'-]{3,40}", latest):
+        return None
+    if any(word in latest.lower().split() for word in ("yes", "yeah", "reliable", "hello", "thanks", "thank")):
+        return None
+    return latest.title()
+
+
+def _thread_turns(transcript: str) -> list[tuple[str, str]]:
+    turns: list[tuple[str, str]] = []
+    for line in (transcript or "").splitlines():
+        stripped = line.strip()
+        lower = stripped.lower()
+        if lower.startswith("customer:"):
+            text = stripped.split(":", 1)[1].strip()
+            who = "customer"
+        elif lower.startswith("dealership:"):
+            text = stripped.split(":", 1)[1].strip()
+            who = "us"
+        else:
+            continue
+        if text:
+            turns.append((who, text))
+    return turns
+
+
+def conversation_brief(transcript: str) -> dict[str, Any]:
+    """What their latest text is answering, and what the thread already settled."""
+    turns = _thread_turns(transcript)
+    last = ""
+    answering = ""
+    last_index = -1
+    for index in range(len(turns) - 1, -1, -1):
+        if turns[index][0] == "customer":
+            last = turns[index][1]
+            last_index = index
+            break
+    for index in range(last_index - 1, -1, -1):
+        if turns[index][0] == "us":
+            answering = turns[index][1]
+            break
+    already = []
+    for index, (who, text) in enumerate(turns):
+        if who != "customer" or index == last_index:
+            continue
+        short = " ".join(text.split())[:160]
+        if short and short not in already:
+            already.append(short)
+    cars = discussed_models(transcript)
+    how = f"Their latest message is: {last or '(nothing yet)'}."
+    if answering:
+        how += f" It answers our last question: {answering[:240]}"
+        how += " Acknowledge that answer in the first line. Do not ask that question again."
+    if already:
+        how += " They already told us: " + "; ".join(already[-6:]) + "."
+        how += " Do not ask for any of that again."
+    if cars:
+        how += " Cars already in this conversation: " + ", ".join(cars) + ". Stay with those unless they name a different car."
+    how += " One next step. Write like you have been on this thread the whole time."
+    return {
+        "last_message": last,
+        "answering": answering[:300] or None,
+        "already_said": already[-6:],
+        "cars_in_play": cars,
+        "how_to_answer": how,
+    }
+
+
+def discussed_models(transcript: str) -> list[str]:
+    """Models on the latest line that named one. An older pitch does not come back."""
+    for line in reversed((transcript or "").splitlines()):
+        found: list[str] = []
+        low = line.lower()
+        for name in sorted(_MODELS, key=len, reverse=True):
+            label = _pretty_model(name)
+            if re.search(rf"\b{re.escape(name)}s?\b", low) and label not in found:
+                found.append(label)
+        if found:
+            return found[:3]
+    return []
+
+
+def _store_mentioned(transcript: str, stores: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    low = (transcript or "").lower()
+    found = None
+    last_at = -1
+    for store in stores:
+        name = (store.get("name") or "").lower()
+        if len(name) < 4:
+            continue
+        at = low.rfind(name)
+        if at >= 0 and at >= last_at:
+            last_at = at
+            found = store
+    return found
+
+
+def reply_matches_lot(reply: Optional[str], lot: dict[str, Any]) -> bool:
+    """A car named in the text has to be one of the cars we looked up."""
+    if not reply:
+        return False
+    low = reply.lower()
+    allowed = " ".join(
+        f"{car.get('make') or ''} {car.get('model') or ''} {car.get('store') or ''}"
+        for car in (lot.get("matches") or []) + (lot.get("sold") or [])
+    ).lower()
+    store = lot.get("nearest_store") or {}
+    allowed = f"{allowed} {store.get('name') or ''}".lower()
+    for name in _MODELS:
+        if re.search(rf"\b{re.escape(name)}\b", low) and name not in allowed:
+            return False
+    return True
+
+
+def direct_customer_reply(transcript: str, lot: dict[str, Any], language: Optional[str] = None) -> Optional[str]:
+    """Answers that have to come from the record, not from the model."""
+    spanish = (language or "").lower().startswith("es")
+    if customer_turn(transcript)["location"]:
+        store = lot.get("nearest_store") or {}
+        if not store.get("name"):
+            return "¿De cuál tienda quieres la dirección?" if spanish else "Which store do you mean? I'll send the address."
+        city = ", ".join(part for part in (store.get("city"), store.get("state"), store.get("postal_code")) if part)
+        if store.get("address") and city:
+            text = f"{store['name']} is at {store['address']}, {city}."
+        else:
+            text = f"{store['name']} is at {store.get('address') or city}."
+        if store.get("map"):
+            text += f" Map: {store['map']}"
+        return text
+    if lot.get("ask_area"):
+        if spanish:
+            return "Buscas algo confiable que gaste poca gasolina. ¿En qué zona estás? Reviso lo que sí tenemos más cerca."
+        return "You want something reliable that saves gas. Which area are you in? I'll check the closest cars we actually have."
+    return None
+
+
+def cars_near_reply(lot: dict[str, Any], language: Optional[str] = None) -> Optional[str]:
+    """One or two real cars, at the store that has them, with the drive time when we know it."""
+    del language
+    matches = lot.get("matches") or []
+    if not matches:
+        return None
+    limit = 4 if lot.get("wants_options") else 2
+    bits: list[str] = []
+    for car in matches[:limit]:
+        name = " ".join(str(car.get(key)) for key in ("condition", "year", "make", "model", "trim") if car.get(key))
+        price = car.get("price")
+        money = f" for ${float(price):,.0f}" if isinstance(price, (int, float)) else ""
+        bits.append(f"a {name}{money} at {car.get('store')}".strip())
+    sentence = "We have " + " and ".join(bits) + "."
+    place = (lot.get("place") or {}).get("name")
+    nearest = lot.get("nearest_store") or {}
+    same_store = {car.get("store") for car in matches[:limit]} == {nearest.get("name")}
+    if place and nearest.get("minutes") and same_store:
+        sentence = f"From {place}, {nearest['name']} is about {nearest['minutes']} minutes. {sentence}"
+    elif place:
+        sentence = f"Near {place}. {sentence}"
+    return sentence
+
+
+def quoted_prices(transcript: str) -> list[int]:
+    amounts: list[int] = []
+    for line in (transcript or "").splitlines():
+        if not line.lower().startswith("dealership:"):
+            continue
+        amounts.extend(int(item.replace(",", "")) for item in re.findall(r"\$([0-9][0-9,]*)", line))
+    return amounts
+
+
+def prefer_lower_prices(matches: list[dict[str, Any]], transcript: str) -> tuple[list[dict[str, Any]], bool]:
+    """When they say the price is high, keep only cars below the last quote."""
+    priced = [row for row in matches if isinstance(row.get("price"), (int, float, Decimal))]
+    priced.sort(key=lambda row: float(row["price"]))
+    if not customer_turn(transcript)["cheaper"]:
+        return priced or matches, False
+    quotes = quoted_prices(transcript)
+    if not quotes:
+        return priced[:2], False
+    ceiling = min(quotes)
+    lower = [row for row in priced if float(row["price"]) < ceiling - 1]
+    if lower:
+        return lower[:2], False
+    return priced[:1], True
 
 
 def _closest_model(text: str) -> Optional[str]:
@@ -342,9 +631,9 @@ def lot_fallback_reply(lot: dict[str, Any], language: Optional[str]) -> Optional
     if store.get("name"):
         others = ", ".join(item.get("name") for item in (lot.get("other_stores") or [])[:2] if item.get("name"))
         if spanish:
-            text = f"Estamos con {store['name']} en {store.get('city') or 'tu zona'}."
+            text = f"Somos Carvamonos. Te podemos recibir en {store['name']} en {store.get('city') or 'tu zona'}."
         else:
-            text = f"We're with {store['name']} in {store.get('city') or 'your area'}."
+            text = f"This is Carvamonos. We can meet you at {store['name']} in {store.get('city') or 'your area'}."
         if others:
             text += f" We also work with {others}." if not spanish else f" También trabajamos con {others}."
         return _clip(text)
@@ -1121,26 +1410,86 @@ async def lot_for_chat(
 ) -> dict[str, Any]:
     """Stores and a few cars the reply is allowed to mention."""
     intent = customer_intent(brand, interested_in, transcript)
-    zip_code = clean_zip(customer_zip) or extract_zip(transcript)
+    request = shopper_request(transcript)
+    if request["wants_options"] or request["pictures"]:
+        intent["asks_inventory"] = True
+    models = discussed_models(transcript)
+    if not models and wants_economy(transcript):
+        models = list(_ECONOMY_MODELS[:3])
+    if models:
+        intent["models"] = models
+        intent["model"] = intent["model"] or models[0]
+        intent["asks_inventory"] = True
+    zip_code = clean_zip(customer_zip) or extract_zip(_spoken_text(transcript))
+    place_name = stated_place(transcript)
+    place = await _place_point(place_name) if place_name else None
+    if place and place.get("postal_code"):
+        zip_code = zip_code or place["postal_code"]
     stores = (
         await db.execute(select(PartnerStore).where(PartnerStore.is_active.is_(True)))
     ).scalars().all()
     cards = [_store_card(store) for store in stores]
-    ranked = rank_stores(zip_code, cards) if zip_code else []
+    ranked = await _rank_from_place(cards, place) if place else []
+    if not ranked and zip_code:
+        ranked = rank_stores(zip_code, cards)
     lot = empty_lot()
-    lot["ask_zip"] = bool(intent["asks_store"] and not zip_code)
+    lot["place"] = {"name": place_name, "postal_code": (place or {}).get("postal_code")} if place_name else None
+    lot["ask_zip"] = bool(intent["asks_store"] and not zip_code and not place_name)
     if ranked:
         lot["nearest_store"] = _public_store(ranked[0])
         lot["nearest_store_id"] = ranked[0]["id"]
         lot["other_stores"] = [_public_store(store) for store in ranked[1:3]]
-    lot["show_stores"] = bool(intent["asks_store"] and zip_code and lot.get("nearest_store"))
-    if not intent["asks_inventory"] and not (brand or interested_in):
-        lot["note"] = _lot_note(lot)
+    lot["show_stores"] = bool((intent["asks_store"] or place_name) and lot.get("nearest_store"))
+    if customer_turn(transcript)["location"]:
+        named = _store_mentioned(transcript, cards)
+        target = named or (ranked[0] if ranked else None)
+        if target:
+            lot["nearest_store"] = _public_store(target)
+            lot["nearest_store_id"] = target["id"]
+            lot["show_stores"] = True
+        lot["matches"] = []
+        lot["note"] = "They asked where it is. Give this store's address and map. Do not pitch another car."
+        return lot
+    if wants_economy(transcript) and not zip_code and not place_name:
+        lot["ask_area"] = True
+        lot["nearest_store"] = None
+        lot["other_stores"] = []
+        lot["nearest_store_id"] = None
+        lot["show_stores"] = False
+        lot["note"] = "They want a reliable gas saver and have not said where they are. Ask the area. Do not name a car or a store."
+        return lot
+    if not intent["asks_inventory"]:
+        if lot["ask_zip"] or not intent["asks_store"]:
+            lot["nearest_store"] = None
+            lot["other_stores"] = []
+            lot["nearest_store_id"] = None
+            lot["show_stores"] = False
+        lot["note"] = (
+            "The customer did not ask for a car. Do not name a vehicle, a price, or a store."
+            if intent.get("holding")
+            else _lot_note(lot)
+        )
         return lot
 
+    lot["wants_options"] = request["wants_options"]
+    lot["send_photos"] = bool(request["pictures"])
     store_order = [store["id"] for store in ranked] or [store["id"] for store in cards]
-    ceiling = budget_ceiling(budget_range)
+    ceiling = request["budget"] or budget_ceiling(budget_range)
     rows = await _candidate_rows(db, intent)
+    if request["condition"]:
+        rows = [row for row in rows if (row.get("condition") or "").lower() == request["condition"]]
+        if not rows:
+            lot["matches"] = []
+            lot["note"] = "Nothing in inventory matches that new, used, or certified filter. Say so. Do not invent a car."
+            return lot
+    if len(intent.get("models") or []) > 1:
+        picked = _one_of_each(rows, intent["models"], store_order)
+        lot["matches"] = [_public_vehicle(row) for row in picked]
+        lot["sold"] = []
+        lot["nothing_cheaper"] = False
+        lot["checked"] = None
+        lot["note"] = _lot_note(lot)
+        return lot
     chosen = choose_vehicles(
         rows,
         make=intent["make"],
@@ -1169,7 +1518,12 @@ async def lot_for_chat(
             store_order=store_order,
             budget=ceiling,
         )
-    lot["matches"] = [_public_vehicle(row) for row in chosen["matches"]]
+    shown, nothing_cheaper = prefer_lower_prices(
+        [_public_vehicle(row) for row in chosen["matches"]],
+        transcript,
+    )
+    lot["matches"] = shown
+    lot["nothing_cheaper"] = nothing_cheaper
     lot["sold"] = [_public_vehicle(row) for row in chosen["sold"]]
     if lot["ask_zip"]:
         lot["nearest_store"] = None
@@ -1184,6 +1538,8 @@ async def lot_for_chat(
 
 
 def _lot_note(lot: dict[str, Any]) -> str:
+    if lot.get("nothing_cheaper"):
+        return "Nothing is priced below the last quote. This is the lowest one today. Do not offer a higher price."
     if lot.get("ask_zip"):
         return "The customer asked where you are and has no ZIP. Ask for the ZIP. Do not name a store yet."
     return (
@@ -1205,7 +1561,10 @@ async def _candidate_rows(db: AsyncSession, intent: dict[str, Any]) -> list[dict
     make = intent.get("make")
     model = intent.get("model")
     body = intent.get("body")
-    if make and model:
+    models = [item for item in (intent.get("models") or []) if item][:4]
+    if models:
+        stmt = stmt.where(or_(*[PartnerVehicle.model.ilike(f"%{item}%") for item in models]))
+    elif make and model:
         stmt = stmt.where(PartnerVehicle.make.ilike(make), PartnerVehicle.model.ilike(f"%{model}%"))
     elif make and body:
         stmt = stmt.where(PartnerVehicle.make.ilike(make))
@@ -1270,7 +1629,62 @@ def _store_card(store: PartnerStore) -> dict[str, Any]:
 
 
 def _public_store(store: dict[str, Any]) -> dict[str, Any]:
-    return {key: store.get(key) for key in ("name", "brand", "city", "state", "address", "postal_code", "phone", "map")}
+    shown = {key: store.get(key) for key in ("name", "brand", "city", "state", "address", "postal_code", "phone", "map")}
+    if store.get("minutes") is not None:
+        shown["minutes"] = store["minutes"]
+    return shown
+
+
+def _one_of_each(rows: list[dict[str, Any]], models: list[str], store_order: list[str]) -> list[dict[str, Any]]:
+    """One in-stock car for each model they are already talking about, closest store first."""
+    order = {store_id: index for index, store_id in enumerate(store_order)}
+    picked: list[dict[str, Any]] = []
+    for model in models:
+        hits = [
+            row for row in rows
+            if model.lower() in (row.get("model") or "").lower() and row.get("status") != VEHICLE_SOLD
+        ]
+        hits.sort(key=lambda row: (order.get(str(row.get("store_id")), 99), float(row.get("price") or 10**12)))
+        if hits:
+            picked.append(hits[0])
+    return picked[:2]
+
+
+async def _place_point(name: Optional[str]) -> Optional[dict[str, Any]]:
+    if not name:
+        return None
+    from app.services.zip_distance import locate_place
+
+    try:
+        return await locate_place(name)
+    except Exception:
+        logger.info("Could not place %s", name)
+        return None
+
+
+async def _rank_from_place(stores: list[dict[str, Any]], place: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not place or place.get("lat") is None:
+        return []
+    from app.services.zip_distance import driving_leg, locate, store_location_query
+
+    origin = (float(place["lat"]), float(place["lon"]))
+    ranked: list[dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            for store in stores:
+                query = store_location_query(
+                    store.get("address"), store.get("city"), store.get("state"), store.get("postal_code")
+                )
+                dest = await locate(client, query, store.get("postal_code")) if query else None
+                minutes = None
+                if dest is not None:
+                    _miles, minutes = await driving_leg(client, origin, (dest[0], dest[1]))
+                ranked.append({**store, "minutes": minutes})
+    except Exception:
+        logger.info("Drive time from %s failed", place.get("label"))
+        return stores
+    ranked.sort(key=lambda store: store["minutes"] if store.get("minutes") is not None else 10**6)
+    return ranked
 
 
 def _row_card(vehicle: PartnerVehicle, store: PartnerStore) -> dict[str, Any]:

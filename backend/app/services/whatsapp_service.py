@@ -69,6 +69,7 @@ class WhatsAppService:
         effective: EffectiveTwilioConfig,
         from_phone: Optional[str] = None,
         status_callback: Optional[str] = None,
+        media_url: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Send a WhatsApp message (session message, requires 24h window).
@@ -100,6 +101,8 @@ class WhatsAppService:
             }
             if status_callback:
                 params["status_callback"] = status_callback
+            if media_url and str(media_url).startswith("https://"):
+                params["media_url"] = [media_url]
 
             # Run Twilio API call in thread pool to avoid blocking
             import asyncio

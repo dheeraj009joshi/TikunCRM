@@ -7,9 +7,18 @@ from app.services.partner_inventory import (
     customer_intent,
     keys_to_mark_sold,
     listing_says_sold,
+    cars_near_reply,
+    conversation_brief,
+    direct_customer_reply,
+    discussed_models,
     lot_fallback_reply,
     normalize_vehicle,
+    reply_matches_lot,
+    shopper_request,
+    stated_place,
+    wants_economy,
     parse_feed,
+    prefer_lower_prices,
     rank_stores,
     store_rank,
 )
@@ -168,6 +177,120 @@ def test_over_budget_truck_is_flagged():
     chosen = choose_vehicles(rows, make="Ford", model="F-150", body="truck", store_order=["a"], budget=20000)
     assert chosen["matches"][0]["over_budget"] is True
     assert budget_ceiling("under 20k") == 20000
+
+
+def test_hello_does_not_turn_a_saved_honda_into_a_request():
+    intent = customer_intent("Honda", "Honda City", "Customer: Hello")
+    assert intent["asks_inventory"] is False
+    assert intent["holding"] is True
+    assert intent["make"] is None
+    assert intent["model"] is None
+
+
+def test_a_high_price_keeps_only_a_cheaper_car():
+    thread = "Dealership: 2018 Tacoma for $24,949\nCustomer: the price is high I want low"
+    kept, nothing = prefer_lower_prices(
+        [{"price": 25949, "model": "SR5"}, {"price": 22000, "model": "SR"}],
+        thread,
+    )
+    assert [row["model"] for row in kept] == ["SR"]
+    assert nothing is False
+    same, lowest = prefer_lower_prices([{"price": 24949, "model": "TRD"}], thread)
+    assert same[0]["model"] == "TRD"
+    assert lowest is True
+
+
+def test_gas_saver_asks_the_area_and_a_city_is_not_a_car():
+    assert wants_economy("Customer: Reliable, gas saver") is True
+    assert stated_place("Customer: Reliable, gas saver") is None
+    assert stated_place("Customer: Austell") == "Austell"
+    reply = direct_customer_reply("Customer: Reliable, gas saver", {"ask_area": True}, "en")
+    assert "area" in reply.lower()
+    assert "Camry" not in reply
+    assert "Honda" not in reply
+
+
+def test_where_is_it_returns_the_saved_address_and_map():
+    lot = {
+        "nearest_store": {
+            "name": "Krause Toyota South Atlanta",
+            "address": "6865 Jonesboro Rd",
+            "city": "Morrow",
+            "state": "GA",
+            "postal_code": "30260",
+            "map": "https://maps.example/krause",
+        }
+    }
+    reply = direct_customer_reply("Customer: Where is it located", lot, "en")
+    assert "6865 Jonesboro Rd" in reply
+    assert "https://maps.example/krause" in reply
+    assert "visit" not in reply.lower()
+
+
+def test_the_latest_named_cars_win_and_an_invented_one_is_dropped():
+    thread = (
+        "Dealership: We have a 2025 Camry at Stonecrest Honda\n"
+        "Dealership: Toyota corollas and Honda civic are reliable\n"
+        "Customer: Austell"
+    )
+    assert discussed_models(thread) == ["Corolla", "Civic"]
+    assert reply_matches_lot("A 2025 Camry at Stonecrest Honda", {"matches": [{"model": "Corolla", "store": "Krause"}]}) is False
+    grounded = cars_near_reply(
+        {"place": {"name": "Austell"}, "matches": [{"year": 2026, "make": "Toyota", "model": "Corolla", "trim": "LE", "price": 21997, "store": "Krause Toyota South Atlanta"}]},
+        "en",
+    )
+    assert "Corolla" in grounded
+    assert "21,997" in grounded
+    assert "Camry" not in grounded
+
+
+def test_the_latest_message_is_read_as_an_answer_to_the_previous_question():
+    thread = (
+        "Dealership: What kind of vehicle were you looking for?\n"
+        "Customer: Reliable, gas saver\n"
+        "Dealership: Corollas and Civics are reliable. Which area in Atlanta are you based out of?\n"
+        "Customer: Austell"
+    )
+    brief = conversation_brief(thread)
+    assert brief["last_message"] == "Austell"
+    assert "area" in brief["answering"].lower()
+    assert any("gas saver" in item.lower() for item in brief["already_said"])
+    assert brief["cars_in_play"] == ["Corolla", "Civic"]
+    assert "Do not ask that question again" in brief["how_to_answer"]
+
+
+def test_options_keep_the_budget_and_new_or_used_filter():
+    request = shopper_request("Customer: show me a few used options under 20k")
+    assert request["wants_options"] is True
+    assert request["pictures"] is True
+    assert request["condition"] == "used"
+    assert request["budget"] == 20000
+    assert shopper_request("Customer: any new civics?")["condition"] == "new"
+
+
+def test_opt_in_template_follows_the_lead_language():
+    from app.services.sms_new_lead_service import opt_in_template
+
+    english_sid, english_name = opt_in_template("en")
+    spanish_sid, spanish_name = opt_in_template("es")
+    assert english_name == "whatsapp_opt_in_english"
+    assert spanish_name == "whatsapp_opt_in_spanish"
+    assert english_sid != spanish_sid
+    assert opt_in_template(None)[1] == "whatsapp_opt_in_spanish"
+
+
+def test_a_later_brand_replaces_the_earlier_one():
+    thread = "Customer: I want a Honda\nCustomer: Actually a Toyota truck"
+    intent = customer_intent("Honda", "Civic", thread)
+    assert intent["make"] == "Toyota"
+    assert intent["body"] == "truck"
+
+
+def test_a_later_message_can_still_ask_for_a_civic():
+    thread = "Customer: Hello\nDealership: Hi, how can I help?\nCustomer: Do you have a Civic?"
+    intent = customer_intent("Honda", "Honda City", thread)
+    assert intent["asks_inventory"] is True
+    assert intent["model"] == "Civic"
 
 
 def test_store_question_without_a_zip_asks_for_one():

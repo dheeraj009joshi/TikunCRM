@@ -129,6 +129,7 @@ class WhatsAppConversationService:
         lead_id: Optional[UUID] = None,
         dealership_id: Optional[UUID] = None,
         log_activity: bool = True,
+        media_url: Optional[str] = None,
     ) -> Tuple[bool, Optional[WhatsAppLog], Optional[str]]:
         """Send WhatsApp and store log. Returns (success, log, error)."""
         formatted = whatsapp_service.format_phone_number(to_number)
@@ -199,6 +200,7 @@ class WhatsAppConversationService:
             body,
             effective,
             status_callback=status_callback_url,
+            media_url=media_url,
         )
         if result.get("success"):
             wa_log.twilio_message_sid = result["message_sid"]
