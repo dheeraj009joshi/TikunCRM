@@ -232,7 +232,8 @@ export function StoryPlayer({ token }: { token: string }) {
             {allPhotos.map((url) => (
                 <link key={url} rel="preload" as="image" href={url} />
             ))}
-            <div className="flex gap-1 px-3 pb-2 pt-3">
+            <div className="flex items-center gap-2.5 px-3 pb-2 pt-3">
+                <div className="flex min-w-0 flex-1 gap-1">
                 {Array.from({ length: count }, (_, segment) => (
                     <span key={segment} className="h-0.5 flex-1 overflow-hidden rounded-full bg-white/30">
                         {segment < frame ? (
@@ -253,6 +254,10 @@ export function StoryPlayer({ token }: { token: string }) {
                         )}
                     </span>
                 ))}
+                </div>
+                <p className="shrink-0 text-sm font-semibold tabular-nums leading-none text-white">
+                    {index + 1}/{cars.length}
+                </p>
             </div>
             <div
                 className="relative min-h-0 flex-1"
