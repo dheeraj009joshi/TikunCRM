@@ -238,6 +238,11 @@ class Settings(BaseSettings):
     azure_openai_api_key: str = ""
     azure_openai_deployment: str = ""  # deployment name, not the model family
     azure_openai_api_version: str = "2024-10-21"
+    # gpt-transcribe can live on its own Azure resource. Blank falls back to the chat resource above.
+    azure_openai_transcription_endpoint: str = ""
+    azure_openai_transcription_api_key: str = ""
+    azure_openai_transcription_api_version: str = "2025-03-01-preview"
+    azure_openai_transcription_deployment: str = "gpt-transcribe"
     # Optional approved WhatsApp template used once the 24-hour window has closed
     ai_lead_worker_whatsapp_template_sid: str = ""
     # Approved opt-in templates sent with the first text. No variables.

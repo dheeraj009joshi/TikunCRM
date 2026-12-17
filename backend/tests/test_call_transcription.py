@@ -1,7 +1,13 @@
 import io
 import wave
 
-from app.services.call_transcription import format_transcript, lines_from_words, speaker_name, split_stereo
+from app.services.call_transcription import (
+    format_transcript,
+    lines_from_words,
+    speaker_name,
+    split_stereo,
+    turns_for_text,
+)
 
 
 def test_outbound_left_channel_is_the_salesperson():
@@ -19,6 +25,12 @@ def test_words_become_named_lines_in_time_order():
     )
     customer = lines_from_words([{"start": 1.0, "end": 1.3, "punctuated_word": "Si,"}], "Ana")
     assert format_transcript(agent + customer) == "Karelese: Hola\nAna: Si,\nKarelese: Si"
+
+
+def test_sentences_follow_when_each_person_spoke():
+    agent = turns_for_text("Hola. Si.", "Karelese", [(0.0, 0.4), (2.0, 2.5)])
+    customer = turns_for_text("Si,", "Ana", [(1.0, 1.4)])
+    assert format_transcript(agent + customer) == "Karelese: Hola.\nAna: Si,\nKarelese: Si."
 
 
 def test_a_stereo_file_splits_into_two_channels():
