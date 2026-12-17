@@ -209,6 +209,7 @@ class CallLogResponse(BaseModel):
     recording_duration_seconds: Optional[int] = None
     notes: Optional[str] = None
     outcome: Optional[str] = None
+    transcript: Optional[str] = None
     started_at: datetime
     answered_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
@@ -1365,6 +1366,7 @@ async def get_whatsapp_timeline(
                 recording_duration_seconds=call.recording_duration_seconds,
                 notes=call.notes,
                 outcome=call.outcome,
+                transcript=call.transcript,
                 started_at=call.started_at,
                 answered_at=call.answered_at,
                 ended_at=call.ended_at,

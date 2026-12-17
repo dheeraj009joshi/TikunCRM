@@ -169,6 +169,7 @@ export interface SMSCallLog {
   recording_duration_seconds: number | null;
   notes: string | null;
   outcome: string | null;
+  transcript?: string | null;
   started_at: string;
   answered_at: string | null;
   ended_at: string | null;

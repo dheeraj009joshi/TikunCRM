@@ -4093,6 +4093,11 @@ export function LeadDetailsView({
                                                             {activity.meta_data?.notes != null ? (
                                                                 <p className="text-muted-foreground mt-1">{String(activity.meta_data.notes)}</p>
                                                             ) : null}
+                                                            {activity.meta_data?.transcript != null && String(activity.meta_data.transcript).trim() !== "" ? (
+                                                                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
+                                                                    {String(activity.meta_data.transcript)}
+                                                                </p>
+                                                            ) : null}
                                                             {(() => {
                                                                 const meta = activity.meta_data || {}
                                                                 const durationSec = Number(meta.duration_seconds ?? 0)

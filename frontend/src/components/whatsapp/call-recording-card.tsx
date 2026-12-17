@@ -277,6 +277,12 @@ export function CallRecordingCard({ call }: CallRecordingCardProps) {
           </div>
         )}
 
+        {call.transcript && (
+          <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#e9edef]">
+            {call.transcript}
+          </p>
+        )}
+
         {/* Notes if any */}
         {call.notes && (
           <p className="mt-2 text-xs text-[#8696a0] italic">

@@ -1412,6 +1412,33 @@ async def move_twilio_recordings_to_azure(limit: int = 25) -> int:
     return moved
 
 
+async def _transcribe_saved_recording(db, call_log: CallLog) -> None:
+    """Run after the recording URL is stored. A transcript failure leaves the recording in place."""
+    from app.core.websocket_manager import ws_manager
+    from app.services.call_transcription import transcribe_stored_call
+
+    try:
+        await transcribe_stored_call(db, call_log.id)
+        await db.refresh(call_log)
+        if not call_log.transcript or not call_log.lead_id:
+            return
+        payload = {
+            "type": "call:transcript_ready",
+            "payload": {
+                "call_log_id": str(call_log.id),
+                "lead_id": str(call_log.lead_id),
+                "transcript": call_log.transcript,
+            },
+        }
+        notified = set()
+        for user_id in (call_log.user_id, call_log.answered_by):
+            if user_id and user_id not in notified:
+                notified.add(user_id)
+                await ws_manager.send_to_user(str(user_id), payload)
+    except Exception:
+        logger.exception("Call transcript failed after the recording was saved for %s", call_log.id)
+
+
 async def upload_recording_to_azure_background(
     call_sid: str,
     recording_url: str,
@@ -1467,6 +1494,7 @@ async def upload_recording_to_azure_background(
                     recording_duration_seconds=recording_duration,
                 )
                 await db.commit()
+                await _transcribe_saved_recording(db, call_log)
                 return
             
             try:
@@ -1546,6 +1574,7 @@ async def upload_recording_to_azure_background(
                 )
             
             logger.info(f"Background recording upload completed for {call_sid}")
+            await _transcribe_saved_recording(db, call_log)
             
     except Exception as e:
         logger.error(f"Background recording upload failed for {call_sid}: {e}\n{traceback.format_exc()}")

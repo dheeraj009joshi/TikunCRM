@@ -262,6 +262,12 @@ export function SMSCallLogCard({ call }: SMSCallLogCardProps) {
           </div>
         )}
 
+        {call.transcript && (
+          <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-foreground">
+            {call.transcript}
+          </p>
+        )}
+
         {call.notes && (
           <p className="mt-2 text-xs text-muted-foreground italic">{call.notes}</p>
         )}

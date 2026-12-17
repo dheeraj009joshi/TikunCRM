@@ -192,6 +192,8 @@ class CallLog(Base):
         String(20),
         nullable=True
     )
+    transcript: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    transcript_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

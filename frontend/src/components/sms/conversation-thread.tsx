@@ -414,6 +414,24 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
     [leadId]
   );
 
+  useWebSocketEvent<{
+    call_log_id?: string;
+    lead_id?: string;
+    transcript?: string;
+  }>(
+    "call:transcript_ready",
+    useCallback(
+      (data) => {
+        if (!data?.lead_id || String(data.lead_id) !== String(leadId) || !data.call_log_id || !data.transcript) return;
+        setCalls((prev) =>
+          prev.map((c) => (c.id === data.call_log_id ? { ...c, transcript: data.transcript } : c))
+        );
+      },
+      [leadId]
+    ),
+    [leadId]
+  );
+
   const timelineItems = useMemo<ThreadItem[]>(() => {
     const items: ThreadItem[] = [
       ...messages.map((m): ThreadItem => ({

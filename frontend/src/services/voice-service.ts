@@ -47,6 +47,7 @@ export interface CallLog {
   recording_url: string | null;
   notes: string | null;
   outcome: string | null;
+  transcript?: string | null;
   created_at: string;
   lead_name: string | null;
   user_name: string | null;

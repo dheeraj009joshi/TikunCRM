@@ -149,6 +149,7 @@ class CallLogResponse(BaseModel):
     recording_url: Optional[str]
     notes: Optional[str]
     outcome: Optional[str]
+    transcript: Optional[str] = None
     created_at: datetime
     
     # Joined data
@@ -227,6 +228,7 @@ def _call_log_to_response(call: CallLog) -> CallLogResponse:
         recording_url=call.recording_url,
         notes=call.notes,
         outcome=call.outcome,
+        transcript=call.transcript,
         created_at=call.created_at,
         lead_name=call.lead.full_name if call.lead else None,
         user_name=call.user.full_name if call.user else None,
@@ -926,6 +928,7 @@ async def list_calls(
             recording_url=call.recording_url,
             notes=call.notes,
             outcome=call.outcome,
+            transcript=call.transcript,
             created_at=call.created_at,
             lead_name=call.lead.full_name if call.lead else None,
             user_name=call.user.full_name if call.user else None
@@ -985,6 +988,7 @@ async def get_call(
         recording_url=call.recording_url,
         notes=call.notes,
         outcome=call.outcome,
+        transcript=call.transcript,
         created_at=call.created_at,
         lead_name=call.lead.full_name if call.lead else None,
         user_name=call.user.full_name if call.user else None

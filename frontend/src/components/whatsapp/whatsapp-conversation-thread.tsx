@@ -558,6 +558,25 @@ export function WhatsAppConversationThread({
     [leadId]
   );
 
+  useWebSocketEvent<{
+    call_log_id: string;
+    lead_id: string;
+    transcript: string;
+  }>(
+    "call:transcript_ready",
+    (data) => {
+      if (!data?.lead_id || String(data.lead_id) !== String(leadId) || !data.transcript) return;
+      setTimelineItems((prev) =>
+        prev.map((item) =>
+          item.item_type === "call" && item.id === data.call_log_id && item.call
+            ? { ...item, call: { ...item.call, transcript: data.transcript } }
+            : item
+        )
+      );
+    },
+    [leadId]
+  );
+
   // Scroll to bottom helper
   const scrollToBottom = useCallback((instant = false) => {
     if (!shouldScrollRef.current) return;
