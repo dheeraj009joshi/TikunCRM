@@ -52,6 +52,7 @@ export interface Appointment {
     scheduled_by?: string
     assigned_to?: string
     status: AppointmentStatus
+    confirmed_at?: string | null
     reminder_sent: boolean
     outcome_notes?: string
     completed_at?: string

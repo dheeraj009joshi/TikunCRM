@@ -167,6 +167,7 @@ export function GuestFormModal({
     const [saveStatus, setSaveStatus] = React.useState<"idle" | "saving" | "saved" | "error">("idle")
     const [shareUrl, setShareUrl] = React.useState<string | null>(null)
     const [appointmentAt, setAppointmentAt] = React.useState<string | null>(null)
+    const [confirmedAt, setConfirmedAt] = React.useState<string | null>(null)
     const [dealershipName, setDealershipName] = React.useState<string | null>(null)
     const [dealershipTimezone, setDealershipTimezone] = React.useState<string | null>(null)
     const [copiedLink, setCopiedLink] = React.useState(false)
@@ -221,6 +222,7 @@ export function GuestFormModal({
             setLeadDownPayment(null)
             setShareUrl(null)
             setAppointmentAt(null)
+            setConfirmedAt(null)
             setDealershipName(null)
             setDealershipTimezone(null)
             setError(null)
@@ -301,11 +303,13 @@ export function GuestFormModal({
                 // Fetch appointment to get scheduled_at and its dealership_id
                 const resolvedApptId = appointmentId || g.appointment_id
                 let scheduledAt: string | null = null
+                let confirmed: string | null = null
                 let apptDealershipId: string | null = null
                 if (resolvedApptId) {
                     try {
                         const appt = await AppointmentService.get(resolvedApptId)
                         scheduledAt = appt.scheduled_at
+                        confirmed = appt.confirmed_at ?? null
                         apptDealershipId = appt.dealership_id || null
                     } catch {
                         /* fall back to lead appointments */
@@ -326,6 +330,7 @@ export function GuestFormModal({
                         )[0]
                         const chosen = upcoming || latest
                         scheduledAt = chosen?.scheduled_at ?? null
+                        confirmed = chosen?.confirmed_at ?? null
                         if (!apptDealershipId && chosen?.dealership_id) {
                             apptDealershipId = chosen.dealership_id
                         }
@@ -333,7 +338,10 @@ export function GuestFormModal({
                         scheduledAt = null
                     }
                 }
-                if (!cancelled) setAppointmentAt(scheduledAt)
+                if (!cancelled) {
+                    setAppointmentAt(scheduledAt)
+                    setConfirmedAt(confirmed)
+                }
 
                 // Resolve dealership timezone: appointment > prop > guest record
                 const resolvedDealershipId = apptDealershipId || dealershipId || g.dealership_id || null
@@ -524,6 +532,7 @@ export function GuestFormModal({
                 phone: current.phone,
                 email: current.email,
                 appointmentAt,
+                confirmedAt,
                 dealershipTimezone: dealershipTimezone || hookTimezone,
                 downPayment,
                 vehicleOfInterest: current.vehicle_of_interest,

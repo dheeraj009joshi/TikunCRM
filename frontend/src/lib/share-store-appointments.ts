@@ -125,6 +125,7 @@ async function messageForAppointment(
         phone: formatSharePhone(guest.phone || apt.lead?.customer?.phone),
         email: guest.email || apt.lead?.customer?.email,
         appointmentAt: apt.scheduled_at,
+        confirmedAt: apt.confirmed_at,
         dealershipTimezone: timezone,
         downPayment: resolveDownPaymentDisplay({
             guestDownPayment: guest.down_payment,

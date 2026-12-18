@@ -101,6 +101,36 @@ export function formatAppointmentForWhatsApp(
     }
 }
 
+/** e.g. Confirmed: 1:05 PM Today · Confirmed: 1:05 PM Yesterday */
+export function formatConfirmedStatusForWhatsApp(
+    isoDate: string | null | undefined,
+    timezone?: string | null
+): string | null {
+    if (!isoDate?.trim()) return null
+    try {
+        const dt = parseAsUTC(isoDate.trim())
+        if (Number.isNaN(dt.getTime())) return null
+        const tz = resolveDealershipTimezone(timezone)
+        const opts: Intl.DateTimeFormatOptions = { timeZone: tz }
+        const time = dt.toLocaleTimeString("en-US", {
+            ...opts,
+            hour: "numeric",
+            minute: "2-digit",
+        })
+        const confirmedDay = calendarDayKey(dt, tz)
+        const today = calendarDayKey(new Date(), tz)
+        if (confirmedDay === today) return `Confirmed: ${time} Today`
+        const yesterday = new Date(Date.now() - 86_400_000)
+        if (confirmedDay === calendarDayKey(yesterday, tz)) return `Confirmed: ${time} Yesterday`
+        const weekday = dt.toLocaleDateString("en-US", { ...opts, weekday: "short" })
+        const month = dt.toLocaleDateString("en-US", { ...opts, month: "short" })
+        const day = Number(dt.toLocaleDateString("en-US", { ...opts, day: "numeric" }))
+        return `Confirmed: ${weekday}, ${month} ${day}, ${time}`
+    } catch {
+        return null
+    }
+}
+
 function documentEmoji(categoryName: string): string {
     const c = categoryName.toLowerCase()
     if (
@@ -133,6 +163,8 @@ export type GuestWhatsAppMessageOptions = {
     guestName: string
     phone?: string | null
     appointmentAt?: string | null
+    /** When Confirm was pressed. Shown as Status: Confirmed: 1:05 PM Today */
+    confirmedAt?: string | null
     dealershipTimezone?: string | null
     downPayment?: number | string | null
     vehicleOfInterest?: string | null
@@ -293,12 +325,16 @@ export function buildGuestWhatsAppDetailLines(options: GuestWhatsAppMessageOptio
     const name = options.guestName.trim() || "Guest"
     const phone = options.phone?.trim() || "—"
     const when = formatAppointmentForWhatsApp(options.appointmentAt, options.dealershipTimezone)
+    const confirmed = formatConfirmedStatusForWhatsApp(options.confirmedAt, options.dealershipTimezone)
     const lines = [
         "Customer:",
         `👶: ${name}`,
         `📞: ${phone}`,
         `📍: ${when}`,
     ]
+    if (confirmed) {
+        lines.push(`Status: ${confirmed}`)
+    }
     if (options.email?.trim()) {
         lines.push(`✉️: ${options.email.trim()}`)
     }

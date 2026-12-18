@@ -125,6 +125,7 @@ class AppointmentResponse(AppointmentBase):
     scheduled_by: Optional[UUID] = None
     assigned_to: Optional[UUID] = None
     status: AppointmentStatus
+    confirmed_at: Optional[datetime] = None
     reminder_sent: bool
     outcome_notes: Optional[str] = None
     completed_at: Optional[datetime] = None

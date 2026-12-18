@@ -88,6 +88,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { CallTranscript } from "@/components/calls/call-transcript"
+import { formatConfirmedStatusForWhatsApp } from "@/lib/qr-export"
+import { useDealershipTimezone } from "@/hooks/use-dealership-timezone"
 import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context"
 import {
     LeadService,
@@ -542,6 +544,7 @@ export function LeadDetailsView({
     }, [])
 
     const [lead, setLead] = React.useState<Lead | null>(null)
+    const { dealershipTimezone } = useDealershipTimezone(lead?.dealership_id)
     const [sentPartnerStoreIds, setSentPartnerStoreIds] = React.useState<string[]>([])
     const [fetchError, setFetchError] = React.useState<"not_found" | "forbidden" | "unavailable" | null>(null)
     const [activities, setActivities] = React.useState<Activity[]>([])
@@ -4500,6 +4503,11 @@ export function LeadDetailsView({
                                                                     <Badge variant="outline" className={getAppointmentStatusColor(apt.status)} size="sm">
                                                                         {getAppointmentStatusLabel(apt.status)}
                                                                     </Badge>
+                                                                    {apt.confirmed_at ? (
+                                                                        <p className="mt-1 text-[11px] leading-tight text-muted-foreground">
+                                                                            {formatConfirmedStatusForWhatsApp(apt.confirmed_at, dealershipTimezone)}
+                                                                        </p>
+                                                                    ) : null}
                                                                 </TableCell>
                                                                 <TableCell className="text-right flex items-center justify-end gap-1">
                                                                     <Link href={`/appointments?lead=${leadId}`} className="text-xs text-primary hover:underline">
@@ -4607,6 +4615,11 @@ export function LeadDetailsView({
                                                                     <Badge variant="outline" className={getAppointmentStatusColor(apt.status)} size="sm">
                                                                         {getAppointmentStatusLabel(apt.status)}
                                                                     </Badge>
+                                                                    {apt.confirmed_at ? (
+                                                                        <p className="mt-1 text-[11px] leading-tight text-muted-foreground">
+                                                                            {formatConfirmedStatusForWhatsApp(apt.confirmed_at, dealershipTimezone)}
+                                                                        </p>
+                                                                    ) : null}
                                                                 </TableCell>
                                                                 <TableCell className="text-right flex items-center justify-end gap-1">
                                                                     <Link href={`/appointments?lead=${leadId}`} className="text-xs text-primary hover:underline">
@@ -4714,6 +4727,11 @@ export function LeadDetailsView({
                                                                     <Badge variant="outline" className={getAppointmentStatusColor(apt.status)} size="sm">
                                                                         {getAppointmentStatusLabel(apt.status)}
                                                                     </Badge>
+                                                                    {apt.confirmed_at ? (
+                                                                        <p className="mt-1 text-[11px] leading-tight text-muted-foreground">
+                                                                            {formatConfirmedStatusForWhatsApp(apt.confirmed_at, dealershipTimezone)}
+                                                                        </p>
+                                                                    ) : null}
                                                                 </TableCell>
                                                                 <TableCell className="text-right flex items-center justify-end gap-1">
                                                                     <Link href={`/appointments?lead=${leadId}`} className="text-xs text-primary hover:underline">
@@ -4819,6 +4837,11 @@ export function LeadDetailsView({
                                                                     <Badge variant="outline" className={getAppointmentStatusColor(apt.status)} size="sm">
                                                                         {getAppointmentStatusLabel(apt.status)}
                                                                     </Badge>
+                                                                    {apt.confirmed_at ? (
+                                                                        <p className="mt-1 text-[11px] leading-tight text-muted-foreground">
+                                                                            {formatConfirmedStatusForWhatsApp(apt.confirmed_at, dealershipTimezone)}
+                                                                        </p>
+                                                                    ) : null}
                                                                 </TableCell>
                                                                 <TableCell className="text-right flex items-center justify-end gap-1">
                                                                     <Link href={`/appointments?lead=${leadId}`} className="text-xs text-primary hover:underline">

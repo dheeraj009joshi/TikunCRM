@@ -60,6 +60,7 @@ import { TeamService, UserBrief } from "@/services/team-service"
 import { PartnerStoreService, PartnerStore } from "@/services/partner-store-service"
 import { useDealershipTimezone, useDealershipTimezoneMap } from "@/hooks/use-dealership-timezone"
 import { formatDateInDealershipTimezone, getTimezoneAbbreviation } from "@/utils/timezone"
+import { formatConfirmedStatusForWhatsApp } from "@/lib/qr-export"
 import { useAuthStore } from "@/stores/auth-store"
 import { useRole } from "@/hooks/use-role"
 import { GuestFormModal } from "@/components/guests/guest-form-modal"
@@ -2082,6 +2083,14 @@ export default function AppointmentsPage() {
                                                                     <Store className="h-3 w-3 mr-1" />
                                                                 )}
                                                                 {getAppointmentStatusLabel(effectiveStatus)}
+                                                                {appointment.confirmed_at ? (
+                                                                    <span className="ml-1 font-normal">
+                                                                        · {formatConfirmedStatusForWhatsApp(
+                                                                            appointment.confirmed_at,
+                                                                            appointmentTimezone(appointment.dealership_id)
+                                                                        )?.replace(/^Confirmed:\s*/, "")}
+                                                                    </span>
+                                                                ) : null}
                                                                 <ChevronDown className="ml-1 h-3 w-3" />
                                                             </button>
                                                         </DropdownMenuTrigger>

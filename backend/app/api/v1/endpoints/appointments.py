@@ -799,6 +799,7 @@ async def update_appointment(
                 detail="Not authorized to update this appointment",
             )
 
+    previous_status = appointment.status
     # Update fields
     update_data = appointment_in.model_dump(exclude_unset=True)
     if "partner_store_id" in update_data and update_data["partner_store_id"] is not None:
@@ -825,6 +826,18 @@ async def update_appointment(
             lead_row.partner_store_id = update_data["partner_store_id"]
             lead_row.partner_connected_at = utc_now()
             lead_row.fill_sold_partner_if_converted()
+
+    new_status = appointment.status
+    if isinstance(new_status, str):
+        new_status = AppointmentStatus(new_status)
+    if new_status == AppointmentStatus.CONFIRMED and previous_status != AppointmentStatus.CONFIRMED:
+        appointment.confirmed_at = utc_now()
+    elif new_status in (
+        AppointmentStatus.SCHEDULED,
+        AppointmentStatus.RESCHEDULED,
+        AppointmentStatus.CANCELLED,
+    ):
+        appointment.confirmed_at = None
     
     await db.commit()
 

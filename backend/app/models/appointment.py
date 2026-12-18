@@ -105,6 +105,10 @@ class Appointment(Base):
         default=AppointmentStatus.SCHEDULED,
         index=True
     )
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
     
     # Scheduling
     scheduled_at: Mapped[datetime] = mapped_column(
