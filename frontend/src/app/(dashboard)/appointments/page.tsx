@@ -2088,7 +2088,7 @@ export default function AppointmentsPage() {
                                                                         · {formatConfirmedStatusForWhatsApp(
                                                                             appointment.confirmed_at,
                                                                             appointmentTimezone(appointment.dealership_id)
-                                                                        )?.replace(/^Confirmed:\s*/, "")}
+                                                                        )?.replace(/^Confirmed:?\s*/, "")}
                                                                     </span>
                                                                 ) : null}
                                                                 <ChevronDown className="ml-1 h-3 w-3" />

@@ -101,7 +101,7 @@ export function formatAppointmentForWhatsApp(
     }
 }
 
-/** e.g. Confirmed: 1:05 PM Today · Confirmed: 1:05 PM Yesterday */
+/** e.g. Confirmed 1:05 PM Today · Confirmed Yesterday */
 export function formatConfirmedStatusForWhatsApp(
     isoDate: string | null | undefined,
     timezone?: string | null
@@ -119,13 +119,13 @@ export function formatConfirmedStatusForWhatsApp(
         })
         const confirmedDay = calendarDayKey(dt, tz)
         const today = calendarDayKey(new Date(), tz)
-        if (confirmedDay === today) return `Confirmed: ${time} Today`
+        if (confirmedDay === today) return `Confirmed ${time} Today`
         const yesterday = new Date(Date.now() - 86_400_000)
-        if (confirmedDay === calendarDayKey(yesterday, tz)) return `Confirmed: ${time} Yesterday`
+        if (confirmedDay === calendarDayKey(yesterday, tz)) return "Confirmed Yesterday"
         const weekday = dt.toLocaleDateString("en-US", { ...opts, weekday: "short" })
         const month = dt.toLocaleDateString("en-US", { ...opts, month: "short" })
         const day = Number(dt.toLocaleDateString("en-US", { ...opts, day: "numeric" }))
-        return `Confirmed: ${weekday}, ${month} ${day}, ${time}`
+        return `Confirmed ${weekday}, ${month} ${day}, ${time}`
     } catch {
         return null
     }
@@ -163,7 +163,7 @@ export type GuestWhatsAppMessageOptions = {
     guestName: string
     phone?: string | null
     appointmentAt?: string | null
-    /** When Confirm was pressed. Shown as Status: Confirmed: 1:05 PM Today */
+    /** When Confirm was pressed. Appended to the appointment time line. */
     confirmedAt?: string | null
     dealershipTimezone?: string | null
     downPayment?: number | string | null
@@ -330,11 +330,8 @@ export function buildGuestWhatsAppDetailLines(options: GuestWhatsAppMessageOptio
         "Customer:",
         `👶: ${name}`,
         `📞: ${phone}`,
-        `📍: ${when}`,
+        `📍: ${when} - ${confirmed || "Unconfirmed"}`,
     ]
-    if (confirmed) {
-        lines.push(`Status: ${confirmed}`)
-    }
     if (options.email?.trim()) {
         lines.push(`✉️: ${options.email.trim()}`)
     }
