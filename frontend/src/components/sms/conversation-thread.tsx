@@ -755,7 +755,12 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
                   item.kind === "message" ? (
                     <MessageBubble key={item.id} message={item.message} onReact={handleReact} />
                   ) : (
-                    <SMSCallLogCard key={item.id} call={item.call} />
+                    <SMSCallLogCard
+                      key={item.id}
+                      call={item.call}
+                      ourName={currentUser ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() : null}
+                      theirName={leadName}
+                    />
                   )
                 )}
               </div>

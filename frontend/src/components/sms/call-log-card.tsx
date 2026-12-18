@@ -19,9 +19,11 @@ import apiClient from "@/lib/api-client";
 
 interface SMSCallLogCardProps {
   call: SMSCallLog;
+  ourName?: string | null;
+  theirName?: string | null;
 }
 
-export function SMSCallLogCard({ call }: SMSCallLogCardProps) {
+export function SMSCallLogCard({ call, ourName, theirName }: SMSCallLogCardProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -263,7 +265,7 @@ export function SMSCallLogCard({ call }: SMSCallLogCardProps) {
           </div>
         )}
 
-        <CallTranscript transcript={call.transcript} />
+        <CallTranscript transcript={call.transcript} ourName={ourName} theirName={theirName} />
 
         {call.notes && (
           <p className="mt-2 text-xs text-muted-foreground italic">{call.notes}</p>

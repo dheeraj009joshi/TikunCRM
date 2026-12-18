@@ -4096,7 +4096,14 @@ export function LeadDetailsView({
                                                             ) : null}
                                                             <CallTranscript
                                                                 transcript={activity.meta_data?.transcript != null ? String(activity.meta_data.transcript) : null}
-                                                                ourName={activity.user?.first_name}
+                                                                ourName={
+                                                                    activity.user
+                                                                        ? `${activity.user.first_name || ""} ${activity.user.last_name || ""}`.trim()
+                                                                        : lead?.assigned_to_user
+                                                                            ? `${lead.assigned_to_user.first_name || ""} ${lead.assigned_to_user.last_name || ""}`.trim()
+                                                                            : null
+                                                                }
+                                                                theirName={lead?.customer ? getCustomerFullName(lead.customer) : lead ? getLeadFullName(lead) : null}
                                                             />
                                                             {(() => {
                                                                 const meta = activity.meta_data || {}

@@ -6,8 +6,10 @@ import { cn } from "@/lib/utils"
 
 interface CallTranscriptProps {
   transcript?: string | null
-  /** First name of the salesperson on this call, when we know it. */
+  /** Salesperson on this call. Shown on the green side. */
   ourName?: string | null
+  /** Customer or lead. Shown on the other side. */
+  theirName?: string | null
   /** WhatsApp call cards sit on a dark bubble. */
   tone?: "default" | "whatsapp"
   className?: string
@@ -42,46 +44,71 @@ function parseTurns(text: string): TranscriptTurn[] {
   return turns
 }
 
-function displayName(speaker: string): string {
-  if (!speaker) return "Speaker"
-  if (/^\d+$/.test(speaker)) return "Agent"
-  return speaker
+function isGeneric(speaker: string): boolean {
+  const label = speaker.trim().toLowerCase()
+  return (
+    !label ||
+    /^\d+$/.test(label) ||
+    ["agent", "salesperson", "we", "speaker", "customer", "lead", "client"].includes(label)
+  )
 }
 
-/** Right side is us. Left side is the other person. */
-function ourSpeakers(turns: TranscriptTurn[], ourName?: string | null): Set<string> {
+function matchesName(speaker: string, fullName?: string | null): boolean {
+  const label = speaker.trim().toLowerCase()
+  const full = (fullName || "").trim().toLowerCase()
+  if (!label || !full || isGeneric(speaker)) return false
+  if (label === full) return true
+  return label === full.split(/\s+/)[0]
+}
+
+function isCustomerLabel(speaker: string): boolean {
+  const label = speaker.trim().toLowerCase()
+  return label === "customer" || label === "lead" || label === "client"
+}
+
+/** Right side is the salesperson. Left side is the lead. */
+function ourSpeakers(turns: TranscriptTurn[], ourName?: string | null, theirName?: string | null): Set<string> {
   const speakers = [...new Set(turns.map((turn) => turn.speaker))]
   const ours = new Set<string>()
-  const agentName = (ourName || "").trim().toLowerCase()
+  const theirs = new Set<string>()
 
   for (const speaker of speakers) {
-    const label = speaker.trim().toLowerCase()
-    if (!label) continue
-    if (label === "agent" || label === "salesperson" || label === "we") ours.add(speaker)
-    else if (agentName && label === agentName) ours.add(speaker)
+    const matchesUs = matchesName(speaker, ourName)
+    const matchesThem = matchesName(speaker, theirName)
+    if (matchesThem && !matchesUs) theirs.add(speaker)
+    else if (matchesUs && !matchesThem) ours.add(speaker)
+    else if (matchesThem && matchesUs) theirs.add(speaker)
+    else if (isCustomerLabel(speaker)) theirs.add(speaker)
   }
 
-  // Older transcripts label our side with a channel number when the name was missing.
-  if (ours.size === 0) {
-    for (const speaker of speakers) {
-      if (/^\d+$/.test(speaker.trim())) ours.add(speaker)
-    }
-  }
-
-  if (ours.size === 0) {
-    const named = speakers.filter((speaker) => speaker && !/^\d+$/.test(speaker))
-    if (named.length >= 2) ours.add(named[named.length - 1])
-    else if (speakers.length >= 2) ours.add(speakers[speakers.length - 1])
+  for (const speaker of speakers) {
+    if (ours.has(speaker) || theirs.has(speaker)) continue
+    if (ours.size > 0 && theirs.size === 0) theirs.add(speaker)
+    else if (theirs.size > 0 && ours.size === 0) ours.add(speaker)
+    else if (isCustomerLabel(speaker)) theirs.add(speaker)
+    else ours.add(speaker)
   }
   return ours
 }
 
-export function CallTranscript({ transcript, ourName, tone = "default", className }: CallTranscriptProps) {
+function bubbleName(speaker: string, mine: boolean, ourName?: string | null, theirName?: string | null): string {
+  const userName = (ourName || "").trim()
+  const leadName = (theirName || "").trim()
+  if (mine && matchesName(speaker, ourName) && userName) return userName
+  if (!mine && matchesName(speaker, theirName) && leadName) return leadName
+  if (isGeneric(speaker) || !speaker.trim()) {
+    if (mine && userName) return userName
+    if (!mine && leadName) return leadName
+  }
+  return speaker.trim() || (mine ? "Agent" : "Customer")
+}
+
+export function CallTranscript({ transcript, ourName, theirName, tone = "default", className }: CallTranscriptProps) {
   const text = String(transcript ?? "").trim()
   const [open, setOpen] = useState(false)
   const panelId = useId()
   const turns = useMemo(() => parseTurns(text), [text])
-  const ours = useMemo(() => ourSpeakers(turns, ourName), [turns, ourName])
+  const ours = useMemo(() => ourSpeakers(turns, ourName, theirName), [turns, ourName, theirName])
 
   if (!text) return null
 
@@ -151,7 +178,7 @@ export function CallTranscript({ transcript, ourName, tone = "default", classNam
                             mine ? "text-emerald-200" : "text-emerald-700 dark:text-emerald-300"
                           )}
                         >
-                          {displayName(turn.speaker)}
+                          {bubbleName(turn.speaker, mine, ourName, theirName)}
                         </p>
                       ) : null}
                       <p className="text-sm leading-snug whitespace-pre-wrap break-words">{turn.text}</p>

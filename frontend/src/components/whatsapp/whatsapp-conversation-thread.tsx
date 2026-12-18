@@ -1154,7 +1154,12 @@ export function WhatsAppConversationThread({
                   item.item_type === "message" && item.message ? (
                     <WhatsAppMessageBubble key={item.id} message={item.message} />
                   ) : item.item_type === "call" && item.call ? (
-                    <CallRecordingCard key={item.id} call={item.call} />
+                    <CallRecordingCard
+                      key={item.id}
+                      call={item.call}
+                      ourName={currentUser ? `${currentUser.first_name || ""} ${currentUser.last_name || ""}`.trim() : null}
+                      theirName={currentLeadName || leadName}
+                    />
                   ) : null
                 ))}
               </div>

@@ -19,9 +19,11 @@ import apiClient from "@/lib/api-client";
 
 interface CallRecordingCardProps {
   call: CallLogItem;
+  ourName?: string | null;
+  theirName?: string | null;
 }
 
-export function CallRecordingCard({ call }: CallRecordingCardProps) {
+export function CallRecordingCard({ call, ourName, theirName }: CallRecordingCardProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -278,7 +280,7 @@ export function CallRecordingCard({ call }: CallRecordingCardProps) {
           </div>
         )}
 
-        <CallTranscript transcript={call.transcript} tone="whatsapp" />
+        <CallTranscript transcript={call.transcript} tone="whatsapp" ourName={ourName} theirName={theirName} />
 
         {/* Notes if any */}
         {call.notes && (
