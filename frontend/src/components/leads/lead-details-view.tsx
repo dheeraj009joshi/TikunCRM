@@ -4094,7 +4094,10 @@ export function LeadDetailsView({
                                                             {activity.meta_data?.notes != null ? (
                                                                 <p className="text-muted-foreground mt-1">{String(activity.meta_data.notes)}</p>
                                                             ) : null}
-                                                            <CallTranscript transcript={activity.meta_data?.transcript != null ? String(activity.meta_data.transcript) : null} />
+                                                            <CallTranscript
+                                                                transcript={activity.meta_data?.transcript != null ? String(activity.meta_data.transcript) : null}
+                                                                ourName={activity.user?.first_name}
+                                                            />
                                                             {(() => {
                                                                 const meta = activity.meta_data || {}
                                                                 const durationSec = Number(meta.duration_seconds ?? 0)

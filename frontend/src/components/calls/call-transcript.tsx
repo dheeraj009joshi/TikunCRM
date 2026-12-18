@@ -1,25 +1,93 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 interface CallTranscriptProps {
   transcript?: string | null
+  /** First name of the salesperson on this call, when we know it. */
+  ourName?: string | null
   /** WhatsApp call cards sit on a dark bubble. */
   tone?: "default" | "whatsapp"
   className?: string
 }
 
-export function CallTranscript({ transcript, tone = "default", className }: CallTranscriptProps) {
+interface TranscriptTurn {
+  speaker: string
+  text: string
+}
+
+function parseTurns(text: string): TranscriptTurn[] {
+  const turns: TranscriptTurn[] = []
+  for (const raw of text.split("\n")) {
+    const line = raw.trim()
+    if (!line) continue
+    const match = line.match(/^([^:]{1,40}):\s+([\s\S]+)$/)
+    if (match) {
+      const speaker = match[1].trim()
+      const body = match[2].trim()
+      const previous = turns[turns.length - 1]
+      if (previous && previous.speaker === speaker) {
+        previous.text = `${previous.text} ${body}`
+      } else {
+        turns.push({ speaker, text: body })
+      }
+    } else if (turns.length > 0) {
+      turns[turns.length - 1].text = `${turns[turns.length - 1].text} ${line}`
+    } else {
+      turns.push({ speaker: "", text: line })
+    }
+  }
+  return turns
+}
+
+function displayName(speaker: string): string {
+  if (!speaker) return "Speaker"
+  if (/^\d+$/.test(speaker)) return "Agent"
+  return speaker
+}
+
+/** Right side is us. Left side is the other person. */
+function ourSpeakers(turns: TranscriptTurn[], ourName?: string | null): Set<string> {
+  const speakers = [...new Set(turns.map((turn) => turn.speaker))]
+  const ours = new Set<string>()
+  const agentName = (ourName || "").trim().toLowerCase()
+
+  for (const speaker of speakers) {
+    const label = speaker.trim().toLowerCase()
+    if (!label) continue
+    if (label === "agent" || label === "salesperson" || label === "we") ours.add(speaker)
+    else if (agentName && label === agentName) ours.add(speaker)
+  }
+
+  // Older transcripts label our side with a channel number when the name was missing.
+  if (ours.size === 0) {
+    for (const speaker of speakers) {
+      if (/^\d+$/.test(speaker.trim())) ours.add(speaker)
+    }
+  }
+
+  if (ours.size === 0) {
+    const named = speakers.filter((speaker) => speaker && !/^\d+$/.test(speaker))
+    if (named.length >= 2) ours.add(named[named.length - 1])
+    else if (speakers.length >= 2) ours.add(speakers[speakers.length - 1])
+  }
+  return ours
+}
+
+export function CallTranscript({ transcript, ourName, tone = "default", className }: CallTranscriptProps) {
   const text = String(transcript ?? "").trim()
   const [open, setOpen] = useState(false)
   const panelId = useId()
+  const turns = useMemo(() => parseTurns(text), [text])
+  const ours = useMemo(() => ourSpeakers(turns, ourName), [turns, ourName])
 
   if (!text) return null
 
-  const lineCount = text.split("\n").filter((line) => line.trim()).length
+  const lineCount = turns.length || text.split("\n").filter((line) => line.trim()).length
   const whatsapp = tone === "whatsapp"
+  const chat = turns.length > 0 && turns.some((turn) => turn.speaker)
 
   return (
     <div className={cn("mt-2", className)}>
@@ -52,13 +120,51 @@ export function CallTranscript({ transcript, tone = "default", className }: Call
           aria-label="Call transcript"
           title="Drag the bottom-right corner to resize"
           className={cn(
-            "mt-1 h-40 min-h-[6.5rem] max-h-[70vh] resize-y overflow-auto whitespace-pre-wrap rounded-md border px-2.5 py-2 pb-4 text-sm leading-relaxed",
+            "mt-1 h-72 min-h-[8rem] max-h-[70vh] resize-y overflow-auto rounded-md border px-2 py-2 pb-4",
             whatsapp
-              ? "border-white/10 bg-[#111b21] text-[#e9edef]"
-              : "border-emerald-200/80 bg-background/80 text-foreground dark:border-emerald-800/60"
+              ? "border-white/10 bg-[#0b141a]"
+              : "border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-800/60 dark:bg-background/80"
           )}
         >
-          {text}
+          {chat ? (
+            <div className="flex flex-col gap-1.5">
+              {turns.map((turn, index) => {
+                const mine = ours.has(turn.speaker)
+                const previous = index > 0 ? turns[index - 1] : null
+                const showName = !previous || previous.speaker !== turn.speaker
+                return (
+                  <div key={`${turn.speaker}-${index}`} className={cn("flex", mine ? "justify-end" : "justify-start")}>
+                    <div
+                      className={cn(
+                        "max-w-[85%] rounded-lg px-2.5 py-1.5 shadow-sm",
+                        mine
+                          ? "rounded-br-[4px] bg-[#005c4b] text-white"
+                          : whatsapp
+                            ? "rounded-bl-[4px] bg-[#202c33] text-[#e9edef]"
+                            : "rounded-bl-[4px] border border-border/70 bg-white text-foreground dark:bg-zinc-900"
+                      )}
+                    >
+                      {showName ? (
+                        <p
+                          className={cn(
+                            "mb-0.5 text-[11px] font-semibold leading-none",
+                            mine ? "text-emerald-200" : "text-emerald-700 dark:text-emerald-300"
+                          )}
+                        >
+                          {displayName(turn.speaker)}
+                        </p>
+                      ) : null}
+                      <p className="text-sm leading-snug whitespace-pre-wrap break-words">{turn.text}</p>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <p className={cn("whitespace-pre-wrap text-sm leading-relaxed", whatsapp ? "text-[#e9edef]" : "text-foreground")}>
+              {text}
+            </p>
+          )}
         </div>
       ) : null}
     </div>

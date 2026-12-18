@@ -6,6 +6,7 @@ is the customer.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import re
@@ -229,12 +230,25 @@ async def _transcribe_channel(wav: bytes) -> str:
     if not deployment or not wav or not api_key:
         return ""
     client = _azure_transcription_client()
-    result = await client.audio.transcriptions.create(
-        model=deployment,
-        file=("channel.wav", wav, "audio/wav"),
-        response_format="json",
-    )
-    return str(_segment_value(result, "text", "") or "").strip()
+    delay = 2.0
+    for attempt in range(6):
+        try:
+            result = await client.audio.transcriptions.create(
+                model=deployment,
+                file=("channel.wav", wav, "audio/wav"),
+                response_format="json",
+            )
+            return str(_segment_value(result, "text", "") or "").strip()
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            message = str(exc).lower()
+            limited = status == 429 or "rate limit" in message or "ratelimit" in message
+            if not limited or attempt == 5:
+                raise
+            logger.warning("Transcription rate limited, retrying in %.0fs", delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
+    return ""
 
 
 async def _channel_turns(wav: bytes, name: str) -> list[tuple[float, str, str]]:
