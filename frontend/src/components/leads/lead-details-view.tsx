@@ -87,6 +87,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
+import { CallTranscript } from "@/components/calls/call-transcript"
 import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context"
 import {
     LeadService,
@@ -4093,11 +4094,7 @@ export function LeadDetailsView({
                                                             {activity.meta_data?.notes != null ? (
                                                                 <p className="text-muted-foreground mt-1">{String(activity.meta_data.notes)}</p>
                                                             ) : null}
-                                                            {activity.meta_data?.transcript != null && String(activity.meta_data.transcript).trim() !== "" ? (
-                                                                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
-                                                                    {String(activity.meta_data.transcript)}
-                                                                </p>
-                                                            ) : null}
+                                                            <CallTranscript transcript={activity.meta_data?.transcript != null ? String(activity.meta_data.transcript) : null} />
                                                             {(() => {
                                                                 const meta = activity.meta_data || {}
                                                                 const durationSec = Number(meta.duration_seconds ?? 0)

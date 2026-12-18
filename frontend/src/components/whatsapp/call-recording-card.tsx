@@ -14,6 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CallLogItem } from "@/services/whatsapp-service";
+import { CallTranscript } from "@/components/calls/call-transcript";
 import apiClient from "@/lib/api-client";
 
 interface CallRecordingCardProps {
@@ -277,11 +278,7 @@ export function CallRecordingCard({ call }: CallRecordingCardProps) {
           </div>
         )}
 
-        {call.transcript && (
-          <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#e9edef]">
-            {call.transcript}
-          </p>
-        )}
+        <CallTranscript transcript={call.transcript} tone="whatsapp" />
 
         {/* Notes if any */}
         {call.notes && (

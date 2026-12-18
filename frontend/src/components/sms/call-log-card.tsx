@@ -14,6 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { SMSCallLog } from "@/services/sms-service";
+import { CallTranscript } from "@/components/calls/call-transcript";
 import apiClient from "@/lib/api-client";
 
 interface SMSCallLogCardProps {
@@ -262,11 +263,7 @@ export function SMSCallLogCard({ call }: SMSCallLogCardProps) {
           </div>
         )}
 
-        {call.transcript && (
-          <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-foreground">
-            {call.transcript}
-          </p>
-        )}
+        <CallTranscript transcript={call.transcript} />
 
         {call.notes && (
           <p className="mt-2 text-xs text-muted-foreground italic">{call.notes}</p>
