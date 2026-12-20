@@ -18,8 +18,15 @@ from app.schemas.dealership_twilio_config import (
     DealershipTwilioConfigResponse,
     DealershipTwilioConfigUpdate,
 )
+from app.schemas.dealership_voice_number import (
+    DealershipVoiceNumberCreate,
+    DealershipVoiceNumberResponse,
+    DealershipVoiceNumberUpdate,
+)
 from app.models.dealership_twilio_config import DealershipTwilioConfig
+from app.models.dealership_voice_number import DealershipVoiceNumber
 from app.services.dealership_twilio_config_service import get_dealership_twilio_row
+from app.services import voice_number_pool_service as pool_service
 router = APIRouter()
 
 
@@ -258,6 +265,111 @@ async def patch_dealership_twilio_config(
 
     row.updated_by_user_id = current_user.id
     await db.flush()
+    await pool_service.ensure_pool_seeded(db, dealership_id)
     await db.commit()
     await db.refresh(row)
     return _twilio_config_to_response(dealership_id, row)
+
+
+async def _pool_number_response(
+    db: AsyncSession, row: DealershipVoiceNumber, counts: dict
+) -> DealershipVoiceNumberResponse:
+    return DealershipVoiceNumberResponse(
+        id=row.id,
+        dealership_id=row.dealership_id,
+        phone_number=row.phone_number,
+        twilio_sid=row.twilio_sid,
+        label=row.label,
+        is_primary=row.is_primary,
+        status=row.status,
+        spam_reason=row.spam_reason,
+        spam_marked_at=row.spam_marked_at,
+        assigned_customer_count=counts.get(row.phone_number, 0),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+@router.get(
+    "/{dealership_id}/voice-numbers",
+    response_model=list[DealershipVoiceNumberResponse],
+)
+async def list_dealership_voice_numbers(
+    dealership_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_config_unlock),
+) -> Any:
+    """List the dealership DID pool used for sticky caller ID and SMS."""
+    _ensure_can_manage_dealership_twilio(current_user, dealership_id)
+    result = await db.execute(select(Dealership).where(Dealership.id == dealership_id))
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Dealership not found")
+    rows = await pool_service.ensure_pool_seeded(db, dealership_id)
+    await db.commit()
+    counts = await pool_service.assigned_customer_counts(db, dealership_id)
+    return [await _pool_number_response(db, row, counts) for row in rows]
+
+
+@router.post(
+    "/{dealership_id}/voice-numbers",
+    response_model=DealershipVoiceNumberResponse,
+)
+async def add_dealership_voice_number(
+    dealership_id: UUID,
+    body: DealershipVoiceNumberCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_config_unlock),
+) -> Any:
+    """Add a Twilio DID to the dealership pool."""
+    _ensure_can_manage_dealership_twilio(current_user, dealership_id)
+    result = await db.execute(select(Dealership).where(Dealership.id == dealership_id))
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Dealership not found")
+    try:
+        row = await pool_service.add_pool_number(
+            db,
+            dealership_id,
+            body.phone_number,
+            label=body.label,
+            twilio_sid=body.twilio_sid,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.commit()
+    await db.refresh(row)
+    counts = await pool_service.assigned_customer_counts(db, dealership_id)
+    return await _pool_number_response(db, row, counts)
+
+
+@router.patch(
+    "/{dealership_id}/voice-numbers/{number_id}",
+    response_model=DealershipVoiceNumberResponse,
+)
+async def patch_dealership_voice_number(
+    dealership_id: UUID,
+    number_id: UUID,
+    body: DealershipVoiceNumberUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_config_unlock),
+) -> Any:
+    """Pause, restore, or mark a pool DID as spam."""
+    _ensure_can_manage_dealership_twilio(current_user, dealership_id)
+    row = await db.get(DealershipVoiceNumber, number_id)
+    if not row or row.dealership_id != dealership_id:
+        raise HTTPException(status_code=404, detail="Voice number not found")
+    try:
+        await pool_service.update_pool_number(
+            db,
+            row,
+            label=body.label,
+            status=body.status,
+            spam_reason=body.spam_reason,
+            is_primary=body.is_primary,
+            notify=True,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.commit()
+    await db.refresh(row)
+    counts = await pool_service.assigned_customer_counts(db, dealership_id)
+    return await _pool_number_response(db, row, counts)

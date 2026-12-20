@@ -271,10 +271,27 @@ async def initiate_twilio_call(db: AsyncSession, ai_outbound_call_id: UUID) -> b
         twiml_url = f"{settings.backend_url}/api/v1/webhooks/twilio/ai-voice/twiml?lead_id={outbound_call.lead_id}&token={lead_token}"
         status_callback_url = f"{settings.backend_url}/api/v1/webhooks/twilio/ai-voice/status"
         
+        from app.services.voice_number_pool_service import resolve_customer_did
+
+        caller_id = effective_config.voice_caller_id_number or settings.twilio_phone_number
+        try:
+            lead = await db.get(Lead, outbound_call.lead_id)
+            sticky = await resolve_customer_did(
+                db,
+                outbound_call.dealership_id,
+                lead=lead,
+                phone=outbound_call.customer_phone,
+                persist=True,
+            )
+            if sticky:
+                caller_id = sticky
+        except Exception as sticky_err:
+            logger.warning("Sticky DID resolve failed for AI call %s: %s", outbound_call.id, sticky_err)
+
         # Initiate call
         call = client.calls.create(
             to=outbound_call.customer_phone,
-            from_=effective_config.voice_caller_id_number or settings.twilio_phone_number,
+            from_=caller_id,
             url=twiml_url,
             status_callback=status_callback_url,
             status_callback_event=['initiated', 'ringing', 'answered', 'completed'],

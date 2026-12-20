@@ -65,6 +65,7 @@ const typeIcons: Record<NotificationType, React.ComponentType<{ className?: stri
     sms_received: MessageSquare,
     missed_call: PhoneMissed,
     voicemail: Voicemail,
+    voice_number_spam: AlertTriangle,
 }
 
 // Color mapping for notification types
@@ -88,6 +89,7 @@ const typeColors: Record<NotificationType, string> = {
     sms_received: "text-sky-500 bg-sky-100",
     missed_call: "text-red-500 bg-red-100",
     voicemail: "text-orange-500 bg-orange-100",
+    voice_number_spam: "text-red-500 bg-red-100",
 }
 
 export function NotificationBell() {

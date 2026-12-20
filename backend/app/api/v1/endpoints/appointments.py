@@ -385,7 +385,14 @@ async def create_appointment(
                     scheduled_time = appointment.scheduled_at.strftime("%B %d at %I:%M %p")
                     location_text = f" at {appointment.location}" if appointment.location else ""
                     sms_message = f"Appointment confirmed for {scheduled_time}{location_text}. We'll see you then!"
-                    await sms_service.send_sms(lead.phone, sms_message, effective)
+                    from app.services.voice_number_pool_service import resolve_sms_from_for_phone
+
+                    sticky_from = await resolve_sms_from_for_phone(
+                        db, lead.dealership_id, lead.phone, lead=lead
+                    )
+                    await sms_service.send_sms(
+                        lead.phone, sms_message, effective, from_phone=sticky_from
+                    )
                     logger.info(f"Sent appointment confirmation SMS to lead {lead.id}")
             except Exception as e:
                 logger.error(f"Failed to send appointment confirmation SMS: {e}")

@@ -89,6 +89,23 @@ async def _notify_incoming_ring_background(
         logger.warning("Incoming-call FCM push failed: %s", e)
 
 
+async def _send_did_intro_background(call_log_id: str) -> None:
+    """One-time 'you can text this number' SMS after the first outbound call."""
+    from app.db.database import async_session_maker
+    from app.services.voice_number_pool_service import maybe_send_intro_after_call
+
+    try:
+        async with async_session_maker() as db:
+            result = await db.execute(select(CallLog).where(CallLog.id == UUID(call_log_id)))
+            call_log = result.scalar_one_or_none()
+            if not call_log:
+                return
+            await maybe_send_intro_after_call(db, call_log)
+            await db.commit()
+    except Exception as e:
+        logger.warning("Background DID intro SMS failed for %s: %s", call_log_id, e)
+
+
 async def _notify_missed_inbound_background(call_log_id: str) -> None:
     """Missed-call email/push after Dial-action TwiML is already returned."""
     from app.db.database import async_session_maker
@@ -101,6 +118,12 @@ async def _notify_missed_inbound_background(call_log_id: str) -> None:
             if not call_log:
                 return
             await service.notify_missed_inbound_call(call_log)
+            try:
+                from app.services.voice_number_pool_service import maybe_send_intro_after_call
+
+                await maybe_send_intro_after_call(db, call_log)
+            except Exception as intro_err:
+                logger.warning("DID intro SMS after missed call failed: %s", intro_err)
             await db.commit()
     except Exception as e:
         logger.warning("Background missed-call notify failed for %s: %s", call_log_id, e)
@@ -1265,6 +1288,20 @@ async def handle_incoming_call(
             if dealership:
                 dealership_id = dealership.id
 
+        if lead and lead.customer_id and dealership_id:
+            try:
+                from app.services.voice_number_pool_service import resolve_customer_did
+
+                await resolve_customer_did(
+                    db,
+                    dealership_id,
+                    customer_id=lead.customer_id,
+                    inbound_to=to_number,
+                    persist=True,
+                )
+            except Exception as sticky_err:
+                logger.warning("Sticky DID assign on inbound call failed: %s", sticky_err)
+
         # For unknown callers, create minimal lead (must not block ringing on failure)
         if is_unknown_caller and dealership_id:
             try:
@@ -1274,6 +1311,18 @@ async def handle_incoming_call(
                 )
                 requires_lead_details = True
                 logger.info(f"Created minimal lead {lead.id} for unknown caller {from_number}")
+                try:
+                    from app.services.voice_number_pool_service import resolve_customer_did
+
+                    await resolve_customer_did(
+                        db,
+                        dealership_id,
+                        customer=customer,
+                        inbound_to=to_number,
+                        persist=True,
+                    )
+                except Exception as sticky_err:
+                    logger.warning("Sticky DID assign for unknown caller failed: %s", sticky_err)
             except Exception as create_err:
                 logger.exception(
                     "Failed to create minimal lead for unknown caller %s: %s",
@@ -1457,7 +1506,9 @@ async def handle_outgoing_call(
                 content='<?xml version="1.0" encoding="UTF-8"?><Response><Say>Voice is not configured for your account.</Say></Response>',
                 media_type="application/xml",
             )
-        twiml = service.generate_twiml_for_outbound(to_number, effective)
+        twiml = service.generate_twiml_for_outbound(
+            to_number, effective, caller_id=call_log.from_number
+        )
         return Response(content=twiml, media_type="application/xml")
     except Exception as e:
         logger.exception(f"Outgoing webhook error for call {call_sid}: {e}")
@@ -1582,6 +1633,10 @@ async def handle_call_status(
                 CallStatus.CANCELED,
             ]:
                 await service.log_call_activity(call_log)
+                if call_log.direction == CallDirection.OUTBOUND:
+                    background_tasks.add_task(
+                        _send_did_intro_background, str(call_log.id)
+                    )
                 
                 # Send WebSocket event for unknown caller needing lead details
                 if call_log.requires_lead_details and call_log.answered_by and status == CallStatus.COMPLETED:

@@ -803,7 +803,14 @@ async def toggle_sms_reaction(
             from app.services.sms_service import sms_service
             tapback_text = _format_tapback_sms(emoji, sms_log.body, bool(sms_log.media_urls))
             try:
-                await sms_service.send_sms(to_phone, tapback_text, effective)
+                from app.services.voice_number_pool_service import resolve_sms_from_for_phone
+
+                sticky_from = await resolve_sms_from_for_phone(
+                    db, dealership_id, to_phone, customer=customer, lead=lead
+                )
+                await sms_service.send_sms(
+                    to_phone, tapback_text, effective, from_phone=sticky_from
+                )
             except Exception as exc:
                 logger.warning("Failed to send SMS tapback reaction: %s", exc)
 

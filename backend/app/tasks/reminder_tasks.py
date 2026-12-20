@@ -111,7 +111,14 @@ async def send_appointment_reminders():
                         location_str = f" at {appointment.location}" if appointment.location else ""
                         sms_message = f"Reminder: You have an appointment in 2 hours at {time_str}{location_str}. See you soon!"
                         try:
-                            await sms_service.send_sms(lead.phone, sms_message, effective)
+                            from app.services.voice_number_pool_service import resolve_sms_from_for_phone
+
+                            sticky_from = await resolve_sms_from_for_phone(
+                                session, lead.dealership_id, lead.phone, lead=lead
+                            )
+                            await sms_service.send_sms(
+                                lead.phone, sms_message, effective, from_phone=sticky_from
+                            )
                             logger.info(f"Sent SMS reminder to lead {lead.id}")
                         except Exception as e:
                             logger.error(f"Failed to send SMS to lead {lead.id}: {e}")

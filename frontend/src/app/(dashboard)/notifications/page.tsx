@@ -89,6 +89,7 @@ const typeIcons: Record<NotificationType, React.ComponentType<{ className?: stri
     sms_received: MessageSquare,
     missed_call: PhoneMissed,
     voicemail: Voicemail,
+    voice_number_spam: AlertTriangle,
 }
 
 // Color mapping for notification types
@@ -112,6 +113,7 @@ const typeColors: Record<NotificationType, string> = {
     sms_received: "text-sky-500 bg-sky-100 dark:bg-sky-900/30",
     missed_call: "text-red-500 bg-red-100 dark:bg-red-900/30",
     voicemail: "text-orange-500 bg-orange-100 dark:bg-orange-900/30",
+    voice_number_spam: "text-red-500 bg-red-100 dark:bg-red-900/30",
 }
 
 // Type labels
@@ -135,6 +137,7 @@ const typeLabels: Record<NotificationType, string> = {
     sms_received: "Text Message",
     missed_call: "Missed Call",
     voicemail: "Voicemail",
+    voice_number_spam: "Spam number",
 }
 
 export default function NotificationsPage() {
@@ -447,6 +450,7 @@ export default function NotificationsPage() {
                                 <SelectItem value="lead_multi_campaign">Duplicate lead</SelectItem>
                                 <SelectItem value="missed_call">Missed Call</SelectItem>
                                 <SelectItem value="voicemail">Voicemail</SelectItem>
+                                <SelectItem value="voice_number_spam">Spam number</SelectItem>
                             </SelectContent>
                         </Select>
                         

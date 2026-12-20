@@ -215,6 +215,18 @@ def setup_scheduler():
         misfire_grace_time=60,
     )
 
+    from app.services.voice_number_pool_service import run_pool_spam_health_check_job
+    scheduler.add_job(
+        run_pool_spam_health_check_job,
+        trigger=IntervalTrigger(hours=1, start_date=datetime.now() + timedelta(minutes=3)),
+        id="voice_pool_spam_health",
+        name="Pause pool DIDs whose outbound answer rate collapses",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=600,
+    )
+
     logger.info("Background scheduler configured (lead sync + appointments only):")
     logger.info("  - Google Sheets lead sync (every 2 minutes)")
     logger.info("  - Lead auto-assignment (every 2 minutes)")

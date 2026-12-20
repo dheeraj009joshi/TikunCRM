@@ -15,6 +15,7 @@ from app.models.email_log import EmailLog, EmailDirection
 from app.models.email_template import EmailTemplate, TemplateCategory
 from app.models.dealership_email_config import DealershipEmailConfig
 from app.models.dealership_twilio_config import DealershipTwilioConfig
+from app.models.dealership_voice_number import DealershipVoiceNumber
 from app.models.notification import Notification, NotificationType
 from app.models.password_reset import PasswordResetToken
 from app.models.appointment import Appointment, AppointmentType, AppointmentStatus
@@ -97,6 +98,7 @@ __all__ = [
     "TemplateCategory",
     "DealershipEmailConfig",
     "DealershipTwilioConfig",
+    "DealershipVoiceNumber",
     "Notification",
     "NotificationType",
     "PasswordResetToken",

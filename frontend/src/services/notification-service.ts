@@ -20,7 +20,8 @@ export type NotificationType =
     | "skate_alert"
     | "lead_multi_campaign"
     | "missed_call"
-    | "voicemail";
+    | "voicemail"
+    | "voice_number_spam";
 
 export interface Notification {
     id: string;
@@ -83,6 +84,7 @@ export const NOTIFICATION_TYPE_INFO: Record<string, { label: string; color: stri
     sms_received: { label: "Text (SMS)", color: "blue", icon: "message-square" },
     missed_call: { label: "Missed Call", color: "red", icon: "phone-missed" },
     voicemail: { label: "Voicemail", color: "orange", icon: "voicemail" },
+    voice_number_spam: { label: "Spam number", color: "red", icon: "alert-triangle" },
 };
 
 /** Normalize API notification type (may be uppercase) for display lookup */

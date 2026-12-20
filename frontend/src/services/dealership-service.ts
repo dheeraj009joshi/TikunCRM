@@ -72,6 +72,31 @@ export const DealershipService = {
         const response = await apiClient.patch(`${DEALERSHIPS_PREFIX}/${dealershipId}/twilio-config`, data);
         return response.data;
     },
+
+    async getVoiceNumbers(dealershipId: string): Promise<DealershipVoiceNumber[]> {
+        const response = await apiClient.get(`${DEALERSHIPS_PREFIX}/${dealershipId}/voice-numbers`);
+        return response.data;
+    },
+
+    async addVoiceNumber(
+        dealershipId: string,
+        data: DealershipVoiceNumberCreate
+    ): Promise<DealershipVoiceNumber> {
+        const response = await apiClient.post(`${DEALERSHIPS_PREFIX}/${dealershipId}/voice-numbers`, data);
+        return response.data;
+    },
+
+    async patchVoiceNumber(
+        dealershipId: string,
+        numberId: string,
+        data: DealershipVoiceNumberUpdate
+    ): Promise<DealershipVoiceNumber> {
+        const response = await apiClient.patch(
+            `${DEALERSHIPS_PREFIX}/${dealershipId}/voice-numbers/${numberId}`,
+            data
+        );
+        return response.data;
+    },
 };
 
 export interface DealershipTwilioConfig {
@@ -111,4 +136,32 @@ export interface DealershipTwilioConfigUpdate {
     messaging_service_sid?: string | null;
     sms_auto_first_message_enabled?: boolean;
     sms_promo_enabled?: boolean;
+}
+
+export interface DealershipVoiceNumber {
+    id: string;
+    dealership_id: string;
+    phone_number: string;
+    twilio_sid?: string | null;
+    label?: string | null;
+    is_primary: boolean;
+    status: "active" | "paused" | "spam" | string;
+    spam_reason?: string | null;
+    spam_marked_at?: string | null;
+    assigned_customer_count: number;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface DealershipVoiceNumberCreate {
+    phone_number: string;
+    label?: string | null;
+    twilio_sid?: string | null;
+}
+
+export interface DealershipVoiceNumberUpdate {
+    label?: string | null;
+    status?: "active" | "paused" | "spam";
+    spam_reason?: string | null;
+    is_primary?: boolean;
 }

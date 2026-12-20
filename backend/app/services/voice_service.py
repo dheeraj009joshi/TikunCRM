@@ -1109,6 +1109,20 @@ class VoiceService:
         dealership_id = await self.resolve_voice_dealership_id(user, lead=lead)
         effective = await get_effective_twilio_config(self.db, dealership_id)
         caller_num = effective.voice_caller_id_number or effective.sms_from_number
+        try:
+            from app.services.voice_number_pool_service import resolve_customer_did
+
+            sticky = await resolve_customer_did(
+                self.db,
+                dealership_id,
+                lead=lead,
+                phone=to_number,
+                persist=True,
+            )
+            if sticky:
+                caller_num = sticky
+        except Exception as e:
+            logger.warning("Sticky DID resolve failed for outbound %s: %s", to_number, e)
         call_log = await self.create_call_log(
             twilio_call_sid=call_sid,
             direction=CallDirection.OUTBOUND,

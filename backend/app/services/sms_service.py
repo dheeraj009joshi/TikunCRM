@@ -100,8 +100,11 @@ class SMSService:
             create_kwargs["body"] = message[:1600]
         if media_urls:
             create_kwargs["media_url"] = media_urls[:10]
-        if effective.messaging_service_sid and not from_phone:
+        if effective.messaging_service_sid:
             create_kwargs["messaging_service_sid"] = effective.messaging_service_sid
+            if from_phone:
+                # Sticky DID: keep A2P on the Messaging Service and pin the sender.
+                create_kwargs["from_"] = from_phone
         else:
             create_kwargs["from_"] = from_phone or effective.sms_from_number
         if settings.backend_url.startswith("https://"):

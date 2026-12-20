@@ -210,6 +210,12 @@ async def find_dealership_id_by_inbound_to(
         for num in (cfg.sms_from_number, cfg.whatsapp_from_number):
             if num and digits_last10(num) == to_key:
                 return cfg.dealership_id
+
+    from app.services.voice_number_pool_service import find_dealership_id_by_pool_number
+
+    pool_match = await find_dealership_id_by_pool_number(db, to_raw)
+    if pool_match:
+        return pool_match
     
     # No dealership-specific match found. Check if "To" matches global settings.
     global_wa = digits_last10(settings.twilio_whatsapp_number or "")
@@ -260,6 +266,12 @@ async def find_dealership_id_by_voice_to(
         for num in (cfg.voice_caller_id_number, cfg.sms_from_number):
             if num and digits_last10(num) == to_key:
                 return cfg.dealership_id
+
+    from app.services.voice_number_pool_service import find_dealership_id_by_pool_number
+
+    pool_match = await find_dealership_id_by_pool_number(db, to_raw)
+    if pool_match:
+        return pool_match
 
     global_voice = digits_last10(settings.twilio_phone_number or "")
     if to_key and to_key == global_voice:

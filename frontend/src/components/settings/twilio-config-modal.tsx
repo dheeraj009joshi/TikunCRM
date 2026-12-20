@@ -14,10 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
 import {
     DealershipService,
     DealershipTwilioConfig,
     DealershipTwilioConfigUpdate,
+    DealershipVoiceNumber,
 } from "@/services/dealership-service";
 import { API_BASE_URL } from "@/lib/api-client";
 import { useToast } from "@/hooks/use-toast";
@@ -62,6 +64,10 @@ export function TwilioConfigModal({
     const [showUnlockModal, setShowUnlockModal] = React.useState(false);
     const [showAuthToken, setShowAuthToken] = React.useState(false);
     const [showApiKeySecret, setShowApiKeySecret] = React.useState(false);
+    const [pool, setPool] = React.useState<DealershipVoiceNumber[]>([]);
+    const [newPoolNumber, setNewPoolNumber] = React.useState("");
+    const [newPoolLabel, setNewPoolLabel] = React.useState("");
+    const [poolBusy, setPoolBusy] = React.useState(false);
 
     const applyConfig = React.useCallback((c: DealershipTwilioConfig) => {
         setAccountSid(c.account_sid || "");
@@ -88,6 +94,13 @@ export function TwilioConfigModal({
         try {
             const config = await DealershipService.getTwilioConfig(dealershipId);
             applyConfig(config);
+            try {
+                const numbers = await DealershipService.getVoiceNumbers(dealershipId);
+                setPool(numbers);
+            } catch (poolErr) {
+                console.error(poolErr);
+                setPool([]);
+            }
         } catch (e: unknown) {
             console.error(e);
             const err = e as { response?: { status?: number; data?: { detail?: string } } };
@@ -171,6 +184,64 @@ export function TwilioConfigModal({
             }
         } finally {
             setSaving(false);
+        }
+    };
+
+    const refreshPool = async () => {
+        if (!dealershipId) return;
+        const numbers = await DealershipService.getVoiceNumbers(dealershipId);
+        setPool(numbers);
+    };
+
+    const handleAddPoolNumber = async () => {
+        if (!dealershipId || !newPoolNumber.trim()) return;
+        setPoolBusy(true);
+        try {
+            await DealershipService.addVoiceNumber(dealershipId, {
+                phone_number: newPoolNumber.trim(),
+                label: newPoolLabel.trim() || null,
+            });
+            setNewPoolNumber("");
+            setNewPoolLabel("");
+            await refreshPool();
+            toast({ title: "Number added to the pool" });
+        } catch (e: unknown) {
+            console.error(e);
+            toast({
+                title: "Could not add number",
+                description: "Use an E.164 number that is not already in another pool.",
+                variant: "destructive",
+            });
+        } finally {
+            setPoolBusy(false);
+        }
+    };
+
+    const handlePoolStatus = async (
+        number: DealershipVoiceNumber,
+        status: "active" | "paused" | "spam"
+    ) => {
+        if (!dealershipId) return;
+        setPoolBusy(true);
+        try {
+            await DealershipService.patchVoiceNumber(dealershipId, number.id, {
+                status,
+                spam_reason: status === "spam" ? "Marked as spam in CRM" : null,
+            });
+            await refreshPool();
+            toast({
+                title:
+                    status === "active"
+                        ? "Number restored to rotation"
+                        : status === "spam"
+                          ? "Number marked as spam"
+                          : "Number paused",
+            });
+        } catch (e: unknown) {
+            console.error(e);
+            toast({ title: "Could not update number", variant: "destructive" });
+        } finally {
+            setPoolBusy(false);
         }
     };
 
@@ -367,6 +438,106 @@ export function TwilioConfigModal({
                                     placeholder="+15551234567"
                                     className="mt-1"
                                 />
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Primary number. Extra pool numbers below rotate for new customers; each customer then keeps the same DID for calls and texts.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="border rounded-lg p-4 space-y-3">
+                            <div>
+                                <Label>Caller ID pool</Label>
+                                <p className="text-xs text-muted-foreground">
+                                    New customers get one number from this pool. Later calls and SMS use that same number. Paused or spam numbers stay available for callbacks.
+                                </p>
+                            </div>
+                            <div className="space-y-2">
+                                {pool.length === 0 ? (
+                                    <p className="text-xs text-muted-foreground">No pool numbers yet. Save Twilio settings to seed the primary DID.</p>
+                                ) : (
+                                    pool.map((number) => (
+                                        <div
+                                            key={number.id}
+                                            className="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+                                        >
+                                            <div className="space-y-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="font-mono text-sm">{number.phone_number}</span>
+                                                    {number.is_primary && <Badge variant="secondary">Primary</Badge>}
+                                                    <Badge
+                                                        variant={
+                                                            number.status === "active"
+                                                                ? "outline"
+                                                                : "destructive"
+                                                        }
+                                                    >
+                                                        {number.status}
+                                                    </Badge>
+                                                </div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {number.label || "Pool number"} · {number.assigned_customer_count} customer
+                                                    {number.assigned_customer_count === 1 ? "" : "s"}
+                                                    {number.spam_reason ? ` · ${number.spam_reason}` : ""}
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-wrap gap-2">
+                                                {number.status !== "active" && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={poolBusy}
+                                                        onClick={() => void handlePoolStatus(number, "active")}
+                                                    >
+                                                        Restore
+                                                    </Button>
+                                                )}
+                                                {number.status === "active" && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={poolBusy}
+                                                        onClick={() => void handlePoolStatus(number, "paused")}
+                                                    >
+                                                        Pause
+                                                    </Button>
+                                                )}
+                                                {number.status !== "spam" && (
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="destructive"
+                                                        disabled={poolBusy}
+                                                        onClick={() => void handlePoolStatus(number, "spam")}
+                                                    >
+                                                        Mark spam
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                                <Input
+                                    value={newPoolNumber}
+                                    onChange={(e) => setNewPoolNumber(e.target.value)}
+                                    placeholder="+1470..."
+                                />
+                                <Input
+                                    value={newPoolLabel}
+                                    onChange={(e) => setNewPoolLabel(e.target.value)}
+                                    placeholder="Label (optional)"
+                                />
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={poolBusy || !newPoolNumber.trim()}
+                                    onClick={() => void handleAddPoolNumber()}
+                                >
+                                    Add number
+                                </Button>
                             </div>
                         </div>
                     </div>

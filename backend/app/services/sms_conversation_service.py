@@ -185,6 +185,7 @@ class SMSConversationService:
         category: str = sms_consent.CATEGORY_CONVERSATION,
         media_urls: Optional[List[str]] = None,
         media_content_types: Optional[List[str]] = None,
+        from_phone: Optional[str] = None,
     ) -> Tuple[bool, Optional[SMSLog], Optional[str]]:
         """
         Send an SMS message and store in database.
@@ -229,6 +230,19 @@ class SMSConversationService:
         if blocked:
             return False, None, blocked
 
+        sticky_from = from_phone
+        if not sticky_from:
+            from app.services.voice_number_pool_service import resolve_sms_from_for_phone
+
+            sticky_from = await resolve_sms_from_for_phone(
+                self.db,
+                dealership_id,
+                formatted_number,
+                customer=customer,
+                lead=lead,
+            )
+        sender = sticky_from or effective.sms_from_number
+
         # Create SMS log entry
         meta_data: Dict[str, Any] = {}
         if media_content_types:
@@ -241,7 +255,7 @@ class SMSConversationService:
             dealership_id=dealership_id,
             twilio_message_sid=f"pending-{uuid4().hex}",
             direction=MessageDirection.OUTBOUND,
-            from_number=effective.sms_from_number,
+            from_number=sender,
             to_number=formatted_number,
             body=body or "",
             category=category,
@@ -256,7 +270,11 @@ class SMSConversationService:
         
         # Send via Twilio
         result = await sms_service.send_sms(
-            formatted_number, body or "", effective, media_urls=media_urls
+            formatted_number,
+            body or "",
+            effective,
+            from_phone=sticky_from,
+            media_urls=media_urls,
         )
         
         if result.get("success"):
@@ -319,6 +337,20 @@ class SMSConversationService:
         keyword, reply = sms_consent.apply_inbound_keyword(customer, body, opt_out_type)
         if keyword is None and customer is not None:
             sms_consent.record_customer_initiated(customer)
+
+        if customer is not None and dealership_id:
+            try:
+                from app.services.voice_number_pool_service import resolve_customer_did
+
+                await resolve_customer_did(
+                    self.db,
+                    dealership_id,
+                    customer=customer,
+                    inbound_to=to_number,
+                    persist=True,
+                )
+            except Exception as e:
+                logger.warning("Sticky DID assign on inbound SMS failed: %s", e)
 
         # Create SMS log (customer_id for thread; lead_id for context/notification)
         meta_data: Dict[str, Any] = {}

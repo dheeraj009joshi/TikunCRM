@@ -79,6 +79,11 @@ class Customer(Base):
     )
     whatsapp_opted_out_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Sticky DID from the dealership pool. Outbound calls and SMS use this number
+    # so the customer always sees the same caller ID and can text it back.
+    assigned_twilio_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    number_intro_sms_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Metadata
     meta_data: Mapped[dict] = mapped_column(JSONB, name="meta_data", default=dict, nullable=False)
 
