@@ -25,7 +25,6 @@ from app.models.lead import Lead, LeadSource
 from app.services.lead_stage_service import LeadStageService
 from app.models.customer import Customer
 from app.models.user import User
-from app.models.user_dealership_access import UserDealershipAccess
 from app.models.activity import Activity, ActivityType
 
 logger = logging.getLogger(__name__)
@@ -187,16 +186,18 @@ class VoiceService:
         return None
 
     async def _get_bdc_agents_for_dealership(self, dealership_id: UUID) -> List[User]:
-        """Active BDC agents with access to the given dealership."""
+        """Active BDC agents who should ring for inbound calls.
+
+        Single-org Carvamonos: every active BDC can take dealership calls.
+        Older rows in user_dealership_access are incomplete, so ringing cannot
+        depend on that table or live BDC agents never see the incoming popup.
+        """
+        _ = dealership_id
         result = await self.db.execute(
-            select(User)
-            .join(UserDealershipAccess, User.id == UserDealershipAccess.user_id)
-            .where(
+            select(User).where(
                 User.role == UserRole.BDC,
                 User.is_active == True,
-                UserDealershipAccess.dealership_id == dealership_id,
             )
-            .distinct()
         )
         return list(result.scalars().all())
 
@@ -224,7 +225,7 @@ class VoiceService:
         Ring policy (always, regardless of assignment):
             - Salespersons / dealership admins / owners whose User.dealership_id
               equals the lead's dealership (same store as the lead)
-            - Active BDC agents with UserDealershipAccess to that same dealership
+            - Active BDC agents (single-org: every active BDC rings)
             - Softphone Dial is capped at MAX_SIMULTANEOUS_DIAL_CLIENTS (Twilio limit);
               FCM still notifies the full list.
             First person to answer gets the call.

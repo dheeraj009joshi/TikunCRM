@@ -90,7 +90,13 @@ async def websocket_endpoint(
                 user_name = user.full_name or user.email or user_name
                 if user.role == UserRole.BDC:
                     ids = await get_accessible_dealership_ids(db, user)
-                    accessible_dealership_ids = [str(i) for i in (ids or [])]
+                    if ids is None:
+                        # None means unrestricted org-wide access, not "no stores".
+                        claims = await build_ws_token_claims(db, user)
+                        accessible_dealership_ids = _dealership_ids_from_token(claims)
+                        dealership_id = claims.get("dealership_id") or dealership_id
+                    else:
+                        accessible_dealership_ids = [str(i) for i in ids]
                 elif user.dealership_id:
                     accessible_dealership_ids = [str(user.dealership_id)]
                     dealership_id = str(user.dealership_id)

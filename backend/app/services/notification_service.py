@@ -533,11 +533,10 @@ class NotificationService:
         """
         Missed-call / voicemail recipients for one store:
         - Active salespersons, dealership admins, and owners at that dealership
-        - Active BDC agents with access to that dealership
+        - Active BDC agents (single-org)
         """
         from app.core.permissions import UserRole
         from app.models.user import User
-        from app.models.user_dealership_access import UserDealershipAccess
 
         users_by_id: dict = {}
 
@@ -558,17 +557,10 @@ class NotificationService:
             users_by_id[user.id] = user
 
         bdc_result = await self.db.execute(
-            select(User)
-            .join(
-                UserDealershipAccess,
-                UserDealershipAccess.user_id == User.id,
-            )
-            .where(
-                UserDealershipAccess.dealership_id == dealership_id,
+            select(User).where(
                 User.role == UserRole.BDC,
                 User.is_active == True,
             )
-            .distinct()
         )
         for bdc_user in bdc_result.scalars().all():
             users_by_id[bdc_user.id] = bdc_user

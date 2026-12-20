@@ -702,15 +702,15 @@ class TwilioVoiceManager {
       const tabHidden =
         typeof document !== "undefined" && document.visibilityState === "hidden";
 
-      // While backgrounded, force a real reconnect every ~60s (5 × 12s ticks).
-      // Device often still reports "registered" after the signaling WS dies.
-      const shouldForce = tabHidden && this.keepAliveTicks % 5 === 0;
-
-      if (state === "unregistered" || state === "registering" || shouldForce) {
+      // Do not unregister+register on a timer while the tab is hidden.
+      // That tears down Twilio signaling and drops inbound invites, which is
+      // why the CRM can miss the incoming-call popup. Wake/visibility handlers
+      // still force a reconnect when the tab comes back.
+      if (state === "unregistered" || state === "registering") {
         console.log(
-          `Twilio keep-alive: state=${state} hidden=${tabHidden} force=${shouldForce}`
+          `Twilio keep-alive: state=${state} hidden=${tabHidden} force=false`
         );
-        void this.ensureRegistered(shouldForce || state !== "registered");
+        void this.ensureRegistered(false);
       }
     };
 
