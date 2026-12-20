@@ -253,6 +253,12 @@ async def handle_incoming_sms(
     
     logger.info(f"Incoming SMS webhook: {message_sid} from {from_number}")
 
+    # A text sent from one of our numbers can land on another of our numbers.
+    # That echo is not a customer reply, and counting it leaves the badge stuck.
+    if from_number and await find_dealership_id_by_inbound_to(db, from_number):
+        logger.info("Ignoring SMS sent from our own number %s", from_number)
+        return Response(content=_EMPTY_TWIML, media_type="application/xml")
+
     resolved_dealership_id = await find_dealership_id_by_inbound_to(db, to_number)
 
     # Twilio retries webhooks; store each message once.

@@ -873,8 +873,33 @@ class SMSConversationService:
                 query = query.where(Lead.dealership_id.in_(dealership_ids))
             else:
                 query = query.where(Lead.dealership_id == dealership_id)
-        result = await self.db.execute(query)
-        return result.scalar() or 0
+        result = await self.db.execute(query.with_only_columns(SMSLog.id, SMSLog.from_number).distinct())
+        store_suffixes = await self._store_number_suffixes()
+        count = 0
+        for _sms_id, from_number in result.all():
+            digits = "".join(ch for ch in (from_number or "") if ch.isdigit())
+            if digits[-10:] in store_suffixes:
+                continue
+            count += 1
+        return count
+
+    async def _store_number_suffixes(self) -> set[str]:
+        from app.models.dealership_twilio_config import DealershipTwilioConfig
+        from app.models.dealership_voice_number import DealershipVoiceNumber
+
+        suffixes: set[str] = set()
+        configs = (await self.db.execute(select(DealershipTwilioConfig))).scalars().all()
+        for cfg in configs:
+            for num in (cfg.sms_from_number, cfg.whatsapp_from_number, cfg.voice_caller_id_number):
+                digits = "".join(ch for ch in (num or "") if ch.isdigit())
+                if len(digits) >= 10:
+                    suffixes.add(digits[-10:])
+        numbers = (await self.db.execute(select(DealershipVoiceNumber.phone_number))).scalars().all()
+        for num in numbers:
+            digits = "".join(ch for ch in (num or "") if ch.isdigit())
+            if len(digits) >= 10:
+                suffixes.add(digits[-10:])
+        return suffixes
     
     async def _log_sms_activity(
         self,
