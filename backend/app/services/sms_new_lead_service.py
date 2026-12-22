@@ -1,6 +1,5 @@
 """
-First text to a new form lead, plus the one-time promotional opt-in confirmation
-required by the A2P campaign.
+New-lead SMS/WhatsApp helpers. Automatic customer texts are disabled.
 """
 from __future__ import annotations
 
@@ -70,11 +69,8 @@ async def _recent_auto_first(db: AsyncSession, customer_id: UUID) -> bool:
 
 
 async def send_new_lead_texts(db: AsyncSession, lead_id: UUID) -> None:
-    try:
-        await _send_new_lead_texts(db, lead_id)
-    except Exception:
-        await db.rollback()
-        raise
+    """Customer auto-texts are disabled. Agents send messages themselves."""
+    return
 
 
 async def _lead_language(db: AsyncSession, lead: Lead) -> str:

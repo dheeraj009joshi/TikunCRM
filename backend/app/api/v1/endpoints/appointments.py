@@ -369,34 +369,6 @@ async def create_appointment(
     except Exception as e:
         logger.warning(f"Failed to emit stats:refresh for new appointment: {e}")
     
-    # Send SMS confirmation to lead
-    if appointment.lead_id:
-        from app.models.lead import Lead
-        lead_result = await db.execute(select(Lead).where(Lead.id == appointment.lead_id))
-        lead = lead_result.scalar_one_or_none()
-        
-        if lead and lead.phone:
-            from app.services.sms_service import sms_service
-            from app.services.dealership_twilio_config_service import get_effective_twilio_config
-
-            try:
-                effective = await get_effective_twilio_config(db, lead.dealership_id)
-                if effective.is_sms_ready():
-                    scheduled_time = appointment.scheduled_at.strftime("%B %d at %I:%M %p")
-                    location_text = f" at {appointment.location}" if appointment.location else ""
-                    sms_message = f"Appointment confirmed for {scheduled_time}{location_text}. We'll see you then!"
-                    from app.services.voice_number_pool_service import resolve_sms_from_for_phone
-
-                    sticky_from = await resolve_sms_from_for_phone(
-                        db, lead.dealership_id, lead.phone, lead=lead
-                    )
-                    await sms_service.send_sms(
-                        lead.phone, sms_message, effective, from_phone=sticky_from
-                    )
-                    logger.info(f"Sent appointment confirmation SMS to lead {lead.id}")
-            except Exception as e:
-                logger.error(f"Failed to send appointment confirmation SMS: {e}")
-    
     # Re-fetch with relationships
     result = await db.execute(
         select(Appointment)

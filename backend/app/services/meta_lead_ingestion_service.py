@@ -860,7 +860,6 @@ async def ingest_meta_lead_payload(
         except Exception as exc:
             logger.warning("Notification error for Meta lead %s: %s", new_lead.id, exc)
 
-        # The lead-bot switch does not apply. A new form lead still gets the first text and the WhatsApp opt-in.
         try:
             from app.services.sms_new_lead_service import send_new_lead_texts
             await send_new_lead_texts(db, new_lead.id)

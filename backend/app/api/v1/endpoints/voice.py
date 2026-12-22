@@ -90,7 +90,7 @@ async def _notify_incoming_ring_background(
 
 
 async def _send_did_intro_background(call_log_id: str) -> None:
-    """One-time 'you can text this number' SMS after the first outbound call."""
+    """Assign the customer's sticky DID after an outbound call."""
     from app.db.database import async_session_maker
     from app.services.voice_number_pool_service import maybe_send_intro_after_call
 
@@ -103,7 +103,7 @@ async def _send_did_intro_background(call_log_id: str) -> None:
             await maybe_send_intro_after_call(db, call_log)
             await db.commit()
     except Exception as e:
-        logger.warning("Background DID intro SMS failed for %s: %s", call_log_id, e)
+        logger.warning("Background DID assignment after call failed for %s: %s", call_log_id, e)
 
 
 async def _notify_missed_inbound_background(call_log_id: str) -> None:
@@ -123,7 +123,7 @@ async def _notify_missed_inbound_background(call_log_id: str) -> None:
 
                 await maybe_send_intro_after_call(db, call_log)
             except Exception as intro_err:
-                logger.warning("DID intro SMS after missed call failed: %s", intro_err)
+                logger.warning("DID assignment after missed call failed: %s", intro_err)
             await db.commit()
     except Exception as e:
         logger.warning("Background missed-call notify failed for %s: %s", call_log_id, e)
@@ -1637,7 +1637,7 @@ async def handle_call_status(
                     background_tasks.add_task(
                         _send_did_intro_background, str(call_log.id)
                     )
-                
+
                 # Send WebSocket event for unknown caller needing lead details
                 if call_log.requires_lead_details and call_log.answered_by and status == CallStatus.COMPLETED:
                     await ws_manager.send_to_user(

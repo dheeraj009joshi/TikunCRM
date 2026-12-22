@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.timezone import utc_now
 from app.models.call_log import CallDirection, CallLog, CallStatus
 from app.models.customer import Customer
-from app.models.dealership import Dealership
 from app.models.dealership_voice_number import (
     POOL_STATUSES,
     STATUS_ACTIVE,
@@ -36,7 +35,6 @@ from app.services.sms_service import sms_service
 
 logger = logging.getLogger(__name__)
 
-INTRO_CATEGORY = "conversation"
 SPAM_LOOKBACK = timedelta(hours=24)
 SPAM_MIN_OUTBOUND = 40
 SPAM_MAX_ANSWER_RATE = 0.08
@@ -380,67 +378,8 @@ async def notify_pool_number_paused(db: AsyncSession, row: DealershipVoiceNumber
             logger.warning("Failed to notify %s about paused DID %s: %s", user.id, row.phone_number, e)
 
 
-def intro_sms_body(dealership_name: str, language: Optional[str], did: str) -> str:
-    name = dealership_name or "our dealership"
-    pretty = did
-    if (language or "").lower().startswith("en"):
-        return (
-            f"Hi, this is {name}. You can reply to this text or call us back at {pretty}. "
-            "Save this number so you always reach the same team."
-        )
-    return (
-        f"Hola, le escribimos de {name}. Puede responder a este mensaje o llamarnos al {pretty}. "
-        "Guarde este número para contactarnos siempre con el mismo equipo."
-    )
-
-
-async def send_number_intro_sms(
-    db: AsyncSession,
-    *,
-    customer: Optional[Customer],
-    dealership_id: Optional[UUID],
-    lead_id: Optional[UUID] = None,
-    did: Optional[str] = None,
-) -> bool:
-    """One-time text telling the customer they can message/call this same number."""
-    if not customer or not customer.phone or not dealership_id:
-        return False
-    if customer.number_intro_sms_sent_at or customer.sms_opted_out:
-        return False
-
-    assigned = did or await resolve_customer_did(
-        db, dealership_id, customer=customer, persist=True
-    )
-    if not assigned:
-        return False
-
-    language = None
-    if lead_id:
-        lead = await db.get(Lead, lead_id)
-        language = lead.language if lead else None
-    dealership = await db.get(Dealership, dealership_id)
-    body = intro_sms_body(dealership.name if dealership else "", language, assigned)
-
-    from app.services.sms_conversation_service import SMSConversationService
-
-    ok, _, error = await SMSConversationService(db).send_sms(
-        to_number=customer.phone,
-        body=body,
-        user_id=None,
-        lead_id=lead_id,
-        dealership_id=dealership_id,
-        category=INTRO_CATEGORY,
-        from_phone=assigned,
-    )
-    if ok:
-        customer.number_intro_sms_sent_at = utc_now()
-        await db.flush()
-        return True
-    logger.info("DID intro SMS not sent for customer %s: %s", customer.id, error)
-    return False
-
-
 async def maybe_send_intro_after_call(db: AsyncSession, call_log: CallLog) -> None:
+    """Keep the customer's sticky DID after a call. Do not send an intro text."""
     if not call_log.dealership_id:
         return
     customer = None
@@ -451,24 +390,12 @@ async def maybe_send_intro_after_call(db: AsyncSession, call_log: CallLog) -> No
         customer = await _load_customer_for_assignment(db, phone=phone)
     if not customer:
         return
-    did = (
-        call_log.from_number
-        if call_log.direction == CallDirection.OUTBOUND
-        else call_log.to_number
-    )
     await resolve_customer_did(
         db,
         call_log.dealership_id,
         customer=customer,
         inbound_to=call_log.to_number if call_log.direction == CallDirection.INBOUND else None,
         persist=True,
-    )
-    await send_number_intro_sms(
-        db,
-        customer=customer,
-        dealership_id=call_log.dealership_id,
-        lead_id=call_log.lead_id,
-        did=did,
     )
 
 

@@ -10,15 +10,12 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import select, and_
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import selectinload
 
-from app.core.config import settings
 from app.core.timezone import utc_now
 from app.db.database import get_engine_url_and_connect_args
 from app.models.whatsapp_message import WhatsAppBulkSend
-from app.models.whatsapp_template import WhatsAppTemplate
 from app.models.campaign_mapping import CampaignMapping
 from app.models.lead import Lead
 from app.models.lead_campaign import LeadCampaign
@@ -57,83 +54,8 @@ async def send_campaign_whatsapp_for_lead(
     
     Returns True if message was sent successfully, False otherwise.
     """
-    if not campaign_mapping.whatsapp_auto_send:
-        return False
-    
-    if not campaign_mapping.whatsapp_template_id:
-        logger.warning(
-            f"Campaign {campaign_mapping.id} has auto_send=True but no template assigned"
-        )
-        return False
-    
-    # Get lead with phone
-    lead_result = await session.execute(
-        select(Lead).where(Lead.id == lead_id)
-    )
-    lead = lead_result.scalar_one_or_none()
-    
-    if not lead or not lead.phone:
-        logger.debug(f"Lead {lead_id} has no phone number, skipping WhatsApp auto-send")
-        return False
-    
-    # Get template
-    template_result = await session.execute(
-        select(WhatsAppTemplate).where(
-            WhatsAppTemplate.id == campaign_mapping.whatsapp_template_id
-        )
-    )
-    template = template_result.scalar_one_or_none()
-    
-    if not template:
-        logger.warning(
-            f"Template {campaign_mapping.whatsapp_template_id} not found for campaign {campaign_mapping.id}"
-        )
-        return False
-    
-    # Check WhatsApp is configured for this dealership
-    dealership_id = lead.dealership_id or campaign_mapping.dealership_id
-    effective_config = await get_effective_twilio_config(session, dealership_id)
-    
-    if not effective_config.is_whatsapp_ready():
-        logger.warning(
-            f"WhatsApp not configured for dealership {dealership_id}, skipping auto-send"
-        )
-        return False
-    
-    # Build content variables - support basic placeholders
-    content_variables = {}
-    for var_name in template.variable_names:
-        if var_name == "1" or var_name.lower() == "first_name":
-            content_variables[var_name] = lead.first_name or "Customer"
-        elif var_name == "2" or var_name.lower() == "last_name":
-            content_variables[var_name] = lead.last_name or ""
-        elif var_name.lower() == "full_name" or var_name.lower() == "name":
-            content_variables[var_name] = f"{lead.first_name or ''} {lead.last_name or ''}".strip() or "Customer"
-        else:
-            content_variables[var_name] = ""  # Unknown variable
-    
-    # Send the message
-    service = WhatsAppConversationService(session)
-    success, wa_log, error = await service.send_whatsapp_template(
-        to_number=lead.phone,
-        content_sid=template.content_sid,
-        content_variables=content_variables,
-        user_id=None,  # System-initiated
-        lead_id=lead.id,
-        dealership_id=dealership_id,
-    )
-    
-    if success:
-        logger.info(
-            f"Auto-sent WhatsApp template {template.name} to lead {lead_id} "
-            f"(campaign: {campaign_mapping.display_name})"
-        )
-    else:
-        logger.warning(
-            f"Failed to auto-send WhatsApp to lead {lead_id}: {error}"
-        )
-    
-    return success
+    logger.info("Campaign WhatsApp auto-send is disabled for lead %s", lead_id)
+    return False
 
 
 async def process_bulk_send(bulk_send_id: UUID) -> dict:
