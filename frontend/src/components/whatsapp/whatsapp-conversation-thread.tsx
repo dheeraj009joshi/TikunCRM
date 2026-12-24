@@ -1101,7 +1101,6 @@ export function WhatsAppConversationThread({
                 leadId: leadId,
                 leadName: currentLeadName || leadName,
               });
-              toast({ title: "Opening softphone...", description: `Calling ${currentLeadName || leadName}` });
             }}
             className="text-[#8696a0] hover:text-[#e9edef] hover:bg-white/10"
             title="Call lead"

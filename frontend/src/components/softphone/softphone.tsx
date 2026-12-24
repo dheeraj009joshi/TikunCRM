@@ -102,6 +102,14 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
     }
   }, [incomingCall]);
 
+  // Stay on screen for the whole call so hang-up stays reachable.
+  useEffect(() => {
+    if (isOnCall) {
+      setIsOpen(true);
+      setIsMinimized(false);
+    }
+  }, [isOnCall]);
+
   // Format duration as MM:SS
   const formatDuration = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
@@ -254,7 +262,7 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
       {showFloatingButton && (
         <Button
           className={cn(
-            "pointer-events-auto fixed bottom-4 right-4 z-[80] h-14 w-14 rounded-full shadow-lg",
+            "pointer-events-auto fixed bottom-4 right-4 z-[120] h-14 w-14 rounded-full shadow-lg",
             isOnCall && "bg-green-500 hover:bg-green-600 animate-pulse",
             className
           )}
@@ -268,7 +276,7 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
       {isOpen && (
         <Card
           className={cn(
-            "pointer-events-auto fixed bottom-4 right-4 z-[80] shadow-xl",
+            "pointer-events-auto fixed bottom-4 right-4 z-[120] shadow-xl",
             isMinimized ? "w-64" : "w-80",
             className
           )}
@@ -311,7 +319,13 @@ export function Softphone({ className, leadPhone, leadId, leadName, asButton }: 
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  if (isOnCall) {
+                    setIsMinimized(true);
+                    return;
+                  }
+                  setIsOpen(false);
+                }}
               >
                 <X className="h-3 w-3" />
               </Button>

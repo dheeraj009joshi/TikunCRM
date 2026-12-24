@@ -31,7 +31,8 @@ export function IncomingCallModal({
       }}
     >
       <DialogContent
-        className="sm:max-w-md z-[100]"
+        className="sm:max-w-md z-[131]"
+        overlayClassName="z-[130]"
         hideCloseButton
         // Keep close reliable even if another dialog was open underneath
         onPointerDownOutside={(e) => {

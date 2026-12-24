@@ -431,10 +431,6 @@ export function useTwilioDevice(): UseTwilioDeviceReturn {
           setIncomingCall(null);
           setIsOnCall(true);
           startDurationTimer();
-          toast({
-            title: "Call Connected",
-            description: "You are now connected",
-          });
         },
         onCallDisconnected: (call) => {
           acceptingRef.current = false;
@@ -729,11 +725,6 @@ export function useTwilioDevice(): UseTwilioDeviceReturn {
         phoneNumber: toNumber,
         leadId,
         startTime: new Date(),
-      });
-      
-      toast({
-        title: "Calling...",
-        description: `Calling ${toNumber}`,
       });
     } catch (error) {
       console.error("Failed to make call:", error);

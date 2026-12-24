@@ -678,10 +678,6 @@ export function ConversationThread({ leadId, leadName, leadPhone, onBack, onMess
                   leadId,
                   leadName: displayName,
                 });
-                toast({
-                  title: "Opening softphone...",
-                  description: `Calling ${displayName}`,
-                });
               }}
               title={`Call ${displayName}`}
             >

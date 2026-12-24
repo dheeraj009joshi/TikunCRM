@@ -121,6 +121,10 @@ function DashboardContent({
     // Defer Twilio until the shell is painted (~4s idle). Prevents renderer OOM.
     const softphoneReady = useDeferredMount(4000)
     const chromeReady = useDeferredMount(6000)
+    const [softphoneMounted, setSoftphoneMounted] = React.useState(false)
+    React.useEffect(() => {
+        if (softphoneReady || callLead) setSoftphoneMounted(true)
+    }, [softphoneReady, callLead])
 
     return (
         <div className="flex min-h-screen bg-background text-foreground">
@@ -145,7 +149,7 @@ function DashboardContent({
             <EmailConfigReminderModal open={showReminder} onOpenChange={onReminderClose} />
             <SkateAlertDialog />
             <SkateConfirmDialog />
-            {softphoneReady || callLead ? (
+            {softphoneMounted ? (
                 <Softphone
                     leadPhone={callLead?.phone}
                     leadId={callLead?.leadId}
