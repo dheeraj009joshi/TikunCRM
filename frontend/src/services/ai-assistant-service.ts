@@ -132,6 +132,7 @@ export const AiAssistantService = {
   async status(): Promise<{
     enabled: boolean;
     model: string;
+    provider?: string;
     crm_search?: { azure_configured: boolean; auto_retrieve: boolean };
   }> {
     const token = localStorage.getItem("auth_token");
@@ -360,6 +361,11 @@ export function buildLeadsUrlFromFilters(
       qs.set("status", String(v));
       continue;
     }
+    if (k === "campaign_mapping_id") {
+      qs.set("campaign", String(v));
+      continue;
+    }
+    if (k === "stage" || k === "period" || k === "outcome") continue;
     qs.set(k, String(v));
   }
 

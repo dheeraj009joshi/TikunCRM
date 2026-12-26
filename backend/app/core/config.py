@@ -251,7 +251,8 @@ class Settings(BaseSettings):
     cartesia_api_key: str = ""  # Text-to-Speech (or use elevenlabs_api_key)
     elevenlabs_api_key: str = ""  # Alternative TTS provider
 
-    # Tikun AI (ChatGPT-style CRM assistant)
+    # Tikun AI (ChatGPT-style CRM assistant). Prefers Azure OpenAI / Foundry.
+    # AI_ASSISTANT_MODEL is only used when Azure is not configured and OPENAI_API_KEY is set.
     ai_assistant_enabled: bool = True
     ai_assistant_model: str = "gpt-4o"
     # Morning BDC attention pass. Mini, once a day, not the copilot model.

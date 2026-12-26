@@ -46,6 +46,14 @@ _FILTER_KEYS = (
     "pool",
     "down_min",
     "down_max",
+    "date_from",
+    "date_to",
+    "period",
+    "period_label",
+    "campaign_mapping_id",
+    "assigned_to",
+    "bdc_agent_id",
+    "language",
 )
 
 
@@ -87,6 +95,10 @@ def clean_filters(raw: Any) -> Dict[str, Any]:
             value = str(value).strip().lower()
             if value not in {"mine", "unassigned", "all"}:
                 continue
+        elif key in {"date_from", "date_to", "period", "period_label", "campaign_mapping_id", "assigned_to", "bdc_agent_id", "language"}:
+            value = str(value).strip()
+            if not value:
+                continue
         else:
             value = str(value).strip()
             if not value:
@@ -120,8 +132,17 @@ def describe_filters(filters: Dict[str, Any]) -> str:
         bits.append(f"source {filters['source']}")
     if filters.get("stage"):
         bits.append(f"stage {filters['stage']}")
+    if filters.get("period_label"):
+        bits.append(str(filters["period_label"]))
+    elif filters.get("date_from") or filters.get("date_to"):
+        bits.append(
+            "arrived "
+            + " to ".join(str(filters[k])[:10] for k in ("date_from", "date_to") if filters.get(k))
+        )
     if filters.get("created_within_days"):
         bits.append(f"created in the last {filters['created_within_days']} days")
+    if filters.get("campaign_mapping_id"):
+        bits.append("selected campaign")
     if filters.get("down_min") is not None:
         bits.append(f"down payment at least {filters['down_min']}")
     if filters.get("down_max") is not None:
@@ -229,11 +250,57 @@ def _apply_stat_filters(query, filters: Dict[str, Any]):
         query = query.where(Lead.stage_id.in_(stage_ids))
 
     if filters.get("source"):
-        query = query.where(cast(Lead.source, String).ilike(f"%{filters['source']}%"))
+        from app.models.lead import LeadSource
+
+        raw = str(filters["source"]).strip()
+        source = None
+        for item in LeadSource:
+            if item.value == raw or item.name.lower() == raw.lower() or item.value.replace("_", " ") == raw.lower():
+                source = item
+                break
+        if source is not None:
+            query = query.where(Lead.source == source)
+        else:
+            query = query.where(cast(Lead.source, String).ilike(f"%{raw}%"))
 
     days = filters.get("created_within_days")
     if days:
         query = query.where(Lead.created_at >= utc_now() - timedelta(days=int(days)))
+
+    date_from = filters.get("date_from")
+    date_to = filters.get("date_to")
+    if date_from or date_to:
+        from datetime import datetime
+        from app.api.v1.endpoints.leads import _apply_arrival_window
+
+        def _as_dt(value):
+            if isinstance(value, datetime):
+                return value
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+        query = _apply_arrival_window(
+            query,
+            _as_dt(date_from) if date_from else None,
+            _as_dt(date_to) if date_to else None,
+            None,
+        )
+
+    campaign_id = filters.get("campaign_mapping_id")
+    if campaign_id:
+        from uuid import UUID
+        from app.models.lead_campaign import LeadCampaign
+
+        try:
+            cid = UUID(str(campaign_id))
+        except (ValueError, TypeError):
+            cid = None
+        if cid:
+            campaign_lead_subq = select(LeadCampaign.lead_id).where(
+                LeadCampaign.campaign_mapping_id == cid
+            )
+            query = query.where(
+                or_(Lead.campaign_mapping_id == cid, Lead.id.in_(campaign_lead_subq))
+            )
 
     return query
 
@@ -248,17 +315,49 @@ async def _scoped_query(db: AsyncSession, user: User, filters: Dict[str, Any]):
     elif pool is None and user.role == UserRole.SALESPERSON:
         pool = "mine"
 
+    query_pool = pool
+    bdc_mine = user.role == UserRole.BDC and pool == "mine"
+    if bdc_mine:
+        query_pool = None
+
+    assigned_to = None
+    bdc_agent_id = None
+    campaign_mapping_id = None
+    if filters.get("assigned_to"):
+        try:
+            assigned_to = UUID(str(filters["assigned_to"]))
+        except (ValueError, TypeError):
+            assigned_to = None
+    if filters.get("bdc_agent_id"):
+        try:
+            bdc_agent_id = UUID(str(filters["bdc_agent_id"]))
+        except (ValueError, TypeError):
+            bdc_agent_id = None
+    if filters.get("campaign_mapping_id"):
+        try:
+            campaign_mapping_id = UUID(str(filters["campaign_mapping_id"]))
+        except (ValueError, TypeError):
+            campaign_mapping_id = None
+
     query = _build_leads_list_select(
         user,
         accessible,
-        pool=pool,
+        pool=query_pool,
+        assigned_to=assigned_to,
+        bdc_agent_id=bdc_agent_id,
+        campaign_mapping_id=campaign_mapping_id,
         is_active=filters.get("is_active"),
         down_min=filters.get("down_min"),
         down_max=filters.get("down_max"),
         has_ssn_stip=filters.get("has_ssn_stip"),
         has_dl_stip=filters.get("has_dl_stip"),
         is_business=filters.get("is_business"),
+        language=filters.get("language"),
     )
+    if bdc_mine:
+        query = query.where(
+            or_(Lead.bdc_assigned_to_id == user.id, Lead.assigned_to == user.id)
+        )
     return _apply_stat_filters(query, filters), pool
 
 
@@ -275,15 +374,18 @@ async def run_crm_stats(db: AsyncSession, user: User, args: Dict[str, Any]) -> D
     single_filters = clean_filters(args.get("filters"))
     raw_counts = args.get("counts") if isinstance(args.get("counts"), list) else []
 
+    if not single_filters:
+        single_filters = clean_filters(args)
+
     if not numerator_filters and not denominator_filters and not single_filters and not raw_counts:
         if not args.get("group_by") and not args.get("average"):
-            return {
-                "error": (
-                    "Say which leads to count. For a percentage, set numerator and "
-                    "denominator filters. Example: numerator {has_stip: true, outcome: "
-                    "converted} and denominator {has_stip: true}."
-                )
-            }
+            # "How many leads do we have?" is a valid unfiltered count.
+            single_filters = {}
+            counted_all = True
+        else:
+            counted_all = False
+    else:
+        counted_all = False
 
     scope_bits: List[str] = []
     payload: Dict[str, Any] = {"counts": []}
@@ -309,11 +411,18 @@ async def run_crm_stats(db: AsyncSession, user: User, args: Dict[str, Any]) -> D
                 for key, value in numerator_filters.items()
                 if key != "outcome"
             }
-        num = await one_count("numerator", numerator_filters)
-        den = await one_count("denominator", denominator_filters)
-        payload.update(
-            percentage_answer(num, den, numerator_filters, denominator_filters)
-        )
+        if numerator_filters == denominator_filters:
+            counted = await one_count("matched", numerator_filters)
+            payload["count"] = counted
+            payload["answer"] = (
+                f"{counted} leads match {describe_filters(numerator_filters)}."
+            )
+        else:
+            num = await one_count("numerator", numerator_filters)
+            den = await one_count("denominator", denominator_filters)
+            payload.update(
+                percentage_answer(num, den, numerator_filters, denominator_filters)
+            )
 
     for item in raw_counts[:8]:
         if not isinstance(item, dict):
@@ -322,7 +431,7 @@ async def run_crm_stats(db: AsyncSession, user: User, args: Dict[str, Any]) -> D
         filters = clean_filters(item.get("filters") or item)
         await one_count(name, filters)
 
-    if single_filters and not (numerator_filters or denominator_filters):
+    if (single_filters or counted_all) and not (numerator_filters or denominator_filters):
         counted = await one_count("matched", single_filters)
         payload["count"] = counted
         payload["answer"] = (

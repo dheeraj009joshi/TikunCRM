@@ -34,7 +34,7 @@ from app.services.notification_service import NotificationService
 logger = logging.getLogger(__name__)
 
 WRITE_TOOL_NAMES = frozenset(
-    {"assign_leads", "update_lead_stages", "create_follow_ups"}
+    {"assign_leads", "update_lead_stages", "create_follow_ups", "add_lead_notes"}
 )
 
 
@@ -158,9 +158,11 @@ async def list_salespersons(
         User.is_active == True,  # noqa: E712
         User.role.in_(
             [
+                UserRole.BDC,
                 UserRole.SALESPERSON,
                 UserRole.DEALERSHIP_ADMIN,
                 UserRole.DEALERSHIP_OWNER,
+                UserRole.SUPER_ADMIN,
             ]
         ),
     )
@@ -200,26 +202,41 @@ async def propose_assign_leads(
         if await user_can_access_dealership(db, user, first_lead.dealership_id):
             for_dealership_id = first_lead.dealership_id
 
-    assignee = await resolve_salesperson(
-        db,
-        user,
-        user_id=args.get("assigned_to"),
-        name=args.get("assigned_to_name"),
-        for_dealership_id=for_dealership_id,
-    )
-    if not assignee:
-        return {
-            "error": "Could not resolve salesperson in your dealership scope. Use list_salespersons.",
-        }
+    from app.services.ai_assistant_resolvers import ResolveError, resolve_person
 
+    try:
+        assignee = await resolve_person(
+            db,
+            user,
+            user_id=args.get("assigned_to") or args.get("bdc_assigned_to_id"),
+            name=args.get("assigned_to_name") or args.get("bdc_agent_name"),
+        )
+    except ResolveError as exc:
+        return {"error": exc.message}
+
+    assign_bdc = assignee.role == UserRole.BDC or bool(args.get("assign_bdc"))
+    if assign_bdc and assignee.role != UserRole.BDC:
+        return {"error": "BDC assignment requires a BDC agent."}
+    if not assign_bdc and not has_permission(user.role, Permission.ASSIGN_LEAD_TO_SALESPERSON):
+        return {"error": "You do not have permission to assign leads"}
+    if assign_bdc and user.role not in (
+        UserRole.SUPER_ADMIN,
+        UserRole.DEALERSHIP_ADMIN,
+        UserRole.DEALERSHIP_OWNER,
+        UserRole.BDC,
+    ):
+        return {"error": "You do not have permission to assign a BDC agent"}
+
+    target = "BDC agent" if assign_bdc else "owner"
     return {
         "status": "pending_confirmation",
         "tool": "assign_leads",
-        "summary": f"Assign {len(lead_ids)} lead(s) to {assignee.first_name} {assignee.last_name}",
+        "summary": f"Assign {len(lead_ids)} lead(s) to {assignee.first_name} {assignee.last_name} ({target})",
         "args": {
             "lead_ids": [str(x) for x in lead_ids],
             "assigned_to": str(assignee.id),
             "assigned_to_name": f"{assignee.first_name or ''} {assignee.last_name or ''}".strip(),
+            "assign_bdc": assign_bdc,
             "notes": args.get("notes"),
         },
     }
@@ -232,22 +249,17 @@ async def propose_update_stages(
     if not lead_ids:
         return {"error": "lead_ids required"}
 
-    stage_id = args.get("stage_id")
-    stage_name = args.get("stage_name")
-    stage = None
-    if stage_id:
-        try:
-            stage = await LeadStageService.get_stage(db, UUID(str(stage_id)))
-        except (ValueError, TypeError):
-            stage = None
-    if not stage and stage_name:
-        scope = await _user_dealership_scope(db, user)
-        dealership_for_stage = user.dealership_id
-        if not dealership_for_stage and scope:
-            dealership_for_stage = scope[0]
-        stage = await LeadStageService.get_stage_by_name(
-            db, str(stage_name), dealership_for_stage
+    from app.services.ai_assistant_resolvers import ResolveError, resolve_stage
+
+    try:
+        stage = await resolve_stage(
+            db,
+            user,
+            stage_id=args.get("stage_id"),
+            stage_name=args.get("stage_name") or args.get("stage"),
         )
+    except ResolveError as exc:
+        return {"error": exc.message}
     if not stage:
         return {"error": "Could not resolve stage. Call list_stages first."}
 
@@ -345,28 +357,59 @@ async def execute_assign_leads(
                 )
                 continue
 
-        old = lead.assigned_to
-        lead.assigned_to = assignee_id
-        lead.clear_returned_to_pool_state()
-        lead.last_activity_at = utc_now()
         name = f"{assignee.first_name} {assignee.last_name}"
-        await ActivityService.log_activity(
-            db,
-            activity_type=ActivityType.LEAD_ASSIGNED,
-            description=(
-                f"Lead assigned to {name} by Tikun AI "
-                f"({user.first_name} {user.last_name})"
-            ),
-            user_id=user.id,
-            lead_id=lead.id,
-            dealership_id=lead.dealership_id,
-            meta_data={
-                "assigned_to": str(assignee_id),
-                "via": "tikun_ai",
-                "notes": args.get("notes"),
-                "old_assigned_to": str(old) if old else None,
-            },
-        )
+        if args.get("assign_bdc") or assignee.role == UserRole.BDC:
+            if user.role not in (
+                UserRole.SUPER_ADMIN,
+                UserRole.DEALERSHIP_ADMIN,
+                UserRole.DEALERSHIP_OWNER,
+                UserRole.BDC,
+            ):
+                errors.append({"lead_id": str(lid), "error": "no permission to assign BDC"})
+                continue
+            old_bdc = lead.bdc_assigned_to_id
+            lead.bdc_assigned_to_id = assignee_id
+            lead.last_activity_at = utc_now()
+            await ActivityService.log_activity(
+                db,
+                activity_type=ActivityType.LEAD_ASSIGNED,
+                description=(
+                    f"BDC agent set to {name} by Tikun AI "
+                    f"({user.first_name} {user.last_name})"
+                ),
+                user_id=user.id,
+                lead_id=lead.id,
+                dealership_id=lead.dealership_id,
+                meta_data={
+                    "bdc_assigned_to_id": str(assignee_id),
+                    "old_bdc_assigned_to_id": str(old_bdc) if old_bdc else None,
+                    "action": "assign_bdc",
+                    "via": "tikun_ai",
+                    "notes": args.get("notes"),
+                },
+            )
+        else:
+            old = lead.assigned_to
+            lead.assigned_to = assignee_id
+            lead.clear_returned_to_pool_state()
+            lead.last_activity_at = utc_now()
+            await ActivityService.log_activity(
+                db,
+                activity_type=ActivityType.LEAD_ASSIGNED,
+                description=(
+                    f"Lead assigned to {name} by Tikun AI "
+                    f"({user.first_name} {user.last_name})"
+                ),
+                user_id=user.id,
+                lead_id=lead.id,
+                dealership_id=lead.dealership_id,
+                meta_data={
+                    "assigned_to": str(assignee_id),
+                    "via": "tikun_ai",
+                    "notes": args.get("notes"),
+                    "old_assigned_to": str(old) if old else None,
+                },
+            )
         ok += 1
 
     await db.flush()
@@ -400,35 +443,12 @@ async def execute_update_stages(
         ):
             errors.append({"lead_id": str(lid), "error": "no access"})
             continue
-        old_stage = await LeadStageService.get_stage(db, lead.stage_id)
-        lead.stage_id = stage.id
-        lead.last_activity_at = utc_now()
-        if stage.is_terminal:
-            lead.is_active = False
-            if stage.name == "converted":
-                lead.converted_at = utc_now()
-                lead.snapshot_sold_partner()
-            lead.closed_at = utc_now()
-        from app.services.lead_milestones import mark_interested_if_reached
-        mark_interested_if_reached(
-            lead,
-            stage.name,
-            when=lead.converted_at if stage.name == "converted" else None,
-        )
-        await ActivityService.log_activity(
-            db,
-            activity_type=ActivityType.STATUS_CHANGED,
-            description=f"Stage changed to {stage.display_name} via Tikun AI",
-            user_id=user.id,
-            lead_id=lead.id,
-            dealership_id=lead.dealership_id,
-            meta_data={
-                "stage_id": str(stage.id),
-                "stage_name": stage.display_name,
-                "old_stage": old_stage.display_name if old_stage else None,
-                "via": "tikun_ai",
-            },
-        )
+        try:
+            await _apply_stage_change(db, user, lead, stage, args.get("notes"))
+        except Exception as exc:
+            logger.exception("AI stage change failed for lead %s", lid)
+            errors.append({"lead_id": str(lid), "error": str(exc)})
+            continue
         ok += 1
 
     await db.flush()
@@ -457,7 +477,11 @@ async def execute_create_follow_ups(
         ):
             errors.append({"lead_id": str(lid), "error": "no access"})
             continue
-        assigned_to = lead.assigned_to or user.id
+        assigned_to = (
+            lead.bdc_assigned_to_id
+            if user.role == UserRole.BDC and lead.bdc_assigned_to_id
+            else (lead.assigned_to or user.id)
+        )
         fu = FollowUp(
             lead_id=lid,
             assigned_to=assigned_to,
@@ -479,6 +503,8 @@ async def execute_create_follow_ups(
             meta_data={"via": "tikun_ai", "scheduled_at": due.isoformat()},
         )
         lead_name = f"{lead.first_name or ''} {lead.last_name or ''}".strip() or "a lead"
+        if not lead_name or lead_name == "a lead":
+            lead_name = "a lead"
         try:
             await NotificationService(db).notify_follow_up_scheduled(
                 user_id=assigned_to,
@@ -514,6 +540,8 @@ async def execute_pending_actions(
             results.append(
                 {"tool": tool, **await execute_create_follow_ups(db, user, args)}
             )
+        elif tool == "add_lead_notes":
+            results.append({"tool": tool, **await execute_add_notes(db, user, args)})
         else:
             results.append({"tool": tool, "ok": False, "error": "Unknown action"})
     await db.commit()
@@ -526,7 +554,7 @@ async def rank_leads_to_call(
     """Same lead visibility as search_leads / GET /leads/."""
     from app.services.ai_assistant_service import AiAssistantService
 
-    default_pool = "mine" if user.role == UserRole.SALESPERSON else None
+    default_pool = "mine" if user.role in (UserRole.SALESPERSON, UserRole.BDC) else None
     search_args = {
         "pool": args.get("pool") if args.get("pool") is not None else default_pool,
         "is_active": True,
@@ -541,6 +569,8 @@ async def rank_leads_to_call(
     }
     search_args = {k: v for k, v in search_args.items() if v is not None}
     raw = await AiAssistantService._tool_search_leads(db, user, search_args)
+    if raw.get("error"):
+        return raw
     leads = raw.get("leads") or []
 
     ranked = []
@@ -587,4 +617,180 @@ async def rank_leads_to_call(
         "ranked": ranked[: int(args.get("limit") or 10)],
         "filter_params": raw.get("filter_params") or search_args,
         "scope_note": _role_scope_note(user),
+        "lead_ids": [row.get("id") for row in ranked[: int(args.get("limit") or 10)] if row.get("id")],
+        "data_used": raw.get("data_used") or "active leads you can see",
     }
+
+
+async def _apply_stage_change(db, user: User, lead: Lead, stage, notes: Optional[str]) -> None:
+    """Apply the same core stage-change side effects as PATCH /leads/{id}/stage."""
+    from datetime import timedelta, timezone
+
+    from sqlalchemy import and_, or_
+
+    from app.models.appointment import Appointment, AppointmentStatus
+    from app.models.customer import Customer
+    from app.models.showroom_visit import ShowroomVisit, ShowroomOutcome
+    from app.services.follow_up_schedule_service import cancel_pending_follow_ups_for_lead
+    from app.services.lead_milestones import mark_interested_if_reached
+
+    old_stage = await LeadStageService.get_stage(db, lead.stage_id)
+    lead.stage_id = stage.id
+    lead.last_activity_at = utc_now()
+
+    if stage.is_terminal:
+        lead.is_active = False
+        now_ts = utc_now()
+        if stage.name == "converted":
+            lead.outcome = "converted"
+            lead.converted_at = now_ts
+            lead.closed_at = now_ts
+            from app.services.lead_action_required_service import (
+                sync_lead_partner_store_from_appointments,
+            )
+
+            await sync_lead_partner_store_from_appointments(db, lead, is_converted=True)
+            lead.snapshot_sold_partner()
+            visit_dealership_id = lead.dealership_id or user.dealership_id
+            if visit_dealership_id:
+                recent_window_start = now_ts - timedelta(hours=48)
+                visit_res = await db.execute(
+                    select(ShowroomVisit)
+                    .where(
+                        ShowroomVisit.lead_id == lead.id,
+                        or_(
+                            ShowroomVisit.checked_out_at.is_(None),
+                            and_(
+                                ShowroomVisit.checked_in_at >= recent_window_start,
+                                ShowroomVisit.checked_in_at <= now_ts + timedelta(hours=24),
+                            ),
+                        ),
+                    )
+                    .order_by(ShowroomVisit.checked_in_at.desc())
+                    .limit(1)
+                )
+                existing_visit = visit_res.scalar_one_or_none()
+                if existing_visit:
+                    existing_visit.outcome = ShowroomOutcome.SOLD
+                    if existing_visit.checked_out_at is None:
+                        existing_visit.checked_out_at = now_ts
+                        existing_visit.checked_out_by = user.id
+                    if existing_visit.appointment_id:
+                        appt_res = await db.execute(
+                            select(Appointment).where(Appointment.id == existing_visit.appointment_id)
+                        )
+                        linked_appt = appt_res.scalar_one_or_none()
+                        if linked_appt:
+                            linked_appt.status = AppointmentStatus.SOLD
+                            linked_appt.completed_at = linked_appt.completed_at or now_ts
+                else:
+                    db.add(
+                        ShowroomVisit(
+                            lead_id=lead.id,
+                            dealership_id=visit_dealership_id,
+                            checked_in_at=now_ts,
+                            checked_out_at=now_ts,
+                            checked_in_by=user.id,
+                            checked_out_by=user.id,
+                            outcome=ShowroomOutcome.SOLD,
+                            notes=notes,
+                        )
+                    )
+            cust = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
+            customer = cust.scalar_one_or_none()
+            if customer:
+                customer.lifetime_value += 1
+        elif stage.name == "lost":
+            lead.closed_at = now_ts
+            lead.outcome = "lost"
+            if notes and str(notes).strip():
+                clean_reason = str(notes).strip()
+                if clean_reason.lower().startswith("lost reason:"):
+                    clean_reason = clean_reason[len("lost reason:") :].strip()
+                meta = dict(lead.meta_data or {})
+                meta["lost_reason"] = clean_reason
+                lead.meta_data = meta
+        else:
+            lead.closed_at = now_ts
+            lead.outcome = stage.name
+
+    cancel_followup_stages = {"manager_review", "sold", "not_qualified", "lost"}
+    if stage.is_terminal or stage.name.lower() in cancel_followup_stages:
+        try:
+            await cancel_pending_follow_ups_for_lead(db, lead.id)
+        except Exception:
+            logger.warning("Failed to cancel follow-ups for lead %s", lead.id)
+
+    mark_interested_if_reached(
+        lead,
+        stage.name,
+        when=lead.converted_at if stage.name == "converted" else None,
+    )
+    performer_name = f"{user.first_name} {user.last_name}"
+    await ActivityService.log_lead_status_change(
+        db,
+        user_id=user.id,
+        lead_id=lead.id,
+        dealership_id=lead.dealership_id,
+        old_status=old_stage.display_name if old_stage else "?",
+        new_status=stage.display_name,
+        performer_name=performer_name,
+        notes=notes,
+    )
+
+
+async def propose_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[str, Any]:
+    lead_ids = _parse_uuids(args.get("lead_ids"))
+    content = str(args.get("content") or args.get("note") or "").strip()
+    if not lead_ids:
+        return {"error": "lead_ids required"}
+    if not content:
+        return {"error": "Note text is required"}
+    if len(content) > 5000:
+        return {"error": "Note is too long"}
+    return {
+        "status": "pending_confirmation",
+        "tool": "add_lead_notes",
+        "summary": f"Add a note to {len(lead_ids)} lead(s)",
+        "args": {"lead_ids": [str(x) for x in lead_ids], "content": content},
+    }
+
+
+async def execute_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[str, Any]:
+    from app.models.activity import Activity
+    from app.services.notification_service import NotificationService
+
+    lead_ids = _parse_uuids(args.get("lead_ids"))
+    content = str(args.get("content") or "").strip()
+    if not lead_ids or not content:
+        return {"ok": False, "error": "lead_ids and content required"}
+
+    ok, errors = 0, []
+    notification_service = NotificationService(db)
+    performer_name = f"{user.first_name} {user.last_name}"
+    for lid in lead_ids:
+        res = await db.execute(select(Lead).where(Lead.id == lid))
+        lead = res.scalar_one_or_none()
+        if not lead:
+            errors.append({"lead_id": str(lid), "error": "not found"})
+            continue
+        if not await user_can_access_lead(db, user, lead.dealership_id, lead.assigned_to):
+            errors.append({"lead_id": str(lid), "error": "no access"})
+            continue
+        from app.api.v1.endpoints.leads import auto_assign_on_first_activity
+
+        await auto_assign_on_first_activity(db, lead, user, "note", notification_service)
+        lead.last_activity_at = utc_now()
+        db.add(
+            Activity(
+                lead_id=lead.id,
+                user_id=user.id,
+                dealership_id=lead.dealership_id,
+                type=ActivityType.NOTE_ADDED,
+                description=f"Note added by {performer_name} via Tikun AI",
+                meta_data={"content": content, "performer_name": performer_name, "via": "tikun_ai"},
+            )
+        )
+        ok += 1
+    await db.flush()
+    return {"ok": True, "created": ok, "errors": errors}

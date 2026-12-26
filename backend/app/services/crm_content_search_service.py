@@ -52,10 +52,10 @@ _STOPWORDS = frozenset(
 
 CONTENT_QUERY_RE = re.compile(
     r"\b("
-    r"said|mention|noted?|notes?|talked|discussed|asked|wants?|looking|"
-    r"trade|financ|credit|vehicle|car|truck|suv|appointment|callback|called|"
-    r"message|texted|whatsapp|email|voicemail|timeline|activity|activities|"
-    r"communicat|conversation|promised|complain|ready to buy|hot lead"
+    r"said|mention|noted?|notes?|talked|discussed|asked|"
+    r"trade[- ]?in|looking for|callback|"
+    r"message|texted|whatsapp|email|voicemail|timeline|"
+    r"communicat|conversation|promised|complain"
     r")\b",
     re.I,
 )

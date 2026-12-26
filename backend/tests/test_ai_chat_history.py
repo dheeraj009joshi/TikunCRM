@@ -3,9 +3,11 @@ from types import SimpleNamespace
 from app.services.ai_assistant_service import pack_chat_history
 
 
-def _msg(role, content, facts=""):
-    traces = [{"result_summary": facts}] if facts else []
-    return SimpleNamespace(role=role, content=content, tool_traces=traces)
+def _msg(role, content, facts="", lead_ids=None):
+    traces = []
+    if facts or lead_ids:
+        traces.append({"result_summary": facts, "lead_ids": lead_ids or []})
+    return SimpleNamespace(role=role, content=content, tool_traces=traces, ui_blocks=[])
 
 
 def test_short_chat_stays_verbatim():
@@ -30,3 +32,13 @@ def test_older_turns_become_memory_and_recent_turns_stay():
     assert recent[0]["content"] == "Question 14"
     assert len(recent) == 12
     assert "fact 19" in recent[-1]["content"]
+
+
+def test_follow_up_memory_keeps_lead_ids():
+    lead_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    messages = [
+        _msg("user", "Show interested leads"),
+        _msg("assistant", "Here are the matches.", "3 leads matched", [lead_id]),
+    ]
+    _memory, recent = pack_chat_history(messages)
+    assert lead_id in recent[-1]["content"]

@@ -26,6 +26,20 @@ def test_sold_means_converted_and_stip_stays_boolean():
     assert filters == {"has_stip": True, "outcome": "converted", "pool": "all"}
 
 
+def test_date_and_campaign_filters_are_kept():
+    filters = clean_filters(
+        {
+            "period": "yesterday",
+            "date_from": "2026-12-25T05:00:00+00:00",
+            "campaign_mapping_id": "11111111-1111-1111-1111-111111111111",
+            "source": "meta_ads",
+        }
+    )
+    assert filters["period"] == "yesterday"
+    assert filters["source"] == "meta_ads"
+    assert "campaign_mapping_id" in filters
+
+
 def test_percentage_uses_the_database_counts():
     result = percentage_answer(
         12,

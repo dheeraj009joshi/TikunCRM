@@ -62,10 +62,10 @@ type LiveAssistant = {
 const CHAT_STORAGE_KEY = "tikun-copilot-chat"
 
 const SUGGESTIONS = [
-  "Leads with SSN, DL, and about 2000–3000 down",
+  "How many new leads came in yesterday?",
+  "Show interested leads with SSN, DL, and 2000–3000 down",
   "Who should I call first this morning?",
-  "Which of my leads mentioned a trade-in this week?",
-  "Find notes about Camry or financing in my leads",
+  "Which leads mentioned a trade-in this week?",
 ]
 
 const TOOL_DISPLAY: Record<string, string> = {
@@ -73,11 +73,16 @@ const TOOL_DISPLAY: Record<string, string> = {
   search_crm_content: "Search notes & activities",
   rank_leads_to_call: "Rank call priority",
   list_stages: "Pipeline stages",
+  list_team: "Team lookup",
   list_salespersons: "Team lookup",
   assign_leads: "Prepare assignment",
   update_lead_stages: "Prepare stage change",
   create_follow_ups: "Prepare follow-ups",
-  query_database: "Checked the database",
+  add_lead_notes: "Prepare note",
+  crm_stats: "CRM counts",
+  search_appointments: "Appointments",
+  search_follow_ups: "Follow-ups",
+  campaign_performance: "Campaigns",
 }
 
 function toolDisplayName(name: string) {
@@ -402,6 +407,11 @@ function LeadResultsBlock({
               ? `Top ${leads.length} of ${total} considered`
               : `Showing ${leads.length} of ${total}`}
           </p>
+          {block.summary ? (
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Data used: {block.summary}
+            </p>
+          ) : null}
         </div>
         <Button asChild variant="outline" size="sm" className="h-7 text-[11px]">
           <Link href={href} className="inline-flex items-center gap-1">
@@ -999,7 +1009,7 @@ export function AiCopilotPanel() {
     const message = (text ?? input).trim()
     if (!message || sending) return
     if (!statusQuery.data?.enabled) {
-      setError("Tikun AI is not configured. Set OPENAI_API_KEY on the backend.")
+      setError("Tikun AI is not configured. Set AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT on the backend.")
       return
     }
 

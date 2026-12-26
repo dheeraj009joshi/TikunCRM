@@ -29,11 +29,17 @@ router = APIRouter()
 async def ai_status(
     current_user: User = Depends(deps.get_current_active_user),
 ) -> Any:
+    from app.services.ai_openai_client import (
+        assistant_model_name,
+        assistant_provider,
+        assistant_ready,
+    )
     from app.services.crm_content_search_service import CrmContentSearchService
 
     return {
-        "enabled": bool(settings.ai_assistant_enabled and settings.openai_api_key),
-        "model": settings.ai_assistant_model,
+        "enabled": assistant_ready(),
+        "model": assistant_model_name(),
+        "provider": assistant_provider(),
         "crm_search": {
             "azure_configured": CrmContentSearchService.is_azure_configured(),
             "auto_retrieve": settings.crm_search_auto_retrieve,
@@ -106,6 +112,8 @@ async def confirm_actions(
                         lines.append(f"Updated stage on {r.get('updated', 0)} lead(s).")
                     elif tool == "create_follow_ups":
                         lines.append(f"Created {r.get('created', 0)} follow-up(s).")
+                    elif tool == "add_lead_notes":
+                        lines.append(f"Added {r.get('created', 0)} note(s).")
                     else:
                         lines.append(f"{tool}: done.")
                 else:
