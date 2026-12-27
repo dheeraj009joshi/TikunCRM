@@ -80,6 +80,7 @@ const TOOL_DISPLAY: Record<string, string> = {
   create_follow_ups: "Prepare follow-ups",
   add_lead_notes: "Prepare note",
   crm_stats: "CRM counts",
+  analyze_lead_notes: "Note counts",
   search_appointments: "Appointments",
   search_follow_ups: "Follow-ups",
   campaign_performance: "Campaigns",
@@ -242,12 +243,13 @@ function NoteHitsBlock({ block }: { block: AiUiBlock }) {
     <div className="overflow-hidden rounded-xl border border-sky-500/25 bg-sky-500/[0.03]">
       <div className="flex items-center justify-between border-b border-sky-500/15 px-3 py-2 text-xs">
         <span className="font-semibold text-sky-950 dark:text-sky-100">
-          Timeline matches
+          Note matches
         </span>
         <span className="text-muted-foreground">
-          {shownActivities}
-          {totalCount > shownActivities ? ` / ${totalCount}` : ""} hits ·{" "}
-          {leads.length} leads
+          Showing {shownActivities}
+          {totalCount > shownActivities ? ` of ${totalCount}` : ""} note
+          {totalCount === 1 ? "" : "s"} · {leads.length} lead
+          {leads.length === 1 ? "" : "s"} on this page
         </span>
       </div>
       <ul className="max-h-[320px] divide-y overflow-y-auto">
@@ -341,7 +343,7 @@ function NoteHitsBlock({ block }: { block: AiUiBlock }) {
                 Loading…
               </>
             ) : (
-              `Load more (${Math.max(0, totalCount - shownActivities)} remaining)`
+              `Load more notes (${Math.max(0, totalCount - shownActivities)} remaining)`
             )}
           </Button>
         </div>

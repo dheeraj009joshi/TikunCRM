@@ -27,7 +27,8 @@ from app.models.user import User
 _STATS_RE = re.compile(
     r"\b("
     r"percent|percentage|what share|what portion|conversion rate|"
-    r"how many|how much|number of|count of|"
+    r"how many|how much|number of|numbr of|nunber of|nubmer of|count of|"
+    r"tell me the number|tell me the numbr|"
     r"average|avg|mean"
     r")\b",
     re.I,
@@ -37,6 +38,7 @@ _FILTER_KEYS = (
     "has_stip",
     "has_ssn_stip",
     "has_dl_stip",
+    "has_license",
     "outcome",
     "is_active",
     "is_business",
@@ -70,7 +72,7 @@ def clean_filters(raw: Any) -> Dict[str, Any]:
         if key not in raw or raw[key] is None or raw[key] == "":
             continue
         value = raw[key]
-        if key in {"has_stip", "has_ssn_stip", "has_dl_stip", "is_active", "is_business"}:
+        if key in {"has_stip", "has_ssn_stip", "has_dl_stip", "has_license", "is_active", "is_business"}:
             coerced = _as_bool(value)
             if coerced is None:
                 continue
@@ -117,6 +119,10 @@ def describe_filters(filters: Dict[str, Any]) -> str:
         bits.append("an SSN stip")
     if filters.get("has_dl_stip") is True:
         bits.append("a driver-license stip")
+    if filters.get("has_license") is True:
+        bits.append("a driver license on file")
+    elif filters.get("has_license") is False:
+        bits.append("no driver license on file")
     outcome = filters.get("outcome")
     if outcome == "converted":
         bits.append("converted")
@@ -351,6 +357,7 @@ async def _scoped_query(db: AsyncSession, user: User, filters: Dict[str, Any]):
         down_max=filters.get("down_max"),
         has_ssn_stip=filters.get("has_ssn_stip"),
         has_dl_stip=filters.get("has_dl_stip"),
+        has_license=filters.get("has_license"),
         is_business=filters.get("is_business"),
         language=filters.get("language"),
     )

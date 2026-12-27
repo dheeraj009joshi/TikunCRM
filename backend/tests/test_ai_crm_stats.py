@@ -16,6 +16,10 @@ def test_a_percentage_question_is_a_database_stat():
     assert should_auto_retrieve_crm_content(question) is False
 
 
+def test_typo_number_of_is_a_database_stat():
+    assert looks_like_crm_stat("tell me the numbr of interested leads") is True
+
+
 def test_a_note_question_still_searches_notes():
     assert looks_like_crm_stat("What did they say about a trade-in?") is False
     assert should_auto_retrieve_crm_content("What did they say about a trade-in?") is True

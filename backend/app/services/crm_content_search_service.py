@@ -84,7 +84,8 @@ def should_auto_retrieve_crm_content(user_text: str) -> bool:
         return False
     lower = t.lower()
     if re.search(
-        r"\b(percent|percentage|how many|how much|average|conversion rate)\b",
+        r"\b(percent|percentage|how many|how much|average|conversion rate|"
+        r"number of|numbr of|count of|tell me the number|tell me the numbr)\b",
         lower,
     ):
         return False

@@ -268,6 +268,7 @@ async def summarize_leads(db: AsyncSession, user: User, args: dict, tz_name: str
                 "has_stip",
                 "has_ssn_stip",
                 "has_dl_stip",
+                "has_license",
                 "is_business",
                 "down_min",
                 "down_max",
