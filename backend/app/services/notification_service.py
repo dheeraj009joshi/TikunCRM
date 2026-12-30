@@ -76,6 +76,19 @@ class NotificationService:
             )
             return None
 
+        from app.services.notification_preferences import user_wants_email, user_wants_type
+
+        if not await user_wants_type(self.db, user_id, notification_type):
+            logger.debug(
+                "User %s disabled %s notifications — suppressing %s",
+                user_id,
+                notification_type.value,
+                title,
+            )
+            return None
+        if send_email and not await user_wants_email(self.db, user_id):
+            send_email = False
+
         # Auto-enrich lead-related notifications with the lead's language tag ([🇪🇸 ES] / [🇺🇸 EN])
         if related_id is not None and related_type in ("lead", "appointment", "follow_up") and "[🇪🇸" not in title and "[🇺🇸" not in title:
             try:

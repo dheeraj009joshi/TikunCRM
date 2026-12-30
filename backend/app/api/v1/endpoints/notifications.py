@@ -20,6 +20,8 @@ from app.schemas.notification import (
     NotificationListResponse,
     NotificationMarkReadRequest,
     NotificationStats,
+    NotificationPreferencesResponse,
+    NotificationPreferencesUpdate,
 )
 from app.services.notification_display import notification_to_response
 from app.core.websocket_manager import ws_manager
@@ -85,6 +87,32 @@ async def list_notifications(
         total=total,
         unread_count=unread_count,
     )
+
+
+@router.get("/preferences", response_model=NotificationPreferencesResponse)
+async def get_notification_preferences(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+) -> Any:
+    from app.services.notification_preferences import catalog_with_values, get_user_preferences
+
+    prefs = await get_user_preferences(db, current_user.id)
+    return catalog_with_values(prefs)
+
+
+@router.put("/preferences", response_model=NotificationPreferencesResponse)
+async def update_notification_preferences(
+    body: NotificationPreferencesUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+) -> Any:
+    from app.services.notification_preferences import catalog_with_values, save_user_preferences
+
+    updates = dict(body.values or {})
+    if body.email_enabled is not None:
+        updates["email_enabled"] = body.email_enabled
+    prefs = await save_user_preferences(db, current_user, updates)
+    return catalog_with_values(prefs)
 
 
 @router.get("/stats", response_model=NotificationStats)

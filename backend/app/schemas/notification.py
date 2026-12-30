@@ -2,7 +2,7 @@
 Pydantic schemas for Notifications
 """
 from datetime import datetime
-from typing import Optional, List
+from typing import Any, Dict, Optional, List
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -54,3 +54,22 @@ class NotificationStats(BaseModel):
     total: int
     unread: int
     by_type: dict[str, int] = {}
+
+
+class NotificationPreferenceItem(BaseModel):
+    key: str
+    group: str
+    label: str
+    description: str
+    enabled: bool
+
+
+class NotificationPreferencesResponse(BaseModel):
+    email_enabled: bool
+    types: List[NotificationPreferenceItem]
+    values: Dict[str, Any]
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    email_enabled: Optional[bool] = None
+    values: Optional[Dict[str, bool]] = None

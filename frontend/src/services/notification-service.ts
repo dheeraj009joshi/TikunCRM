@@ -57,6 +57,20 @@ export interface SystemNotificationStatus {
     updated_by_name: string | null;
 }
 
+export interface NotificationPreferenceItem {
+    key: string;
+    group: string;
+    label: string;
+    description: string;
+    enabled: boolean;
+}
+
+export interface NotificationPreferences {
+    email_enabled: boolean;
+    types: NotificationPreferenceItem[];
+    values: Record<string, boolean>;
+}
+
 export interface NotificationListParams {
     page?: number;
     page_size?: number;
@@ -204,6 +218,19 @@ export const NotificationService = {
         const response = await apiClient.put<SystemNotificationStatus>("/notifications/system-status", {
             notifications_paused: notificationsPaused,
         });
+        return response.data;
+    },
+
+    async getPreferences(): Promise<NotificationPreferences> {
+        const response = await apiClient.get<NotificationPreferences>("/notifications/preferences");
+        return response.data;
+    },
+
+    async updatePreferences(payload: {
+        email_enabled?: boolean;
+        values?: Record<string, boolean>;
+    }): Promise<NotificationPreferences> {
+        const response = await apiClient.put<NotificationPreferences>("/notifications/preferences", payload);
         return response.data;
     },
 };

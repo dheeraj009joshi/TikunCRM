@@ -174,6 +174,12 @@ class PushService:
             "lead_name": lead_name or "",
             "from_number": from_number or "",
         }
+        from app.services.notification_preferences import filter_users_for_type
+
+        user_ids = await filter_users_for_type(db, user_ids, "INCOMING_CALL")
+        if not user_ids:
+            return 0
+
         async def _one(uid: UUID) -> int:
             try:
                 return await self.send_to_user(
