@@ -263,7 +263,7 @@ class Settings(BaseSettings):
     # Morning BDC attention pass. Mini, once a day, not the copilot model.
     bdc_attention_model: str = "gpt-4o-mini"
     # Auto-retrieve notes/activities into Tikun AI chat (RAG) when the question needs timeline context
-    crm_search_auto_retrieve: bool = True
+    crm_search_auto_retrieve: bool = False
     # Default page size for timeline search UI / API (use Load more for additional pages)
     crm_search_page_size: int = 25
     # Hard cap per request (raise for large dealerships; Azure supports up to 1000)
