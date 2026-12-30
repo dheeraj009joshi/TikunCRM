@@ -364,6 +364,9 @@ async def create_appointment(
     
     await db.commit()
 
+    from app.services.sales_boss_service import schedule_review
+    schedule_review("appointment_set", appointment.id)
+
     try:
         await emit_stats_refresh(str(dealership_id) if dealership_id else None, db=db)
     except Exception as e:
@@ -820,6 +823,10 @@ async def update_appointment(
     
     await db.commit()
 
+    if appointment.status == AppointmentStatus.NO_SHOW and previous_status != AppointmentStatus.NO_SHOW:
+        from app.services.sales_boss_service import schedule_review
+        schedule_review("appointment_no_show", appointment.id)
+
     try:
         await emit_stats_refresh(str(appointment.dealership_id) if appointment.dealership_id else None, db=db)
     except Exception as e:
@@ -893,6 +900,10 @@ async def complete_appointment(
         )
     
     await db.commit()
+
+    if appointment.status == AppointmentStatus.NO_SHOW:
+        from app.services.sales_boss_service import schedule_review
+        schedule_review("appointment_no_show", appointment.id)
 
     try:
         await emit_stats_refresh(str(appointment.dealership_id) if appointment.dealership_id else None, db=db)

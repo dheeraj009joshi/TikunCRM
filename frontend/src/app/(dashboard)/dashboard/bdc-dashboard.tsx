@@ -238,6 +238,9 @@ export function BdcDashboard() {
                             </Button>
                         </Link>
                     )}
+                    <Link prefetch={false} href="/sales-boss">
+                        <Button variant="outline">Sales Boss</Button>
+                    </Link>
                     <Link prefetch={false} href="/leads">
                         <Button leftIcon={<Inbox className="h-4 w-4" />}>
                             View All Leads

@@ -564,6 +564,9 @@ async def check_out(
     await db.commit()
     await db.refresh(visit)
 
+    from app.services.sales_boss_service import schedule_review
+    schedule_review("showroom_checkout", visit.id)
+
     # Emit WebSocket events so showroom dashboard and lead list/dashboards update in real time
     try:
         from app.services.notification_service import emit_showroom_update, emit_lead_updated

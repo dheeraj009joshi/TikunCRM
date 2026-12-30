@@ -260,6 +260,8 @@ class Settings(BaseSettings):
     ai_assistant_max_tool_rounds: int = 12
     # Grok 4.7 reasoning: low, medium, high, xhigh. Blank leaves the model default.
     ai_assistant_reasoning_effort: str = "medium"
+    # Sales Boss coach. Uses the copilot model. Live prompt changes only after manager approval.
+    sales_boss_enabled: bool = True
     # Morning BDC attention pass. Mini, once a day, not the copilot model.
     bdc_attention_model: str = "gpt-4o-mini"
     # Auto-retrieve notes/activities into Tikun AI chat (RAG) when the question needs timeline context

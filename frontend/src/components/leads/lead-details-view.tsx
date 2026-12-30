@@ -88,6 +88,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { LeadLanguageBadge } from "@/components/leads/lead-language-badge"
 import { CallTranscript } from "@/components/calls/call-transcript"
+import { LeadSalesBossPanel } from "@/components/sales-boss/lead-coaching-panel"
 import { formatConfirmedStatusForWhatsApp } from "@/lib/qr-export"
 import { useDealershipTimezone } from "@/hooks/use-dealership-timezone"
 import { useWorkspaceFrameOptional } from "@/components/workspace/workspace-context"
@@ -2493,6 +2494,7 @@ export function LeadDetailsView({
                             onViewAppointments={() => setActiveActivityTab("appointments")}
                         />
                     )}
+                    {lead?.id ? <LeadSalesBossPanel leadId={lead.id} /> : null}
                     {/* Compact Profile Card */}
                     <Card className="overflow-hidden border-border/80 shadow-sm transition-shadow duration-200 hover:shadow-md">
                         <CardContent className="p-4">

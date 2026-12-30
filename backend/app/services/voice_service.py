@@ -1437,6 +1437,8 @@ async def _transcribe_saved_recording(db, call_log: CallLog) -> None:
         await db.refresh(call_log)
         if not call_log.transcript or not call_log.lead_id:
             return
+        from app.services.sales_boss_service import schedule_review
+        schedule_review("call", call_log.id)
         payload = {
             "type": "call:transcript_ready",
             "payload": {

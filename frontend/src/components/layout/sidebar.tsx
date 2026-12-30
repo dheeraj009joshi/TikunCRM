@@ -95,6 +95,12 @@ const allSidebarItems: SidebarItem[] = [
         icon: CalendarClock, 
         href: "/appointments" 
     },
+    {
+        name: "Sales Boss",
+        icon: Sparkles,
+        href: "/sales-boss",
+        roles: ["super_admin", "dealership_admin", "bdc"],
+    },
     { 
         name: "Carvamonos", 
         icon: Store, 

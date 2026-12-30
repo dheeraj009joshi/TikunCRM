@@ -156,6 +156,9 @@ export function DealershipAdminDashboard() {
                             </Button>
                         </Link>
                     )}
+                    <Link prefetch={false} href="/sales-boss">
+                        <Button variant="outline">Sales Boss</Button>
+                    </Link>
                     <Link prefetch={false} href="/team">
                         <Button leftIcon={<UserPlus className="h-4 w-4" />}>
                             Add Team Member

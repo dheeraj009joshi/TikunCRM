@@ -76,6 +76,13 @@ from app.models.bdc_attention import BdcAttentionSnapshot
 from app.models.ai_lead_worker import AiLeadWorkerState
 from app.models.system_setting import SystemSetting
 from app.models.inventory_share import InventoryShare, InventoryShareItem
+from app.models.sales_boss import (
+    SalesBossPlaybook,
+    SalesBossReview,
+    SalesBossPlaygroundSession,
+    SalesBossPlaygroundMessage,
+    SalesBossLearningProposal,
+)
 
 __all__ = [
     "Customer",
@@ -167,4 +174,9 @@ __all__ = [
     "TimeEntry",
     "BdcAttentionSnapshot",
     "AiLeadWorkerState",
+    "SalesBossPlaybook",
+    "SalesBossReview",
+    "SalesBossPlaygroundSession",
+    "SalesBossPlaygroundMessage",
+    "SalesBossLearningProposal",
 ]

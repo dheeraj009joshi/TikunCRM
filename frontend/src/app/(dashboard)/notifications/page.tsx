@@ -25,6 +25,7 @@ import {
     MessageSquare,
     PhoneMissed,
     Voicemail,
+    Sparkles,
 } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
 
@@ -90,6 +91,7 @@ const typeIcons: Record<NotificationType, React.ComponentType<{ className?: stri
     missed_call: PhoneMissed,
     voicemail: Voicemail,
     voice_number_spam: AlertTriangle,
+    sales_coaching: Sparkles,
 }
 
 // Color mapping for notification types
@@ -114,6 +116,7 @@ const typeColors: Record<NotificationType, string> = {
     missed_call: "text-red-500 bg-red-100 dark:bg-red-900/30",
     voicemail: "text-orange-500 bg-orange-100 dark:bg-orange-900/30",
     voice_number_spam: "text-red-500 bg-red-100 dark:bg-red-900/30",
+    sales_coaching: "text-violet-600 bg-violet-100 dark:bg-violet-900/30",
 }
 
 // Type labels
@@ -138,6 +141,7 @@ const typeLabels: Record<NotificationType, string> = {
     missed_call: "Missed Call",
     voicemail: "Voicemail",
     voice_number_spam: "Spam number",
+    sales_coaching: "Sales Boss",
 }
 
 export default function NotificationsPage() {
@@ -451,6 +455,7 @@ export default function NotificationsPage() {
                                 <SelectItem value="missed_call">Missed Call</SelectItem>
                                 <SelectItem value="voicemail">Voicemail</SelectItem>
                                 <SelectItem value="voice_number_spam">Spam number</SelectItem>
+                                <SelectItem value="sales_coaching">Sales Boss</SelectItem>
                             </SelectContent>
                         </Select>
                         

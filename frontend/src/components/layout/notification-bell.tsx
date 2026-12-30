@@ -22,6 +22,7 @@ import {
     MessageSquare,
     PhoneMissed,
     Voicemail,
+    Sparkles,
 } from "lucide-react"
 import { formatDistanceToNow } from "date-fns"
 import { useBrowserTimezone } from "@/hooks/use-browser-timezone"
@@ -66,6 +67,7 @@ const typeIcons: Record<NotificationType, React.ComponentType<{ className?: stri
     missed_call: PhoneMissed,
     voicemail: Voicemail,
     voice_number_spam: AlertTriangle,
+    sales_coaching: Sparkles,
 }
 
 // Color mapping for notification types
@@ -90,6 +92,7 @@ const typeColors: Record<NotificationType, string> = {
     missed_call: "text-red-500 bg-red-100",
     voicemail: "text-orange-500 bg-orange-100",
     voice_number_spam: "text-red-500 bg-red-100",
+    sales_coaching: "text-violet-600 bg-violet-100",
 }
 
 export function NotificationBell() {

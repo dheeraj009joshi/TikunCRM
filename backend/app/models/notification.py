@@ -40,6 +40,7 @@ class NotificationType(str, Enum):
     MISSED_CALL = "MISSED_CALL"              # Inbound call unanswered (ring group timed out)
     VOICEMAIL = "VOICEMAIL"                  # Caller left a voicemail after missed inbound call
     VOICE_NUMBER_SPAM = "VOICE_NUMBER_SPAM"  # Pool DID paused after a spam label
+    SALES_COACHING = "SALES_COACHING"        # Sales Boss coaching miss or pattern
 
 
 class Notification(Base):
