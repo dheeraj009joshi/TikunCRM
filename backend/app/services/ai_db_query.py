@@ -15,7 +15,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-MAX_ROWS = 100
+MAX_ROWS = 150
+MAX_CELL = 2000
 
 _BLOCKED_TABLES = (
     "dealership_twilio_configs",
@@ -51,7 +52,7 @@ Call query_database with ONE SELECT that returns every number the question needs
 Dates are timestamptz. A calendar day is (column AT TIME ZONE '<the timezone under Right now>')::date. Use the dates under Right now. Do not guess a year.
 Compare every enum with column::text, using only the values below.
 
-leads(id, customer_id, secondary_customer_id, stage_id, source, is_active, outcome, dealership_id, assigned_to, bdc_assigned_to_id, down_payment, has_ssn_stip, has_dl_stip, is_business, converted_at, created_at)
+leads(id, customer_id, secondary_customer_id, stage_id, source, is_active, outcome, dealership_id, assigned_to, bdc_assigned_to_id, down_payment, has_ssn_stip, has_dl_stip, is_business, interested_in, interested_at, converted_at, created_at, notes, meta_data)
   outcome is 'converted', 'lost', or null. Converted leads are usually is_active = false. Do not add is_active = true when counting conversions.
   source::text is GOOGLE_SHEETS, META_ADS, MANUAL, WEBSITE, REFERRAL, WALK_IN, whatsapp_inbound, sms_inbound, WHATSAPP_INBOUND.
 customers(id, first_name, last_name, phone, email, postal_code, city, state, credit_score, has_license)
@@ -59,20 +60,28 @@ lead_stip_documents(id, lead_id, stips_category_id, file_name, uploaded_at)
 customer_stip_documents(id, customer_id, stips_category_id, file_name, uploaded_at)
   A document was uploaded only when a row exists in one of those tables, for the lead or for its customer (customer_id or secondary_customer_id). has_ssn_stip and has_dl_stip can be true with no file.
 lead_stages(id, name, display_name)
-appointments(id, lead_id, scheduled_at, status, appointment_type, completed_at)
+appointments(id, lead_id, dealership_id, scheduled_at, status, appointment_type, confirmed_at, completed_at, assigned_to)
   status::text is scheduled, confirmed, arrived, in_showroom, in_progress, completed, cancelled, no_show, rescheduled, sold.
   appointment_type::text is phone_call, email, in_person, video_call, other.
   "How many appointments" means every appointment that day unless they name a status. Return the total and each status in the same SELECT. There is no check-in status.
-showroom_visits(id, lead_id, appointment_id, checked_in_at, checked_out_at, outcome)
+  A no-show is sometimes logged as cancelled. Prefer status no_show, and also inspect cancelled rows when the user asks about no-shows.
+showroom_visits(id, lead_id, appointment_id, dealership_id, checked_in_at, checked_out_at, outcome, notes)
   A check-in is a row here. Count it with checked_in_at.
   Use lower(outcome::text) in sold, not_interested, follow_up, reschedule, browsing, couldnt_qualify.
-call_logs(id, lead_id, customer_id, user_id, direction, status, created_at, duration)
+call_logs(id, lead_id, customer_id, user_id, dealership_id, direction, status, created_at, started_at, duration_seconds, notes, outcome, transcript, transcript_status)
   direction::text is inbound or outbound.
   status::text is initiated, ringing, in-progress, completed, busy, no-answer, failed, canceled.
-activities(id, lead_id, user_id, type, description, created_at)
-  type::text examples: NOTE_ADDED, CALL_LOGGED, SMS_SENT, SMS_RECEIVED, EMAIL_SENT, EMAIL_RECEIVED, WHATSAPP_SENT, WHATSAPP_RECEIVED, APPOINTMENT_SCHEDULED, APPOINTMENT_COMPLETED.
-follow_ups(id, lead_id, assigned_to, scheduled_at, status, notes)
-  status::text is PENDING, COMPLETED, MISSED, CANCELLED.
+  Use duration_seconds, not duration. Transcripts live on call_logs.transcript.
+sms_logs(id, lead_id, customer_id, user_id, dealership_id, direction, body, category, status, created_at, sent_at)
+  direction::text is inbound or outbound.
+  category is conversation, auto_first, promotional, or compliance. Promotional and auto_first texts are often missing from the activity timeline, so read sms_logs when the question is about texts.
+whatsapp_logs(id, lead_id, customer_id, user_id, dealership_id, direction, body, status, created_at, sent_at, received_at)
+  direction::text is inbound or outbound.
+activities(id, lead_id, user_id, dealership_id, type, description, meta_data, created_at)
+  type::text examples: lead_created, note_added, call_logged, sms_sent, sms_received, whatsapp_sent, whatsapp_received, appointment_scheduled, appointment_completed, appointment_cancelled, status_changed.
+  Compare type with lower(type::text). The timeline can miss some SMS and calls; for a full lead review, also read call_logs, sms_logs, and whatsapp_logs.
+follow_ups(id, lead_id, assigned_to, scheduled_at, status, notes, completed_at)
+  status::text is pending, completed, missed, cancelled. Compare with lower(status::text).
 users(id, first_name, last_name, email, role, is_active, dealership_id)
   role::text is BDC, SALESPERSON, DEALERSHIP_ADMIN, DEALERSHIP_OWNER, SUPER_ADMIN.
 partner_stores(id, name, brand, city, state, postal_code, address)
@@ -123,7 +132,7 @@ def _error_hint(message: str) -> str:
             "completed, cancelled, no_show, rescheduled, sold. "
             "Check-ins are showroom_visits.checked_in_at, not an appointment status. "
             "showroom outcome: lower(outcome::text). "
-            "follow_ups.status: PENDING, COMPLETED, MISSED, CANCELLED. "
+            "follow_ups.status: pending, completed, missed, cancelled. "
             "call_logs.direction: inbound, outbound. "
             "call_logs.status: completed, no-answer, busy, failed, canceled, in-progress."
         )
@@ -170,8 +179,8 @@ def _cell(value: Any) -> Any:
         return str(value)
     if isinstance(value, (bytes, memoryview)):
         return None
-    if isinstance(value, str) and len(value) > 400:
-        return value[:400] + "…"
+    if isinstance(value, str) and len(value) > MAX_CELL:
+        return value[:MAX_CELL] + "…"
     return value
 
 
@@ -184,7 +193,7 @@ async def run_select(db: AsyncSession, sql: str) -> Dict[str, Any]:
     wrapped = f"SELECT * FROM ({statement}) AS ai_query LIMIT {MAX_ROWS + 1}"
     try:
         async with db.begin_nested():
-            await db.execute(text("SET LOCAL statement_timeout = '8s'"))
+            await db.execute(text("SET LOCAL statement_timeout = '15s'"))
             result = await db.execute(text(wrapped.replace("%", "%%")))
             mappings = result.mappings().fetchall()
     except Exception as exc:

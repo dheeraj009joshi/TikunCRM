@@ -29,8 +29,8 @@ def test_older_turns_become_memory_and_recent_turns_stay():
     memory, recent = pack_chat_history(messages)
     assert "Question 0" in memory
     assert "fact 0" in memory
-    assert recent[0]["content"] == "Question 14"
-    assert len(recent) == 12
+    assert recent[0]["content"] == "Question 10"
+    assert len(recent) == 20
     assert "fact 19" in recent[-1]["content"]
 
 

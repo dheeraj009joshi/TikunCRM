@@ -15,6 +15,7 @@ from uuid import UUID
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.access_scope import (
     get_accessible_dealership_ids,
@@ -36,6 +37,26 @@ logger = logging.getLogger(__name__)
 WRITE_TOOL_NAMES = frozenset(
     {"assign_leads", "update_lead_stages", "create_follow_ups", "add_lead_notes"}
 )
+
+
+async def _lead_labels(db: AsyncSession, lead_ids: List[UUID]) -> str:
+    if not lead_ids:
+        return "no leads"
+    res = await db.execute(
+        select(Lead).options(selectinload(Lead.customer)).where(Lead.id.in_(lead_ids))
+    )
+    names: List[str] = []
+    for lead in res.scalars().all():
+        customer = lead.customer
+        if customer:
+            names.append(f"{customer.first_name or ''} {customer.last_name or ''}".strip() or str(lead.id))
+        else:
+            names.append(str(lead.id))
+    if not names:
+        return f"{len(lead_ids)} lead(s)"
+    if len(names) <= 6:
+        return ", ".join(names)
+    return ", ".join(names[:6]) + f" and {len(names) - 6} more"
 
 
 def _parse_uuids(raw: Any) -> List[UUID]:
@@ -228,10 +249,14 @@ async def propose_assign_leads(
         return {"error": "You do not have permission to assign a BDC agent"}
 
     target = "BDC agent" if assign_bdc else "owner"
+    labels = await _lead_labels(db, lead_ids)
     return {
         "status": "pending_confirmation",
         "tool": "assign_leads",
-        "summary": f"Assign {len(lead_ids)} lead(s) to {assignee.first_name} {assignee.last_name} ({target})",
+        "summary": (
+            f"Assign {labels} to {assignee.first_name} {assignee.last_name} ({target}). "
+            "Nothing changes until you Allow."
+        ),
         "args": {
             "lead_ids": [str(x) for x in lead_ids],
             "assigned_to": str(assignee.id),
@@ -266,10 +291,13 @@ async def propose_update_stages(
     if stage.is_terminal and user.role == UserRole.SALESPERSON:
         return {"error": "Only admins can move leads to terminal stages"}
 
+    labels = await _lead_labels(db, lead_ids)
     return {
         "status": "pending_confirmation",
         "tool": "update_lead_stages",
-        "summary": f"Move {len(lead_ids)} lead(s) to {stage.display_name}",
+        "summary": (
+            f"Move {labels} to {stage.display_name}. Nothing changes until you Allow."
+        ),
         "args": {
             "lead_ids": [str(x) for x in lead_ids],
             "stage_id": str(stage.id),
@@ -297,10 +325,15 @@ async def propose_follow_ups(
     except ValueError:
         return {"error": f"Invalid scheduled_at: {due_raw}"}
 
+    labels = await _lead_labels(db, lead_ids)
+    note = (args.get("notes") or "Scheduled via Tikun AI").strip()
     return {
         "status": "pending_confirmation",
         "tool": "create_follow_ups",
-        "summary": f"Create follow-up for {len(lead_ids)} lead(s) at {due.isoformat()}",
+        "summary": (
+            f"Create a follow-up for {labels} at {due.isoformat()}"
+            f"{f' with note: {note}' if note else ''}. Nothing changes until you Allow."
+        ),
         "args": {
             "lead_ids": [str(x) for x in lead_ids],
             "scheduled_at": due.isoformat(),
@@ -748,10 +781,14 @@ async def propose_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[st
         return {"error": "Note text is required"}
     if len(content) > 5000:
         return {"error": "Note is too long"}
+    labels = await _lead_labels(db, lead_ids)
+    preview = content if len(content) <= 180 else content[:179] + "…"
     return {
         "status": "pending_confirmation",
         "tool": "add_lead_notes",
-        "summary": f"Add a note to {len(lead_ids)} lead(s)",
+        "summary": (
+            f"Add this note to {labels}: \"{preview}\". Nothing changes until you Allow."
+        ),
         "args": {"lead_ids": [str(x) for x in lead_ids], "content": content},
     }
 

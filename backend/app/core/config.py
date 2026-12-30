@@ -237,6 +237,9 @@ class Settings(BaseSettings):
     azure_openai_endpoint: str = ""  # https://YOUR_RESOURCE.openai.azure.com
     azure_openai_api_key: str = ""
     azure_openai_deployment: str = ""  # deployment name, not the model family
+    # Copilot-only deployment. Blank falls back to AZURE_OPENAI_DEPLOYMENT.
+    # Keep the lead worker on the cheaper mini deployment.
+    azure_openai_assistant_deployment: str = ""
     azure_openai_api_version: str = "2024-10-21"
     # gpt-transcribe can live on its own Azure resource. Blank falls back to the chat resource above.
     azure_openai_transcription_endpoint: str = ""
@@ -255,6 +258,10 @@ class Settings(BaseSettings):
     # AI_ASSISTANT_MODEL is only used when Azure is not configured and OPENAI_API_KEY is set.
     ai_assistant_enabled: bool = True
     ai_assistant_model: str = "gpt-4o"
+    ai_assistant_timeout_seconds: float = 180
+    ai_assistant_max_tool_rounds: int = 12
+    # Grok 4.7 reasoning: low, medium, high, xhigh. Blank leaves the model default.
+    ai_assistant_reasoning_effort: str = "medium"
     # Morning BDC attention pass. Mini, once a day, not the copilot model.
     bdc_attention_model: str = "gpt-4o-mini"
     # Auto-retrieve notes/activities into Tikun AI chat (RAG) when the question needs timeline context

@@ -84,6 +84,10 @@ const TOOL_DISPLAY: Record<string, string> = {
   search_appointments: "Appointments",
   search_follow_ups: "Follow-ups",
   campaign_performance: "Campaigns",
+  query_database: "CRM data",
+  get_lead_timeline: "Lead timeline",
+  get_call_transcript: "Call transcript",
+  get_conversation_thread: "Texts & WhatsApp",
 }
 
 function toolDisplayName(name: string) {
@@ -547,7 +551,7 @@ function ConfirmActionsBlock({
   if (status === "done") {
     return (
       <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
-        Actions confirmed and applied
+        Allowed and applied
       </div>
     )
   }
@@ -558,12 +562,15 @@ function ConfirmActionsBlock({
     <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
       <div className="flex items-center gap-2">
         <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium">
-          Needs confirmation
+          Needs your Allow
         </span>
         <span className="text-sm font-semibold">
-          {block.title || `Confirm ${actions.length} action(s)`}
+          {block.title || "Review this change before it runs"}
         </span>
       </div>
+      <p className="text-xs text-muted-foreground">
+        Nothing in the CRM changes until you Allow.
+      </p>
       <ul className="space-y-1 text-sm">
         {actions.map((a, i) => (
           <li key={i} className="text-muted-foreground">
@@ -596,7 +603,7 @@ function ConfirmActionsBlock({
           }}
         >
           {busy ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
-          Confirm
+          Allow
         </Button>
         <Button
           size="sm"
