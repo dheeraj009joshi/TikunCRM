@@ -277,7 +277,8 @@ ASSIGN_LEADS_TOOL = {
         "name": "assign_leads",
         "description": (
             "Propose assigning leads to a BDC agent or manager. Does NOT run until the user confirms. "
-            "Use lead_ids from the last search. Resolve the person with list_team if the name is ambiguous."
+            "Use lead_ids from the last search. Resolve the person with list_team if the name is ambiguous. "
+            "If you also need to mention someone, put that in notes using @First Last."
         ),
         "parameters": {
             "type": "object",
@@ -331,7 +332,10 @@ ADD_NOTES_TOOL = {
     "type": "function",
     "function": {
         "name": "add_lead_notes",
-        "description": "Propose adding a note to one or more leads. Requires user confirmation.",
+        "description": (
+            "Propose adding a note to one or more leads. Requires user confirmation. "
+            "To mention a teammate so they get notified, write their name as @First Last in the note."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -496,6 +500,7 @@ Tool routing:
 Writes:
 - Never change CRM data on your own. A write tool only prepares the change.
 - After you know the exact leads, you must call the matching write tool: assign_leads, update_lead_stages, create_follow_ups, or add_lead_notes.
+- When a note should mention a teammate, write @First Last in the note text so that person is notified.
 - Describing the change in text is not enough. The Allow card appears only after that tool returns pending_confirmation.
 - Before asking the user to allow it, say exactly what will change: which leads, from what, to what, and any note text.
 - Then stop and wait. The user must click Allow, or type Allow / Yes.

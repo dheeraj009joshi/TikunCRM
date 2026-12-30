@@ -9,6 +9,7 @@ Respects the same RBAC / dealership scope as the rest of the CRM:
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
@@ -22,15 +23,18 @@ from app.core.access_scope import (
     user_can_access_dealership,
     user_can_access_lead,
 )
-from app.core.permissions import Permission, UserRole, has_permission
+from app.core.permissions import ARCHIVED_ROLES, Permission, UserRole, has_permission
 from app.core.timezone import utc_now
-from app.models.activity import ActivityType
+from app.models.activity import Activity, ActivityType
+from app.models.customer import Customer
 from app.models.follow_up import FollowUp, FollowUpStatus
 from app.models.lead import Lead
+from app.models.notification import NotificationType
 from app.models.user import User
+from app.models.user_dealership_access import UserDealershipAccess
 from app.services.activity import ActivityService
 from app.services.lead_stage_service import LeadStageService
-from app.services.notification_service import NotificationService
+from app.services.notification_service import NotificationService, emit_activity_added, emit_badges_refresh
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +73,224 @@ def _parse_uuids(raw: Any) -> List[UUID]:
         except (ValueError, TypeError):
             continue
     return out
+
+
+def _user_full_name(user: User) -> str:
+    return f"{user.first_name or ''} {user.last_name or ''}".strip()
+
+
+_NAME_END = r"(?![^\W\d_'-])"
+
+
+def match_mentioned_users(content: str, users: List[Any]) -> List[Any]:
+    """
+    Resolve teammates named in a Copilot note.
+
+    Matches CRM-style @First / @First Last, explicit "mention Name" phrasing,
+    and unique full names so a prose note still notifies the right people.
+    """
+    if not content or not users:
+        return []
+
+    by_full: Dict[str, List[Any]] = {}
+    by_first: Dict[str, List[Any]] = {}
+    for user in users:
+        full = _user_full_name(user).lower()
+        first = (getattr(user, "first_name", None) or "").strip().lower()
+        if full:
+            by_full.setdefault(full, []).append(user)
+        if first:
+            by_first.setdefault(first, []).append(user)
+
+    matched: Dict[Any, Any] = {}
+    lower = content.lower()
+
+    def _mark_unique(people: List[Any]) -> None:
+        if len(people) == 1:
+            person = people[0]
+            matched[person.id] = person
+
+    # Longest names first so @Kathleen Heredia-Duarte wins over @Kathleen.
+    for full, people in sorted(by_full.items(), key=lambda item: len(item[0]), reverse=True):
+        if re.search(rf"@{re.escape(full)}{_NAME_END}", lower):
+            _mark_unique(people)
+        if " " in full and re.search(rf"\b{re.escape(full)}\b", lower):
+            _mark_unique(people)
+        if re.search(
+            rf"\b(?:mention(?:ed|ing)?|notify|notifying)\s+@?{re.escape(full)}{_NAME_END}",
+            lower,
+        ):
+            _mark_unique(people)
+
+    for first, people in by_first.items():
+        if len(people) != 1:
+            continue
+        person = people[0]
+        if person.id in matched:
+            continue
+        if re.search(rf"@{re.escape(first)}{_NAME_END}", lower):
+            matched[person.id] = person
+            continue
+        if re.search(
+            rf"\b(?:mention(?:ed|ing)?|notify|notifying)\s+@?{re.escape(first)}{_NAME_END}",
+            lower,
+        ):
+            matched[person.id] = person
+
+    return list(matched.values())
+
+
+async def _lead_display_name(db: AsyncSession, lead: Lead) -> str:
+    customer = getattr(lead, "customer", None)
+    if customer is not None:
+        name = (getattr(customer, "full_name", None) or "").strip()
+        if name:
+            return name
+    if lead.customer_id:
+        row = await db.execute(select(Customer).where(Customer.id == lead.customer_id))
+        customer = row.scalar_one_or_none()
+        if customer and customer.full_name:
+            return customer.full_name
+    return "Lead"
+
+
+async def _mentionable_users_for_lead(db: AsyncSession, lead: Lead) -> List[User]:
+    stmt = select(User).where(
+        User.is_active == True,  # noqa: E712
+        User.role.notin_(ARCHIVED_ROLES),
+    )
+    if lead.dealership_id:
+        access_ids = select(UserDealershipAccess.user_id).where(
+            UserDealershipAccess.dealership_id == lead.dealership_id
+        )
+        stmt = stmt.where(
+            or_(
+                User.dealership_id == lead.dealership_id,
+                User.id.in_(access_ids),
+                User.role == UserRole.SUPER_ADMIN,
+            )
+        )
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def _notify_lead_assignment(
+    db: AsyncSession,
+    user: User,
+    lead: Lead,
+    assignee: User,
+    previous_assignee_id: Optional[UUID],
+) -> None:
+    if previous_assignee_id == assignee.id:
+        return
+    try:
+        await NotificationService(db).notify_lead_assigned(
+            user_id=assignee.id,
+            lead_name=await _lead_display_name(db, lead),
+            lead_id=lead.id,
+            assigned_by=_user_full_name(user) or "Tikun AI",
+        )
+    except Exception:
+        logger.exception(
+            "Failed to notify AI assignment of lead %s to user %s",
+            lead.id,
+            assignee.id,
+        )
+
+
+async def _write_ai_note(
+    db: AsyncSession,
+    user: User,
+    lead: Lead,
+    content: str,
+    notification_service: NotificationService,
+    performer_name: str,
+) -> Activity:
+    mentioned = match_mentioned_users(
+        content, await _mentionable_users_for_lead(db, lead)
+    )
+    meta_data: Dict[str, Any] = {
+        "content": content,
+        "performer_name": performer_name,
+        "via": "tikun_ai",
+    }
+    if mentioned:
+        meta_data["mentioned_user_ids"] = [str(person.id) for person in mentioned]
+        meta_data["mentioned_users"] = [
+            {"id": str(person.id), "name": _user_full_name(person)}
+            for person in mentioned
+        ]
+
+    note = Activity(
+        lead_id=lead.id,
+        user_id=user.id,
+        dealership_id=lead.dealership_id,
+        type=ActivityType.NOTE_ADDED,
+        description=f"Note added by {performer_name} via Tikun AI",
+        meta_data=meta_data,
+    )
+    db.add(note)
+    await db.flush()
+
+    lead_name = await _lead_display_name(db, lead)
+    preview = content[:100] + "..." if len(content) > 100 else content
+    notified = False
+    for person in mentioned:
+        if person.id == user.id:
+            continue
+        try:
+            await notification_service.create_notification(
+                user_id=person.id,
+                notification_type=NotificationType.MENTION,
+                title=f"You were mentioned by {performer_name}",
+                message=f"In a note on lead: {lead_name}",
+                link=f"/leads/{lead.id}?note={note.id}",
+                related_id=lead.id,
+                related_type="lead",
+                meta_data={
+                    "lead_id": str(lead.id),
+                    "activity_id": str(note.id),
+                    "lead_name": lead_name,
+                    "mentioned_by": performer_name,
+                    "note_preview": preview,
+                    "via": "tikun_ai",
+                },
+                send_push=True,
+                send_email=True,
+                send_sms=True,
+            )
+            notified = True
+        except Exception:
+            logger.exception(
+                "Failed to notify mention of user %s on lead %s",
+                person.id,
+                lead.id,
+            )
+
+    if notified:
+        try:
+            await emit_badges_refresh(notifications=True)
+        except Exception:
+            logger.exception("Failed to refresh notification badges after AI mention")
+
+    try:
+        await emit_activity_added(
+            str(lead.id),
+            str(lead.dealership_id) if lead.dealership_id else None,
+            {
+                "activity_id": str(note.id),
+                "type": "note_added",
+                "performer_name": performer_name,
+                "content_preview": content[:100] if content else "",
+                "has_mentions": bool(mentioned),
+                "is_reply": False,
+                "timestamp": utc_now().isoformat(),
+            },
+        )
+    except Exception:
+        logger.exception("Failed to emit AI note activity for lead %s", lead.id)
+
+    return note
 
 
 async def _user_dealership_scope(
@@ -363,8 +585,13 @@ async def execute_assign_leads(
         return {"ok": False, "error": "Assignee is outside your dealership access"}
 
     ok, errors = 0, []
+    assignment_notes = str(args.get("notes") or "").strip()
+    notification_service = NotificationService(db)
+    performer_name = _user_full_name(user) or "Tikun AI"
     for lid in lead_ids:
-        res = await db.execute(select(Lead).where(Lead.id == lid))
+        res = await db.execute(
+            select(Lead).options(selectinload(Lead.customer)).where(Lead.id == lid)
+        )
         lead = res.scalar_one_or_none()
         if not lead:
             errors.append({"lead_id": str(lid), "error": "not found"})
@@ -421,6 +648,7 @@ async def execute_assign_leads(
                     "notes": args.get("notes"),
                 },
             )
+            await _notify_lead_assignment(db, user, lead, assignee, old_bdc)
         else:
             old = lead.assigned_to
             lead.assigned_to = assignee_id
@@ -442,6 +670,17 @@ async def execute_assign_leads(
                     "notes": args.get("notes"),
                     "old_assigned_to": str(old) if old else None,
                 },
+            )
+            await _notify_lead_assignment(db, user, lead, assignee, old)
+        if assignment_notes:
+            lead.last_activity_at = utc_now()
+            await _write_ai_note(
+                db,
+                user,
+                lead,
+                assignment_notes,
+                notification_service,
+                performer_name,
             )
         ok += 1
 
@@ -794,9 +1033,6 @@ async def propose_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[st
 
 
 async def execute_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[str, Any]:
-    from app.models.activity import Activity
-    from app.services.notification_service import NotificationService
-
     lead_ids = _parse_uuids(args.get("lead_ids"))
     content = str(args.get("content") or "").strip()
     if not lead_ids or not content:
@@ -804,9 +1040,11 @@ async def execute_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[st
 
     ok, errors = 0, []
     notification_service = NotificationService(db)
-    performer_name = f"{user.first_name} {user.last_name}"
+    performer_name = _user_full_name(user) or "Tikun AI"
     for lid in lead_ids:
-        res = await db.execute(select(Lead).where(Lead.id == lid))
+        res = await db.execute(
+            select(Lead).options(selectinload(Lead.customer)).where(Lead.id == lid)
+        )
         lead = res.scalar_one_or_none()
         if not lead:
             errors.append({"lead_id": str(lid), "error": "not found"})
@@ -818,15 +1056,13 @@ async def execute_add_notes(db: AsyncSession, user: User, args: dict) -> Dict[st
 
         await auto_assign_on_first_activity(db, lead, user, "note", notification_service)
         lead.last_activity_at = utc_now()
-        db.add(
-            Activity(
-                lead_id=lead.id,
-                user_id=user.id,
-                dealership_id=lead.dealership_id,
-                type=ActivityType.NOTE_ADDED,
-                description=f"Note added by {performer_name} via Tikun AI",
-                meta_data={"content": content, "performer_name": performer_name, "via": "tikun_ai"},
-            )
+        await _write_ai_note(
+            db,
+            user,
+            lead,
+            content,
+            notification_service,
+            performer_name,
         )
         ok += 1
     await db.flush()
