@@ -4,8 +4,8 @@ Uses the same endpoint rules as the lead worker:
 - Foundry /openai/v1 or *.services.ai.azure.com -> AsyncOpenAI with base_url
 - older Azure OpenAI resources -> AsyncAzureOpenAI
 
-The copilot can use a separate deployment (for example grok-4.7) while the
-lead worker stays on AZURE_OPENAI_DEPLOYMENT.
+The copilot uses AZURE_OPENAI_ASSISTANT_DEPLOYMENT and AI_ASSISTANT_MODEL.
+Keep those two values the same. The lead worker stays on AZURE_OPENAI_DEPLOYMENT.
 
 Chat Completions is the working tool-calling path in this repo.
 Falls back to OPENAI_API_KEY only when Azure is not configured.
@@ -18,9 +18,13 @@ from app.core.config import settings
 
 
 def assistant_deployment_name() -> str:
+    """Copilot model. One name everywhere: assistant deployment, then assistant model."""
     dedicated = (settings.azure_openai_assistant_deployment or "").strip()
     if dedicated:
         return dedicated
+    fallback = (settings.ai_assistant_model or "").strip()
+    if fallback:
+        return fallback
     return (settings.azure_openai_deployment or "").strip()
 
 
@@ -37,9 +41,7 @@ def assistant_ready() -> bool:
 
 
 def assistant_model_name() -> str:
-    if azure_assistant_ready():
-        return assistant_deployment_name()
-    return settings.ai_assistant_model or "gpt-4o"
+    return assistant_deployment_name() or "grok-4.7"
 
 
 def assistant_provider() -> str:
@@ -104,7 +106,7 @@ def build_assistant_client() -> Tuple[Any, str]:
 
         return (
             AsyncOpenAI(api_key=settings.openai_api_key, timeout=timeout),
-            settings.ai_assistant_model or "gpt-4o",
+            assistant_model_name(),
         )
 
     raise RuntimeError(
