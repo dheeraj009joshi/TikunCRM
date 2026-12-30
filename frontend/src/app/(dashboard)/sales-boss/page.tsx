@@ -11,6 +11,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useRole } from "@/hooks/use-role"
 import {
+  eventLabel,
+  missDetail,
+  missTitle,
+  objectionLabel,
+  scoreLabel,
+  uniqueMisses,
+} from "@/components/sales-boss/review-display"
+import {
   SalesBossOverview,
   SalesBossPlaybook,
   SalesBossPlaygroundSession,
@@ -19,6 +27,12 @@ import {
   SalesBossReviewDetail,
   SalesBossService,
 } from "@/services/sales-boss-service"
+
+const PLAYGROUND_EXAMPLES = [
+  "If the customer asks what documents they need, treat it as credit worry and lock a visit.",
+  "A voicemail must include the agent name, one store, and a callback time.",
+  "If they say they will call tomorrow, still lock a day, hour, and one store.",
+]
 
 export default function SalesBossPage() {
   const searchParams = useSearchParams()
@@ -94,6 +108,8 @@ export default function SalesBossPage() {
     )
   }
 
+  const misses = selected ? uniqueMisses(selected.misses) : []
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -103,16 +119,16 @@ export default function SalesBossPage() {
             Sales Boss
           </h1>
           <p className="text-muted-foreground">
-            Coach misses after real calls, confirm visits, and train the playbook in the playground.
+            After a real call, Sales Boss says what happened, what was missed, and what to say next.
           </p>
         </div>
         {isManager ? (
           <div className="flex gap-2">
             <Button variant="outline" disabled={busy} onClick={() => SalesBossService.scan().then(load)}>
-              Score recent calls
+              Review recent calls
             </Button>
             <Button disabled={busy} onClick={() => startPlayground(selected?.id)}>
-              Open playground
+              Train Sales Boss
             </Button>
           </div>
         ) : null}
@@ -121,29 +137,29 @@ export default function SalesBossPage() {
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-4">
-        <Metric label="Open reviews" value={overview?.open_reviews ?? 0} />
-        <Metric label="My open" value={overview?.my_open_reviews ?? 0} />
+        <Metric label="Calls to review" value={overview?.open_reviews ?? 0} />
+        <Metric label="Assigned to me" value={overview?.my_open_reviews ?? 0} />
         <Metric label="Average score" value={overview?.avg_score ?? "—"} />
-        <Metric label="Playbook" value={overview?.playbook_version ? `v${overview.playbook_version}` : "—"} />
+        <Metric label="Coach rules" value={overview?.playbook_version ? `v${overview.playbook_version}` : "—"} />
       </div>
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="inbox">Inbox</TabsTrigger>
-          {isManager ? <TabsTrigger value="playground">Playground</TabsTrigger> : null}
-          {isManager ? <TabsTrigger value="playbook">Playbook</TabsTrigger> : null}
+          <TabsTrigger value="inbox">Calls</TabsTrigger>
+          {isManager ? <TabsTrigger value="playground">Train</TabsTrigger> : null}
+          {isManager ? <TabsTrigger value="playbook">Rules</TabsTrigger> : null}
           {isManager ? <TabsTrigger value="team">Team</TabsTrigger> : null}
         </TabsList>
 
-        <TabsContent value="inbox" className="grid gap-4 lg:grid-cols-[320px_1fr]">
+        <TabsContent value="inbox" className="grid gap-4 lg:grid-cols-[300px_1fr]">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Coaching inbox</CardTitle>
+              <CardTitle className="text-base">Reviewed calls</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               {reviews.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No scored calls yet. After a connected call transcript is ready, Sales Boss will add a review here.
+                  No calls reviewed yet. After a connected call transcript is ready, it will show up here.
                 </p>
               ) : (
                 reviews.map((review) => (
@@ -151,15 +167,17 @@ export default function SalesBossPage() {
                     key={review.id}
                     type="button"
                     onClick={() => openReview(review.id)}
-                    className="w-full rounded-md border p-3 text-left hover:bg-accent"
+                    className={`w-full rounded-md border p-3 text-left hover:bg-accent ${
+                      selected?.id === review.id ? "border-violet-400 bg-violet-50/60" : ""
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-medium">{review.lead_name || "Lead"}</span>
-                      <Badge variant="outline">{Math.round(review.score)}</Badge>
+                      <Badge variant="outline">{scoreLabel(review.score)}</Badge>
                     </div>
                     <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{review.summary}</p>
                     <p className="mt-1 text-[11px] text-muted-foreground">
-                      {review.agent_name || "Agent"} · {review.event_type.replaceAll("_", " ")} · {review.miss_count} misses
+                      {review.agent_name || "Agent"} · {eventLabel(review.event_type)}
                     </p>
                   </button>
                 ))
@@ -169,71 +187,99 @@ export default function SalesBossPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">{selected ? selected.lead_name : "Review"}</CardTitle>
+              <CardTitle className="text-base">{selected ? selected.lead_name : "Call review"}</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-5">
               {!selected ? (
-                <p className="text-sm text-muted-foreground">Select a review to see the miss, hidden objection, and next line.</p>
+                <p className="text-sm text-muted-foreground">Pick a call on the left to see what happened and what to say next.</p>
               ) : (
                 <>
-                  <div className="flex flex-wrap gap-2">
-                    <Badge>{Math.round(selected.score)}</Badge>
-                    <Badge variant="outline">{selected.status}</Badge>
-                    <Badge variant="outline">{selected.language.toUpperCase()}</Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge>{scoreLabel(selected.score)}</Badge>
+                    <Badge variant="outline">{selected.language === "es" ? "Spanish call" : "English call"}</Badge>
                     {selected.lead_id ? (
                       <Button asChild variant="link" size="sm">
                         <Link href={`/leads/${selected.lead_id}`}>Open lead</Link>
                       </Button>
                     ) : null}
                   </div>
-                  <p>{selected.summary}</p>
+
+                  <section className="space-y-1">
+                    <h2 className="text-sm font-semibold">What happened</h2>
+                    <p className="text-sm leading-6">{selected.summary}</p>
+                  </section>
+
                   {selected.hidden_objections.length > 0 ? (
-                    <p className="text-sm">
-                      Hidden objections: {selected.hidden_objections.join(", ")}
-                    </p>
+                    <section className="space-y-2">
+                      <h2 className="text-sm font-semibold">What the customer may be worried about</h2>
+                      <ul className="list-disc space-y-1 pl-5 text-sm">
+                        {selected.hidden_objections.map((item) => (
+                          <li key={item}>{objectionLabel(item)}</li>
+                        ))}
+                      </ul>
+                    </section>
                   ) : null}
-                  <div className="space-y-2">
-                    {selected.misses.map((miss, index) => (
-                      <div key={`${miss.id}-${index}`} className="rounded-md border p-3">
-                        <p className="font-medium">{selected.language === "es" ? miss.title_es || miss.title : miss.title}</p>
-                        <p className="text-sm text-muted-foreground">{miss.detail}</p>
-                      </div>
-                    ))}
-                  </div>
+
+                  {misses.length > 0 ? (
+                    <section className="space-y-2">
+                      <h2 className="text-sm font-semibold">What was missed</h2>
+                      <ol className="space-y-2">
+                        {misses.map((miss, index) => {
+                          const detail = missDetail(miss)
+                          return (
+                            <li key={`${miss.id || missTitle(miss)}-${index}`} className="rounded-md border p-3">
+                              <p className="text-sm font-medium">{missTitle(miss)}</p>
+                              {detail ? <p className="mt-1 text-sm text-muted-foreground">{detail}</p> : null}
+                            </li>
+                          )
+                        })}
+                      </ol>
+                    </section>
+                  ) : null}
+
                   {selected.scorecard_results.length > 0 ? (
-                    <div className="grid gap-1 sm:grid-cols-2">
-                      {selected.scorecard_results.map((row) => (
-                        <p key={row.id} className="text-sm">
-                          {row.passed ? "✓" : "✗"} {selected.language === "es" ? row.label_es || row.label : row.label}
-                        </p>
-                      ))}
-                    </div>
+                    <section className="space-y-2">
+                      <h2 className="text-sm font-semibold">Call checklist</h2>
+                      <div className="grid gap-1 sm:grid-cols-2">
+                        {selected.scorecard_results.map((row) => (
+                          <p key={row.id} className="text-sm">
+                            {row.passed ? "Done" : "Missed"} · {row.label || row.id}
+                          </p>
+                        ))}
+                      </div>
+                    </section>
                   ) : null}
-                  <div className="rounded-md bg-violet-50 p-3 text-sm dark:bg-violet-950/30">
-                    <p className="font-medium">Next line</p>
-                    <p>{selected.language === "es" ? selected.next_line_es : selected.next_line_en}</p>
+
+                  <section className="rounded-md bg-violet-50 p-4 text-sm dark:bg-violet-950/30">
+                    <h2 className="font-semibold">Say this next</h2>
+                    <p className="mt-2 leading-6">
+                      {selected.language === "es" ? selected.next_line_es || selected.next_line_en : selected.next_line_en}
+                    </p>
                     {selected.language === "es" && selected.next_line_en ? (
-                      <p className="mt-1 text-muted-foreground">{selected.next_line_en}</p>
+                      <p className="mt-2 text-muted-foreground">English: {selected.next_line_en}</p>
                     ) : null}
-                  </div>
+                  </section>
+
                   <div className="flex flex-wrap gap-2">
                     <Button
                       variant="outline"
                       onClick={() => SalesBossService.ack(selected.id).then(setSelected)}
                     >
-                      Mark coached
+                      Done reviewing
                     </Button>
                     {isManager ? (
                       <Button variant="outline" onClick={() => startPlayground(selected.id)}>
-                        Train from this call
+                        Teach from this call
                       </Button>
                     ) : null}
                   </div>
-                  <div className="space-y-2">
+
+                  <section className="space-y-2">
+                    <h2 className="text-sm font-semibold">If this coaching is wrong</h2>
                     <Textarea
                       value={correction}
                       onChange={(e) => setCorrection(e.target.value)}
-                      placeholder="Correct the coach. Example: On Spanish calls, 'qué requisitos piden' is credit fear."
+                      placeholder="Example: On Spanish calls, asking what documents they need is credit worry. Coach the document list and a visit time."
                     />
                     <Button
                       disabled={!correction.trim()}
@@ -243,9 +289,9 @@ export default function SalesBossPage() {
                         await load()
                       }}
                     >
-                      Send correction for approval
+                      Send for approval
                     </Button>
-                  </div>
+                  </section>
                 </>
               )}
             </CardContent>
@@ -256,14 +302,15 @@ export default function SalesBossPage() {
           <TabsContent value="playground" className="space-y-4">
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Manager playground</CardTitle>
+                <CardTitle className="text-base">Train Sales Boss</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  Push Sales Boss on Spanish customers and Carvamonos process. It drafts a playbook update. The live coach changes only after you approve.
+                <p className="text-sm leading-6 text-muted-foreground">
+                  Tell Sales Boss how you want calls coached. Write the rule, when it applies, and the line the agent should use.
+                  It will draft a rule change. The live coach changes only after you approve that draft.
                 </p>
                 {!session ? (
-                  <Button onClick={() => startPlayground()}>Start a training chat</Button>
+                  <Button onClick={() => startPlayground()}>Start training</Button>
                 ) : (
                   <>
                     <div className="max-h-[420px] space-y-2 overflow-y-auto rounded-md border p-3">
@@ -272,15 +319,29 @@ export default function SalesBossPage() {
                           key={message.id}
                           className={message.role === "user" ? "ml-8 rounded-md bg-primary/10 p-2" : "mr-8 rounded-md bg-muted p-2"}
                         >
-                          <p className="text-[11px] uppercase text-muted-foreground">{message.role}</p>
+                          <p className="text-[11px] uppercase text-muted-foreground">
+                            {message.role === "user" ? "You" : "Sales Boss"}
+                          </p>
                           <p className="whitespace-pre-wrap text-sm">{message.content}</p>
                         </div>
                       ))}
                     </div>
+                    <div className="flex flex-wrap gap-2">
+                      {PLAYGROUND_EXAMPLES.map((example) => (
+                        <Button key={example} type="button" variant="outline" size="sm" onClick={() => setDraft(example)}>
+                          {example}
+                        </Button>
+                      ))}
+                    </div>
                     <Textarea
+                      className="min-h-[120px]"
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      placeholder="Example: If they say 'qué requisitos piden', treat it as credit fear and coach the document list plus a visit time."
+                      placeholder={
+                        "Write the coaching rule in plain language.\n" +
+                        "Include: when it happens, what the agent missed, and the Spanish line they should say.\n" +
+                        "Example: If a voicemail only says Atlanta and no store, coach the agent to leave their name, Toyota Morrow or Ford Duluth, the address, and a callback time."
+                      }
                     />
                     <Button
                       disabled={busy || !draft.trim()}
@@ -320,10 +381,13 @@ export default function SalesBossPage() {
           <TabsContent value="playbook" className="space-y-4">
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Live playbook v{playbook?.version}</CardTitle>
+                <CardTitle className="text-base">Live coach rules v{playbook?.version}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <Textarea className="min-h-[320px] font-mono text-sm" value={playbookDraft} onChange={(e) => setPlaybookDraft(e.target.value)} />
+                <p className="text-sm text-muted-foreground">
+                  These are the rules Sales Boss uses on every call. Save a new version only if you want the change live now.
+                </p>
+                <Textarea className="min-h-[320px] text-sm" value={playbookDraft} onChange={(e) => setPlaybookDraft(e.target.value)} />
                 <Button
                   onClick={async () => {
                     const updated = await SalesBossService.updatePlaybook(playbookDraft)
@@ -342,16 +406,16 @@ export default function SalesBossPage() {
           <TabsContent value="team">
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Team coaching</CardTitle>
+                <CardTitle className="text-base">Team scores</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 {(overview?.team || []).map((row) => (
                   <div key={row.agent_id || row.agent_name} className="flex items-center justify-between rounded-md border p-3">
                     <div>
                       <p className="font-medium">{row.agent_name}</p>
-                      <p className="text-xs text-muted-foreground">{row.reviews} reviews · {row.open} open</p>
+                      <p className="text-xs text-muted-foreground">{row.reviews} calls · {row.open} still open</p>
                     </div>
-                    <Badge variant="outline">{row.avg_score}</Badge>
+                    <Badge variant="outline">{scoreLabel(row.avg_score)}</Badge>
                   </div>
                 ))}
               </CardContent>
@@ -384,14 +448,14 @@ function ProposalList({
   onReject: (id: string) => Promise<void>
 }) {
   if (proposals.length === 0) {
-    return <p className="text-sm text-muted-foreground">No pending playbook updates.</p>
+    return <p className="text-sm text-muted-foreground">No rule changes waiting for approval.</p>
   }
   return (
     <div className="space-y-3">
       {proposals.map((proposal) => (
         <Card key={proposal.id}>
           <CardHeader>
-            <CardTitle className="text-base">Proposed playbook update</CardTitle>
+            <CardTitle className="text-base">Rule change waiting for approval</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-sm">{proposal.reason}</p>

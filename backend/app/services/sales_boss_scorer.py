@@ -400,6 +400,33 @@ def _summary(score: float, misses: List[dict], objections: List[str], language: 
     return f"Score {score:.0f}. Missed: {'; '.join(miss_titles)}.{objection_bit}"
 
 
+def normalize_miss(item: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(item, dict):
+        title = str(item.get("title") or item.get("detail") or "").strip()
+        detail = str(item.get("detail") or "").strip()
+        if not title:
+            return None
+        if detail and detail.lower() == title.lower():
+            detail = ""
+        elif detail and detail.lower().startswith(title.lower()):
+            detail = detail[len(title) :].lstrip(" :-.")
+        return {
+            "id": str(item.get("id") or "llm"),
+            "level": str(item.get("level") or "set"),
+            "title": title[:180],
+            "title_es": str(item.get("title_es") or "")[:180] or None,
+            "detail": detail[:400],
+        }
+    text = str(item or "").strip()
+    if not text:
+        return None
+    if ": " in text:
+        title, detail = text.split(": ", 1)
+        if title and detail and title.lower() != detail.lower():
+            return {"id": "llm", "level": "set", "title": title[:180], "detail": detail[:400]}
+    return {"id": "llm", "level": "set", "title": text[:180], "detail": ""}
+
+
 def extract_json_object(text: str) -> Optional[dict]:
     if not text:
         return None
@@ -461,6 +488,11 @@ async def enrich_with_llm(
         + "\n\nApproved examples:\n"
         + json.dumps(examples[:6], ensure_ascii=False)
         + "\n\nReturn only JSON with keys: summary, misses, hidden_objections, next_line_en, next_line_es, score."
+        + " summary is 1-2 plain sentences a manager can read."
+        + " misses is a list of objects with a short title and a different one-sentence detail."
+        + " Do not repeat the same sentence in title and detail."
+        + " next_line_es is the exact Spanish line the agent should have said."
+        + " next_line_en is the English version of that line."
     )
     user_prompt = (
         f"Lead: {lead_name}\nAgent: {agent_name}\nLanguage: {rule_result.get('language')}\n"
@@ -482,12 +514,8 @@ async def enrich_with_llm(
     if isinstance(parsed.get("hidden_objections"), list) and parsed["hidden_objections"]:
         merged["hidden_objections"] = [str(x) for x in parsed["hidden_objections"][:8]]
     if isinstance(parsed.get("misses"), list) and parsed["misses"]:
-        llm_misses = []
-        for item in parsed["misses"][:8]:
-            if isinstance(item, dict):
-                llm_misses.append(item)
-            elif item:
-                llm_misses.append({"id": "llm", "title": str(item), "detail": str(item), "level": "set"})
+        llm_misses = [normalize_miss(item) for item in parsed["misses"][:8]]
+        llm_misses = [item for item in llm_misses if item]
         if llm_misses:
             merged["misses"] = llm_misses
     if isinstance(parsed.get("score"), (int, float)):

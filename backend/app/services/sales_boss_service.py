@@ -32,7 +32,7 @@ from app.models.sales_boss import (
 from app.models.showroom_visit import ShowroomVisit
 from app.models.user import User
 from app.services.notification_service import NotificationService
-from app.services.sales_boss_playbook import default_playbook_payload
+from app.services.sales_boss_playbook import PLAYGROUND_INSTRUCTIONS, default_playbook_payload
 from app.services.sales_boss_scorer import (
     enrich_with_llm,
     extract_json_object,
@@ -598,8 +598,12 @@ class SalesBossService:
         await db.flush()
         playbook = await SalesBossService.get_or_seed_playbook(db, dealership_id, user.id)
         intro = (
-            "I am Sales Boss. Tell me what to change for Spanish customers or Carvamonos context. "
-            "I will propose a playbook update. Nothing goes live until you approve it."
+            "I am Sales Boss. Tell me how you want calls coached.\n\n"
+            "Examples:\n"
+            "- If the customer asks what documents they need, treat it as credit worry and lock a visit.\n"
+            "- Never leave a voicemail without the agent name, one store, and a callback time.\n"
+            "- If they say they will call tomorrow, still lock a day, hour, and store.\n\n"
+            "I will draft a playbook update. Nothing goes live until you approve it."
         )
         if review_id:
             review = await SalesBossService.get_review(db, user, review_id)
@@ -667,11 +671,10 @@ class SalesBossService:
             if review:
                 review_blob = json.dumps(await SalesBossService.to_detail(db, review), default=str)
         system = (
-            playbook.instructions
-            + "\n\nYou are in the manager playground. Learn from the manager. "
-            "If they correct coaching, Spanish handling, or dealership context, propose updated playbook instructions. "
-            "Do not claim the live prompt already changed. Return JSON with keys: reply, propose_update (boolean), "
-            "reason, proposed_instructions, proposed_examples."
+            PLAYGROUND_INSTRUCTIONS
+            + "\n\nCurrent live playbook:\n"
+            + playbook.instructions
+            + "\n\nDo not claim the live playbook already changed."
         )
         transcript = "\n".join(f"{m.role}: {m.content}" for m in history[-16:])
         raw = await llm_complete(system, f"Review context:\n{review_blob}\n\nChat:\n{transcript}\nmanager: {content}")

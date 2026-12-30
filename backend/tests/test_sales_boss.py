@@ -2,6 +2,7 @@ from app.services.sales_boss_scorer import (
     detect_hidden_objections,
     detect_language,
     is_voicemail,
+    normalize_miss,
     rule_score_call,
 )
 
@@ -43,6 +44,22 @@ def test_spanish_credit_fear_and_unlocked_visit_are_misses():
     assert "inventory_instead_of_visit" in miss_ids or "callback_stall" in miss_ids
     assert result["language"] == "es"
     assert result["next_line_es"]
+
+
+def test_duplicate_llm_miss_text_is_split_cleanly():
+    same = normalize_miss(
+        "Asked for the visit: the customer was never invited in, so there is no appointment to show."
+    )
+    assert same["title"] == "Asked for the visit"
+    assert "never invited" in same["detail"]
+    repeated = normalize_miss(
+        {
+            "title": "Locked day and hour: no time was offered, so a callback cannot become a visit.",
+            "detail": "Locked day and hour: no time was offered, so a callback cannot become a visit.",
+        }
+    )
+    assert repeated["title"].startswith("Locked day and hour")
+    assert repeated["detail"] == ""
 
 
 def test_locked_visit_scores_higher():

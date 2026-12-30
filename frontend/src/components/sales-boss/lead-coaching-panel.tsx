@@ -6,6 +6,7 @@ import { Sparkles } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { missTitle } from "@/components/sales-boss/review-display"
 import { SalesBossService, SalesBossReviewDetail } from "@/services/sales-boss-service"
 
 export function LeadSalesBossPanel({ leadId }: { leadId: string }) {
@@ -45,7 +46,7 @@ export function LeadSalesBossPanel({ leadId }: { leadId: string }) {
         <p className="text-muted-foreground">{latest.summary}</p>
         {latest.misses.slice(0, 3).map((miss, index) => (
           <p key={`${miss.id || miss.title}-${index}`} className="text-foreground">
-            {latest.language === "es" ? miss.title_es || miss.title : miss.title}
+            {missTitle(miss)}
           </p>
         ))}
         {nextLine ? (
