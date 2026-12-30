@@ -22,6 +22,7 @@ import {
   AiUiBlock,
 } from "@/services/ai-assistant-service"
 import { AiMessageContent } from "@/components/ai/ai-message-content"
+import { humanizeToolCall, internalToolText } from "@/components/ai/tool-humanize"
 
 type LiveTool = {
   name: string
@@ -77,14 +78,17 @@ function toolDisplayName(name: string) {
   return TOOL_DISPLAY[name] || name.replace(/_/g, " ")
 }
 
-function compactArgs(args?: Record<string, unknown>) {
-  if (!args || !Object.keys(args).length) return ""
-  try {
-    const text = JSON.stringify(args)
-    return text.length > 180 ? `${text.slice(0, 177)}…` : text
-  } catch {
-    return ""
-  }
+function InternalToolDetails({ args }: { args?: Record<string, unknown> }) {
+  const text = internalToolText(args)
+  if (!text) return null
+  return (
+    <details className="pl-0">
+      <summary className="cursor-pointer text-[11px] text-neutral-400">Internal</summary>
+      <pre className="mt-1 overflow-x-auto whitespace-pre-wrap font-mono text-[10px] leading-4 text-neutral-500">
+        {text}
+      </pre>
+    </details>
+  )
 }
 
 function groupConversations(conversations: AiConversationBrief[]) {
@@ -156,7 +160,7 @@ function WorkSandbox({
         <ChevronDown className={cn("ml-auto h-3.5 w-3.5 transition", open && "rotate-180")} />
       </button>
       {open ? (
-        <div className="space-y-2 border-t border-neutral-200 px-3 py-2 font-mono text-[11px] leading-5 dark:border-neutral-800">
+        <div className="space-y-2 border-t border-neutral-200 px-3 py-2 text-[12px] leading-5 dark:border-neutral-800">
           {thinking ? (
             <p className="whitespace-pre-wrap text-neutral-500 dark:text-neutral-400">
               {thinking}
@@ -165,20 +169,16 @@ function WorkSandbox({
             <p className="text-neutral-500">Reading the request</p>
           ) : null}
           {(tools || []).map((tool, index) => (
-            <div key={`${tool.name}-${index}`} className="space-y-0.5">
+            <div key={`${tool.name}-${index}`} className="space-y-1">
               <p>
-                <span className="text-neutral-500">
-                  {tool.status === "running" ? "Calling" : "Used"}
-                </span>{" "}
-                {toolDisplayName(tool.name)}
-                {tool.status === "running" ? "…" : ""}
+                {humanizeToolCall(
+                  tool.name,
+                  tool.args,
+                  tool.summary,
+                  tool.status === "running"
+                )}
               </p>
-              {compactArgs(tool.args) ? (
-                <p className="pl-3 text-neutral-500">args {compactArgs(tool.args)}</p>
-              ) : null}
-              {tool.summary ? (
-                <p className="pl-3 text-neutral-500">{tool.summary}</p>
-              ) : null}
+              <InternalToolDetails args={tool.args} />
             </div>
           ))}
         </div>
@@ -524,7 +524,7 @@ export function AiCopilotPanel() {
               return {
                 ...prev,
                 tools,
-                statusLine: `Calling ${toolDisplayName(event.name)}`,
+                statusLine: humanizeToolCall(event.name, event.args, undefined, true),
               }
             })
           },
@@ -542,10 +542,15 @@ export function AiCopilotPanel() {
                   break
                 }
               }
+              const finished = tools.find((tool) => tool.name === event.name && tool.status === "done")
               return {
                 ...prev,
                 tools,
-                statusLine: `Used ${toolDisplayName(event.name)}`,
+                statusLine: humanizeToolCall(
+                  event.name,
+                  finished?.args,
+                  event.summary
+                ),
               }
             })
           },
